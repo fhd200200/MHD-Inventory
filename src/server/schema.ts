@@ -1,0 +1,129 @@
+import type { CollectionOptions } from "@nocobase/database";
+
+/**
+ * The plugin's own collections. They are defined on the database (not through the
+ * Collection Manager): nobody can change their fields from the UI, and the plugin
+ * refuses generic writes to them. Only the posting service writes the ledger.
+ */
+export const INTERNAL_PREFIX = "mhdInv";
+
+const id = { name: "id", type: "bigInt", autoIncrement: true, primaryKey: true, allowNull: false };
+/** Stock records are business data: every backup must include them. */
+const base = { autoGenId: false, timestamps: true, dumpRules: "required" as const };
+
+const qty = (name: string) => ({
+  name,
+  type: "decimal",
+  precision: 20,
+  scale: 4,
+  allowNull: false,
+  defaultValue: 0,
+});
+const money = (name: string) => ({ ...qty(name), scale: 2 });
+const cost = (name: string) => ({ ...qty(name), scale: 6 });
+
+export const COLLECTIONS: CollectionOptions[] = [
+  {
+    ...base,
+    // Transaction types: user-defined on top of the four fixed actions.
+    name: "mhdInvTransactionTypes",
+    fields: [
+      id,
+      { name: "code", type: "string", allowNull: false, unique: true },
+      { name: "title", type: "string", allowNull: false },
+      // receive | issue | transfer | adjust
+      { name: "action", type: "string", allowNull: false },
+      // Whether its moves feed cost control (the "Inventory event" carries this flag).
+      { name: "affectsCost", type: "boolean", allowNull: false, defaultValue: true },
+      { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
+      // Shipped with the plugin: can be disabled, not deleted.
+      { name: "builtIn", type: "boolean", allowNull: false, defaultValue: false },
+    ],
+  },
+  {
+    ...base,
+    // One row per Post and per Cancel of a document.
+    name: "mhdInvPostings",
+    fields: [
+      id,
+      // post | cancel
+      { name: "kind", type: "string", allowNull: false },
+      { name: "sourceCollection", type: "string", allowNull: false },
+      { name: "sourceId", type: "string", allowNull: false },
+      { name: "transactionType", type: "string", allowNull: false },
+      { name: "action", type: "string", allowNull: false },
+      { name: "postingDate", type: "dateOnly", allowNull: false },
+      { name: "documentDate", type: "dateOnly" },
+      { name: "userId", type: "string" },
+      { name: "reason", type: "text" },
+      // A cancel: the posting it reverses.
+      { name: "cancelsId", type: "bigInt" },
+    ],
+    // A document is posted once and cancelled once, whatever runs at the same time.
+    indexes: [{ fields: ["sourceCollection", "sourceId", "kind"], unique: true }],
+  },
+  {
+    ...base,
+    // The stock ledger. Rows are never updated or deleted.
+    name: "mhdInvMoves",
+    fields: [
+      id,
+      { name: "postingId", type: "bigInt", allowNull: false },
+      { name: "transactionType", type: "string", allowNull: false },
+      { name: "action", type: "string", allowNull: false },
+      { name: "item", type: "string", allowNull: false },
+      { name: "warehouse", type: "string", allowNull: false },
+      { name: "dimKey", type: "string", allowNull: false, defaultValue: "" },
+      { name: "dimensions", type: "json", allowNull: false, defaultValue: {} },
+      // Facts that do not split the stock, such as the project an issue is charged to.
+      { name: "attributes", type: "json", allowNull: false, defaultValue: {} },
+      qty("qty"),
+      cost("unitCost"),
+      money("value"),
+      // intended − applied value; a price difference for cost control (usually 0).
+      money("variance"),
+      // The balance after this move (running balance, as in ERPNext's stock ledger).
+      qty("qtyAfter"),
+      money("valueAfter"),
+      { name: "postingDate", type: "dateOnly", allowNull: false },
+      { name: "documentDate", type: "dateOnly" },
+      { name: "sourceCollection", type: "string", allowNull: false },
+      { name: "sourceId", type: "string", allowNull: false },
+      { name: "sourceLineId", type: "string", allowNull: false },
+      { name: "reversalOfId", type: "bigInt" },
+    ],
+    indexes: [
+      { fields: ["item", "warehouse", "dimKey", "id"] },
+      { fields: ["postingId"] },
+      { fields: ["sourceCollection", "sourceId"] },
+      { fields: ["postingDate"] },
+    ],
+  },
+  {
+    ...base,
+    // Current stock per item, warehouse and dimensions. Locked while a posting runs.
+    name: "mhdInvBalances",
+    fields: [
+      id,
+      { name: "item", type: "string", allowNull: false },
+      { name: "warehouse", type: "string", allowNull: false },
+      { name: "dimKey", type: "string", allowNull: false, defaultValue: "" },
+      { name: "dimensions", type: "json", allowNull: false, defaultValue: {} },
+      qty("qty"),
+      money("value"),
+      cost("unitCost"),
+      { name: "lastPostingDate", type: "dateOnly" },
+    ],
+    indexes: [{ fields: ["item", "warehouse", "dimKey"], unique: true }],
+  },
+];
+
+/** Transaction types created when the plugin is installed. */
+export const BUILT_IN_TYPES = [
+  { code: "OPEN", title: "Opening balance", action: "receive", affectsCost: false },
+  { code: "RCV-PO", title: "Receipt from supplier", action: "receive", affectsCost: true },
+  { code: "RCV-SITE", title: "Return from site", action: "receive", affectsCost: true },
+  { code: "ISS-PRJ", title: "Issue to project", action: "issue", affectsCost: true },
+  { code: "TRF", title: "Transfer between warehouses", action: "transfer", affectsCost: false },
+  { code: "ADJ", title: "Stock adjustment", action: "adjust", affectsCost: true },
+] as const;

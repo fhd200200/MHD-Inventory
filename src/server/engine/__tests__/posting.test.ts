@@ -1,0 +1,427 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import {
+  format,
+  InventoryError,
+  keyString,
+  keysOf,
+  parse,
+  planPosting,
+  planReversal,
+  type Balance,
+  type Plan,
+  type PostingRequest,
+  type Rules,
+  type StockKey,
+} from "..";
+
+const strict: Rules = { lockedThrough: null, warehouse: () => ({ allowNegative: false }) };
+const loose: Rules = { lockedThrough: null, warehouse: () => ({ allowNegative: true }) };
+const empty = (): Balance => ({ qty: 0n, value: 0n, unitCost: 0n, lastPostingDate: null });
+
+/** A tiny in-memory ledger: applies plans to balances, like the service does. */
+class Book {
+  balances = new Map<string, Balance>();
+  constructor(private rules: Rules = strict) {}
+  get = (key: StockKey) => this.balances.get(keyString(key)) ?? empty();
+  post(request: PostingRequest) {
+    return this.commit(planPosting(request, this.get, this.rules));
+  }
+  reverse(plan: Plan, date: string) {
+    const moves = plan.moves.map((m, i) => ({ ...m, id: String(i + 1) }));
+    return this.commit(planReversal(moves, date, this.get, this.rules));
+  }
+  commit(plan: Plan) {
+    for (const [k, entry] of plan.balances) this.balances.set(k, entry.balance);
+    return plan;
+  }
+  show(item: string, warehouse: string) {
+    const b = this.get({ item, warehouse, dimKey: "" });
+    return { qty: format(b.qty, 4), value: format(b.value, 2), unitCost: format(b.unitCost, 6) };
+  }
+}
+
+const receive = (qty: string, unitCost: string, date = "2026-12-01"): PostingRequest => ({
+  action: "receive",
+  postingDate: date,
+  lines: [{ lineId: "1", item: "rebar", warehouse: "w1", qty, unitCost }],
+});
+const issue = (qty: string, date = "2026-12-02"): PostingRequest => ({
+  action: "issue",
+  postingDate: date,
+  lines: [{ lineId: "1", item: "rebar", warehouse: "w1", qty }],
+});
+
+const codeOf = (fn: () => unknown) => {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof InventoryError) return error.code;
+    throw error;
+  }
+  return null;
+};
+
+describe("moving average", () => {
+  it("averages receipts and issues at the average (10 @ 2,000 + 30 @ 2,400)", () => {
+    const book = new Book();
+    book.post(receive("10", "2000"));
+    book.post(receive("30", "2400"));
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "40.0000",
+      value: "92000.00",
+      unitCost: "2300.000000",
+    });
+    const plan = book.post(issue("15"));
+    expect(format(plan.moves[0]!.value, 2)).toBe("-34500.00");
+    expect(format(plan.moves[0]!.unitCost, 6)).toBe("2300.000000");
+    expect(format(plan.moves[0]!.qtyAfter, 4)).toBe("25.0000");
+    expect(format(plan.moves[0]!.valueAfter, 2)).toBe("57500.00");
+  });
+
+  it("gives the last units all the value left", () => {
+    const book = new Book();
+    book.post(receive("3", "33.333333"));
+    // 3 units worth 100.00 (rounded); issuing 1, 1, 1 must empty the value exactly.
+    const values = ["1", "1", "1"].map((q) => format(book.post(issue(q)).moves[0]!.value, 2));
+    expect(values).toEqual(["-33.33", "-33.34", "-33.33"]);
+    expect(book.show("rebar", "w1")).toMatchObject({ qty: "0.0000", value: "0.00" });
+  });
+
+  it("keeps the last unit cost when the stock is empty", () => {
+    const book = new Book();
+    book.post(receive("2", "10"));
+    book.post(issue("2"));
+    expect(book.show("rebar", "w1").unitCost).toBe("10.000000");
+  });
+});
+
+describe("checks", () => {
+  it("refuses an issue above the stock", () => {
+    const book = new Book();
+    book.post(receive("5", "10"));
+    expect(codeOf(() => book.post(issue("6")))).toBe("INSUFFICIENT_STOCK");
+  });
+
+  it("adds up the same item on two lines", () => {
+    const book = new Book();
+    book.post(receive("5", "10"));
+    const request: PostingRequest = {
+      action: "issue",
+      postingDate: "2026-12-02",
+      lines: [
+        { lineId: "1", item: "rebar", warehouse: "w1", qty: "3" },
+        { lineId: "2", item: "rebar", warehouse: "w1", qty: "3" },
+      ],
+    };
+    expect(codeOf(() => book.post(request))).toBe("INSUFFICIENT_STOCK");
+  });
+
+  it("allows negative stock where the warehouse allows it, at the last cost", () => {
+    const book = new Book(loose);
+    book.post(receive("2", "10"));
+    book.post(issue("2"));
+    const plan = book.post(issue("3"));
+    expect(format(plan.moves[0]!.value, 2)).toBe("-30.00");
+    expect(book.show("rebar", "w1")).toMatchObject({ qty: "-3.0000", value: "-30.00" });
+  });
+
+  it("refuses a posting dated before the item's last move", () => {
+    const book = new Book();
+    book.post(receive("5", "10", "2026-12-10"));
+    expect(codeOf(() => book.post(issue("1", "2026-12-09")))).toBe("BACKDATED");
+    expect(codeOf(() => book.post(issue("1", "2026-12-10")))).toBeNull();
+  });
+
+  it("refuses a posting in a closed period", () => {
+    const book = new Book({ ...strict, lockedThrough: "2026-11-30" });
+    expect(codeOf(() => book.post(receive("1", "1", "2026-11-30")))).toBe("PERIOD_CLOSED");
+    expect(codeOf(() => book.post(receive("1", "1", "2026-12-01")))).toBeNull();
+  });
+
+  it.each([
+    ["no lines", { action: "issue", postingDate: "2026-12-01", lines: [] }],
+    ["a bad date", { ...issue("1"), postingDate: "01/12/2026" }],
+    ["an unknown action", { ...issue("1"), action: "steal" }],
+    ["a zero quantity", issue("0")],
+    ["a negative quantity", issue("-1")],
+    ["a text quantity", issue("abc")],
+    [
+      "a missing item",
+      { ...issue("1"), lines: [{ lineId: "1", item: "", warehouse: "w1", qty: "1" }] },
+    ],
+    [
+      "a receipt without cost",
+      { ...receive("1", "1"), lines: [{ lineId: "1", item: "a", warehouse: "w1", qty: "1" }] },
+    ],
+    ["a negative cost", receive("1", "-1")],
+    [
+      "bad dimensions",
+      {
+        ...issue("1"),
+        lines: [
+          { lineId: "1", item: "a", warehouse: "w1", qty: "1", dimensions: { "bad name": 1 } },
+        ],
+      },
+    ],
+  ])("refuses %s", (_label, request) => {
+    const book = new Book();
+    book.post(receive("10", "1", "2026-11-01"));
+    expect(codeOf(() => book.post(request as PostingRequest))).toBe("INVALID_INPUT");
+  });
+});
+
+describe("transfer", () => {
+  it("moves quantity and value between warehouses", () => {
+    const book = new Book();
+    book.post(receive("40", "2300"));
+    const plan = book.post({
+      action: "transfer",
+      postingDate: "2026-12-03",
+      lines: [{ lineId: "1", item: "rebar", warehouse: "w1", toWarehouse: "w2", qty: "10" }],
+    });
+    expect(plan.moves.map((m) => [m.warehouse, format(m.qty, 4), format(m.value, 2)])).toEqual([
+      ["w1", "-10.0000", "-23000.00"],
+      ["w2", "10.0000", "23000.00"],
+    ]);
+    expect(book.show("rebar", "w2").unitCost).toBe("2300.000000");
+  });
+
+  it("refuses a transfer to the same warehouse or without a target", () => {
+    const book = new Book();
+    book.post(receive("4", "1"));
+    const line = { lineId: "1", item: "rebar", warehouse: "w1", qty: "1" };
+    const t = (toWarehouse: string | null): PostingRequest => ({
+      action: "transfer",
+      postingDate: "2026-12-03",
+      lines: [{ ...line, toWarehouse }],
+    });
+    expect(codeOf(() => book.post(t("w1")))).toBe("INVALID_INPUT");
+    expect(codeOf(() => book.post(t(null)))).toBe("INVALID_INPUT");
+  });
+});
+
+describe("adjust", () => {
+  it("adds at the current average by default, or at a given cost", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    const plus = (unitCost?: string): PostingRequest => ({
+      action: "adjust",
+      postingDate: "2026-12-04",
+      lines: [{ lineId: "1", item: "rebar", warehouse: "w1", qty: "2", unitCost }],
+    });
+    expect(format(book.post(plus()).moves[0]!.value, 2)).toBe("10.00");
+    expect(format(book.post(plus("8")).moves[0]!.value, 2)).toBe("16.00");
+    expect(codeOf(() => book.post(plus("-1")))).toBe("INVALID_INPUT");
+  });
+
+  it("removes a shortage at the average, and refuses zero", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    const adj = (qty: string): PostingRequest => ({
+      action: "adjust",
+      postingDate: "2026-12-04",
+      lines: [{ lineId: "1", item: "rebar", warehouse: "w1", qty }],
+    });
+    expect(format(book.post(adj("-4")).moves[0]!.value, 2)).toBe("-20.00");
+    expect(codeOf(() => book.post(adj("0")))).toBe("INVALID_INPUT");
+  });
+});
+
+describe("reversal", () => {
+  it("reverses an issue at its original value", () => {
+    const book = new Book();
+    book.post(receive("10", "2000"));
+    book.post(receive("30", "2400"));
+    const issued = book.post(issue("15"));
+    book.reverse(issued, "2026-12-05");
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "40.0000",
+      value: "92000.00",
+      unitCost: "2300.000000",
+    });
+  });
+
+  it("refuses to cancel a receipt that was already issued", () => {
+    const book = new Book();
+    const received = book.post(receive("10", "5"));
+    book.post(issue("6"));
+    expect(codeOf(() => book.reverse(received, "2026-12-05"))).toBe("INSUFFICIENT_STOCK");
+  });
+
+  it("reports a price difference instead of a negative value", () => {
+    const book = new Book();
+    const dear = book.post(receive("10", "100"));
+    book.post(receive("100", "1", "2026-12-02"));
+    book.post(issue("50", "2026-12-03"));
+    // 60 units worth 600.00 are left; taking the dear receipt's 1,000.00 would go negative.
+    const plan = book.reverse(dear, "2026-12-04");
+    expect(format(plan.moves[0]!.value, 2)).toBe("-600.00");
+    expect(format(plan.moves[0]!.variance, 2)).toBe("-400.00");
+    expect(book.show("rebar", "w1")).toMatchObject({ qty: "50.0000", value: "0.00" });
+  });
+
+  it("follows the period and date rules", () => {
+    const book = new Book();
+    const plan = book.post(receive("1", "1", "2026-12-10"));
+    expect(codeOf(() => book.reverse(plan, "2026-12-09"))).toBe("BACKDATED");
+    expect(codeOf(() => book.reverse(plan, "bad"))).toBe("INVALID_INPUT");
+  });
+});
+
+describe("keys", () => {
+  it("lists every balance a request touches, once", () => {
+    const keys = keysOf({
+      action: "transfer",
+      postingDate: "2026-12-01",
+      lines: [
+        {
+          lineId: "1",
+          item: "a",
+          warehouse: "w1",
+          toWarehouse: "w2",
+          qty: 1,
+          dimensions: { project: 7 },
+        },
+        {
+          lineId: "2",
+          item: "a",
+          warehouse: "w1",
+          toWarehouse: "w2",
+          qty: 1,
+          dimensions: { project: "7" },
+        },
+      ],
+    });
+    expect(keys).toEqual([
+      { item: "a", warehouse: "w1", dimKey: "project=7" },
+      { item: "a", warehouse: "w2", dimKey: "project=7" },
+    ]);
+  });
+
+  it("keeps balances apart by dimension", () => {
+    const book = new Book();
+    const at = (project: string | null): PostingRequest => ({
+      action: "receive",
+      postingDate: "2026-12-01",
+      lines: [
+        {
+          lineId: "1",
+          item: "a",
+          warehouse: "w1",
+          qty: "1",
+          unitCost: "1",
+          dimensions: { project },
+        },
+      ],
+    });
+    book.post(at("1"));
+    book.post(at("2"));
+    book.post(at(null));
+    expect(book.balances.size).toBe(3);
+  });
+});
+
+describe("attributes", () => {
+  it("do not split the stock, and go with the reversal", () => {
+    const book = new Book();
+    book.post(receive("10", "1"));
+    const plan = book.post({
+      ...issue("4"),
+      lines: [
+        { lineId: "1", item: "rebar", warehouse: "w1", qty: "4", attributes: { project: 7 } },
+      ],
+    });
+    expect(book.balances.size).toBe(1);
+    expect(plan.moves[0]!.attributes).toEqual({ project: "7" });
+    const reversal = book.reverse(plan, "2026-12-05");
+    expect(reversal.moves[0]!.attributes).toEqual({ project: "7" });
+  });
+
+  it("must be an object", () => {
+    const book = new Book();
+    book.post(receive("10", "1"));
+    const bad = {
+      ...issue("1"),
+      lines: [{ lineId: "1", item: "rebar", warehouse: "w1", qty: "1", attributes: [1] }],
+    };
+    expect(codeOf(() => book.post(bad))).toBe("INVALID_INPUT");
+  });
+});
+
+describe("invariants", () => {
+  const op = fc.oneof(
+    fc.record({
+      kind: fc.constant("receive" as const),
+      qty: fc.integer({ min: 1, max: 10_000_000 }),
+      cost: fc.integer({ min: 0, max: 100_000_000 }),
+    }),
+    fc.record({
+      kind: fc.constant("issue" as const),
+      qty: fc.integer({ min: 1, max: 10_000_000 }),
+    }),
+  );
+
+  it("keep value = sum of moves, zero value at zero stock, and no negative value", () => {
+    fc.assert(
+      fc.property(fc.array(op, { maxLength: 40 }), (ops) => {
+        const book = new Book();
+        let qty = 0n;
+        let value = 0n;
+        for (const o of ops) {
+          const q = format(BigInt(o.qty), 4);
+          let plan: Plan;
+          try {
+            plan =
+              o.kind === "receive"
+                ? book.post(receive(q, format(BigInt(o.cost), 6)))
+                : book.post(issue(q, "2026-12-01"));
+          } catch (error) {
+            expect((error as InventoryError).code).toBe("INSUFFICIENT_STOCK");
+            continue;
+          }
+          for (const m of plan.moves) {
+            qty += m.qty;
+            value += m.value;
+            expect(m.variance).toBe(0n);
+          }
+          const b = book.get({ item: "rebar", warehouse: "w1", dimKey: "" });
+          expect(b.qty).toBe(qty);
+          expect(b.value).toBe(value);
+          expect(b.qty >= 0n && b.value >= 0n).toBe(true);
+          if (b.qty === 0n) expect(b.value).toBe(0n);
+        }
+      }),
+    );
+  });
+
+  it("reversing every posting, last first, returns to an empty balance", () => {
+    fc.assert(
+      fc.property(fc.array(op, { maxLength: 20 }), (ops) => {
+        const book = new Book();
+        const plans: Plan[] = [];
+        for (const o of ops) {
+          const q = format(BigInt(o.qty), 4);
+          try {
+            plans.push(
+              o.kind === "receive"
+                ? book.post(receive(q, format(BigInt(o.cost), 6)))
+                : book.post(issue(q, "2026-12-01")),
+            );
+          } catch {
+            // Refused issues are not posted.
+          }
+        }
+        for (const plan of plans.reverse()) book.reverse(plan, "2026-12-31");
+        expect(book.get({ item: "rebar", warehouse: "w1", dimKey: "" })).toMatchObject({
+          qty: 0n,
+          value: 0n,
+        });
+      }),
+    );
+  });
+
+  it("parses what it formats", () => {
+    expect(parse(format(123456789n, 4), 4)).toBe(123456789n);
+  });
+});
