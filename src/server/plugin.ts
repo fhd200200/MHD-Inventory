@@ -1,38 +1,104 @@
 import type { Context, Next } from "@nocobase/actions";
 import { Plugin } from "@nocobase/server";
+import { actorOf, type Actor } from "./access";
+import { InventoryError } from "./engine";
 import { Ledger } from "./ledger";
-import { BUILT_IN_TYPES, COLLECTIONS, INTERNAL_PREFIX } from "./schema";
+import { BUILT_IN_TYPES, COLLECTIONS, INTERNAL_PREFIX, RESOURCE } from "./schema";
+import { InventoryService, loadRules } from "./service";
 
 /** Generic actions that only read. */
 const READ_ACTIONS = new Set(["list", "get", "query"]);
 
+/** Granted by `pm.mhd-inventory.configure`. */
+const CONFIGURE_ACTIONS = [
+  "listProfiles",
+  "saveProfile",
+  "deleteProfile",
+  "listTypes",
+  "saveType",
+  "getSettings",
+  "saveSettings",
+  "listWarehouseRules",
+  "saveWarehouseRule",
+];
+
 /**
- * MHD Inventory server plugin: the stock ledger, balances and the Post/Cancel
- * engine (`this.ledger`). Settings, document profiles and the HTTP actions follow
- * in the next steps of docs/plan.md.
+ * MHD Inventory server plugin: the stock ledger and balances, the Post/Cancel engine
+ * (`this.ledger`), document profiles and the `mhdInventory` API.
  */
 export default class MhdInventoryServer extends Plugin {
   ledger!: Ledger;
+  service!: InventoryService;
 
   override async beforeLoad() {
     for (const options of COLLECTIONS) this.db.collection(options);
   }
 
   override async load() {
-    this.ledger = new Ledger(this.db);
+    this.ledger = new Ledger(this.db, (transaction) => loadRules(this.db, transaction));
+    this.service = new InventoryService(this.db, this.ledger);
 
-    // The ledger is written only by the engine: generic writes are refused for
-    // everyone, root included. Reads still need the usual permissions.
+    // The plugin's collections are written only by the plugin: generic writes are
+    // refused for everyone, root included. Reads still need the usual permissions.
     const guard = async (ctx: Context, next: Next) => {
       const name = ctx.action?.resourceName ?? "";
-      if (name.startsWith(INTERNAL_PREFIX) && !READ_ACTIONS.has(ctx.action.actionName)) {
-        ctx.throw(403, "Inventory records are written only by posting documents.");
+      if (
+        name !== RESOURCE &&
+        name.startsWith(INTERNAL_PREFIX) &&
+        !READ_ACTIONS.has(ctx.action.actionName)
+      ) {
+        ctx.throw(403, "Inventory records are written only by the inventory actions.");
       }
       await next();
     };
     this.app.resourceManager.use(guard as never, { tag: "mhd-inventory-guard", before: "acl" });
 
-    this.app.acl.registerSnippet({ name: `pm.${this.name}.configure`, actions: [] });
+    const run =
+      (fn: (actor: Actor, values: unknown) => Promise<unknown>) =>
+      async (ctx: Context, next: Next) => {
+        try {
+          ctx.body = await fn(actorOf(ctx), ctx.action.params.values ?? {});
+        } catch (error) {
+          if (error instanceof InventoryError) {
+            ctx.throw(error.status, error.message, { code: error.code, details: error.details });
+          }
+          throw error;
+        }
+        await next();
+      };
+    const s = this.service;
+    this.app.resourceManager.define({
+      name: RESOURCE,
+      actions: {
+        post: run((a, v) => s.post(a, v)),
+        cancel: run((a, v) => s.cancel(a, v)),
+        preview: run((a, v) => s.preview(a, v)),
+        listProfiles: run(() => s.listProfiles()),
+        saveProfile: run((_a, v) => s.saveProfile(v)),
+        deleteProfile: run((_a, v) => s.deleteProfile(v)),
+        listTypes: run(() => s.listTypes()),
+        saveType: run((_a, v) => s.saveType(v)),
+        getSettings: run(() => s.getSettings()),
+        saveSettings: run((_a, v) => s.saveSettings(v)),
+        listWarehouseRules: run(() => s.listWarehouseRules()),
+        saveWarehouseRule: run((_a, v) => s.saveWarehouseRule(v)),
+      },
+    });
+
+    // Each action is allowed only to roles with the matching permission (root has all).
+    const actions = (names: string[]) => names.map((n) => `${RESOURCE}:${n}`);
+    this.app.acl.registerSnippet({
+      name: `pm.${this.name}.configure`,
+      actions: actions(CONFIGURE_ACTIONS),
+    });
+    this.app.acl.registerSnippet({
+      name: `pm.${this.name}.post`,
+      actions: actions(["post", "preview"]),
+    });
+    this.app.acl.registerSnippet({
+      name: `pm.${this.name}.cancel`,
+      actions: actions(["cancel", "preview"]),
+    });
   }
 
   override async install() {

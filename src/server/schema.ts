@@ -6,6 +6,8 @@ import type { CollectionOptions } from "@nocobase/database";
  * refuses generic writes to them. Only the posting service writes the ledger.
  */
 export const INTERNAL_PREFIX = "mhdInv";
+/** The plugin's API resource: `mhdInventory:post`, `mhdInventory:saveProfile`… */
+export const RESOURCE = "mhdInventory";
 
 const id = { name: "id", type: "bigInt", autoIncrement: true, primaryKey: true, allowNull: false };
 /** Stock records are business data: every backup must include them. */
@@ -115,6 +117,43 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "lastPostingDate", type: "dateOnly" },
     ],
     indexes: [{ fields: ["item", "warehouse", "dimKey"], unique: true }],
+  },
+  {
+    ...base,
+    // How a document collection posts: where its lines, items, quantities and dates are.
+    name: "mhdInvDocumentProfiles",
+    fields: [
+      id,
+      { name: "collectionName", type: "string", allowNull: false, unique: true },
+      { name: "title", type: "string", allowNull: false },
+      { name: "transactionType", type: "string", allowNull: false },
+      // The mapping itself; see profiles.ts (ProfileConfig).
+      { name: "config", type: "json", allowNull: false },
+      { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
+    ],
+  },
+  {
+    ...base,
+    // Settings: one row (id 1).
+    name: "mhdInvSettings",
+    fields: [
+      id,
+      // Postings dated on or before this day are refused.
+      { name: "lockedThrough", type: "dateOnly" },
+      // Where the item and warehouse records are (for pickers, labels and checks).
+      { name: "itemsCollection", type: "string" },
+      { name: "warehousesCollection", type: "string" },
+    ],
+  },
+  {
+    ...base,
+    // Per-warehouse rules; warehouses without a row use the defaults.
+    name: "mhdInvWarehouseRules",
+    fields: [
+      id,
+      { name: "warehouse", type: "string", allowNull: false, unique: true },
+      { name: "allowNegative", type: "boolean", allowNull: false, defaultValue: false },
+    ],
   },
 ];
 

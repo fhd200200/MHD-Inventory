@@ -20,4 +20,9 @@ export type InventoryErrorCode =
   | "PERIOD_CLOSED"
   | "ALREADY_POSTED"
   | "NOT_POSTED"
-  | "ALREADY_CANCELLED";
+  | "ALREADY_CANCELLED"
+  | "NOT_FOUND"
+  | "NO_PROFILE"
+  | "WRONG_STATUS"
+  | "CONDITION_NOT_MET"
+  | "FORBIDDEN";

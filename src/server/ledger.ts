@@ -19,6 +19,7 @@ import {
   type Dimensions,
   type LineInput,
   type Plan,
+  type PlannedMove,
   type PostedMove,
   type Rules,
   type StockKey,
@@ -94,7 +95,13 @@ export class Ledger {
     private readonly rules: (transaction: Transaction) => Promise<Rules> = async () => STRICT_RULES,
   ) {}
 
-  async post(input: PostInput): Promise<PostingResult> {
+  /** Posts in its own transaction. */
+  post(input: PostInput): Promise<PostingResult> {
+    return this.run((transaction) => this.postIn(transaction, input));
+  }
+
+  /** Posts inside the caller's transaction (which must retry deadlocks; see `run`). */
+  async postIn(transaction: Transaction, input: PostInput): Promise<PostingResult> {
     const source = sourceOf(input);
     const postingDate = checkDate(input.postingDate, "Posting date");
     const documentDate =
@@ -104,101 +111,121 @@ export class Ledger {
     if (typeof input.transactionType !== "string" || !input.transactionType) {
       throw new InventoryError("INVALID_INPUT", "Transaction type is required.");
     }
-    return this.retrying(async (transaction) => {
-      const type = await this.type(input.transactionType, transaction);
-      const posting = await this.claim(
-        {
-          kind: "post",
-          ...source,
-          transactionType: type.code,
-          action: type.action,
-          postingDate,
-          documentDate,
-          userId: userOf(input.userId),
-        },
-        transaction,
-      );
-      const request = { action: type.action, postingDate, lines: input.lines };
-      const balances = await this.lock(keysOf(request), transaction);
-      const plan = planPosting(request, lookup(balances), await this.rules(transaction));
-      const moves = await this.write(
-        plan,
-        posting,
-        type,
-        { postingDate, documentDate, ...source },
-        transaction,
-      );
-      return { postingId: posting, kind: "post", ...typeResult(type), moves };
-    });
+    const type = await this.type(input.transactionType, transaction);
+    const posting = await this.claim(
+      {
+        kind: "post",
+        ...source,
+        transactionType: type.code,
+        action: type.action,
+        postingDate,
+        documentDate,
+        userId: userOf(input.userId),
+      },
+      transaction,
+    );
+    const request = { action: type.action, postingDate, lines: input.lines };
+    const balances = await this.lock(keysOf(request), transaction);
+    const plan = planPosting(request, lookup(balances), await this.rules(transaction));
+    const moves = await this.write(
+      plan,
+      posting,
+      type,
+      { postingDate, documentDate, ...source },
+      transaction,
+    );
+    return { postingId: posting, kind: "post", ...typeResult(type), moves };
   }
 
-  async cancel(input: CancelInput): Promise<PostingResult> {
+  /** Cancels in its own transaction. */
+  cancel(input: CancelInput): Promise<PostingResult> {
+    return this.run((transaction) => this.cancelIn(transaction, input));
+  }
+
+  /** Cancels inside the caller's transaction. */
+  async cancelIn(transaction: Transaction, input: CancelInput): Promise<PostingResult> {
     const source = sourceOf(input);
     const postingDate = checkDate(input.postingDate, "Cancel date");
-    return this.retrying(async (transaction) => {
-      const original = await this.db.getModel("mhdInvPostings").findOne({
-        where: { ...source, kind: "post" },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      if (!original) {
-        throw new InventoryError("NOT_POSTED", "This document has not been posted.", 409);
-      }
-      const post = get(original);
-      const type = await this.type(String(post.transactionType), transaction, { any: true });
-      const posting = await this.claim(
-        {
-          kind: "cancel",
-          ...source,
-          transactionType: type.code,
-          action: type.action,
-          postingDate,
-          documentDate: null,
-          userId: userOf(input.userId),
-          reason: typeof input.reason === "string" ? input.reason.slice(0, 2000) : null,
-          cancelsId: post.id,
-        },
-        transaction,
-      );
-      const rows = await this.db.getModel("mhdInvMoves").findAll({
-        where: { postingId: post.id },
-        order: [["id", "ASC"]],
-        transaction,
-      });
-      const moves: PostedMove[] = rows.map((row) => {
-        const m = get(row);
-        return {
-          id: String(m.id),
-          lineId: String(m.sourceLineId),
-          item: String(m.item),
-          warehouse: String(m.warehouse),
-          dimKey: String(m.dimKey),
-          dimensions: (m.dimensions ?? {}) as Dimensions,
-          attributes: (m.attributes ?? {}) as Dimensions,
-          qty: parse(String(m.qty), QTY_SCALE),
-          value: parse(String(m.value), VALUE_SCALE),
-        };
-      });
-      const balances = await this.lock(moves, transaction);
-      const plan = planReversal(
-        moves,
-        postingDate,
-        lookup(balances),
-        await this.rules(transaction),
-      );
-      const written = await this.write(
-        plan,
-        posting,
-        type,
-        { postingDate, documentDate: null, ...source },
-        transaction,
-      );
-      return { postingId: posting, kind: "cancel", ...typeResult(type), moves: written };
+    const original = await this.db.getModel("mhdInvPostings").findOne({
+      where: { ...source, kind: "post" },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
     });
+    if (!original) {
+      throw new InventoryError("NOT_POSTED", "This document has not been posted.", 409);
+    }
+    const post = get(original);
+    const type = await this.type(String(post.transactionType), transaction, { any: true });
+    const posting = await this.claim(
+      {
+        kind: "cancel",
+        ...source,
+        transactionType: type.code,
+        action: type.action,
+        postingDate,
+        documentDate: null,
+        userId: userOf(input.userId),
+        reason: typeof input.reason === "string" ? input.reason.slice(0, 2000) : null,
+        cancelsId: post.id,
+      },
+      transaction,
+    );
+    const rows = await this.db.getModel("mhdInvMoves").findAll({
+      where: { postingId: post.id },
+      order: [["id", "ASC"]],
+      transaction,
+    });
+    const moves: PostedMove[] = rows.map((row) => {
+      const m = get(row);
+      return {
+        id: String(m.id),
+        lineId: String(m.sourceLineId),
+        item: String(m.item),
+        warehouse: String(m.warehouse),
+        dimKey: String(m.dimKey),
+        dimensions: (m.dimensions ?? {}) as Dimensions,
+        attributes: (m.attributes ?? {}) as Dimensions,
+        qty: parse(String(m.qty), QTY_SCALE),
+        value: parse(String(m.value), VALUE_SCALE),
+      };
+    });
+    const balances = await this.lock(moves, transaction);
+    const plan = planReversal(moves, postingDate, lookup(balances), await this.rules(transaction));
+    const written = await this.write(
+      plan,
+      posting,
+      type,
+      { postingDate, documentDate: null, ...source },
+      transaction,
+    );
+    return { postingId: posting, kind: "cancel", ...typeResult(type), moves: written };
+  }
+
+  /**
+   * The moves a posting would write, without writing or locking anything: the
+   * balances may change before the real Post.
+   */
+  async preview(input: PostInput): Promise<PostingResult> {
+    checkDate(input.postingDate, "Posting date");
+    const transaction = await this.db.sequelize.transaction();
+    try {
+      const type = await this.type(String(input.transactionType), transaction);
+      const request = { action: type.action, postingDate: input.postingDate, lines: input.lines };
+      const balances = await this.read(keysOf(request), transaction);
+      const plan = planPosting(request, lookup(balances), await this.rules(transaction));
+      return {
+        postingId: "",
+        kind: "post",
+        ...typeResult(type),
+        moves: plan.moves.map((m) => moveResult(m, "")),
+      };
+    } finally {
+      await transaction.rollback();
+    }
   }
 
   /** Runs `work` in a transaction, again if the database broke a deadlock by aborting it. */
-  private async retrying<T>(work: (transaction: Transaction) => Promise<T>): Promise<T> {
+  async run<T>(work: (transaction: Transaction) => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.db.sequelize.transaction((transaction) => work(transaction));
@@ -248,6 +275,19 @@ export class Ledger {
     }
   }
 
+  /** Current balances, without creating or locking them. */
+  private async read(keys: StockKey[], transaction: Transaction): Promise<Map<string, Balance>> {
+    const balances = new Map<string, Balance>();
+    for (const key of keys) {
+      const row = await this.db.getModel("mhdInvBalances").findOne({
+        where: { item: key.item, warehouse: key.warehouse, dimKey: key.dimKey },
+        transaction,
+      });
+      if (row) balances.set(keyString(key), balanceOf(get(row)));
+    }
+    return balances;
+  }
+
   /** Creates missing balances, then locks every one, in key order. */
   private async lock(keys: StockKey[], transaction: Transaction): Promise<Map<string, Balance>> {
     const model = this.db.getModel("mhdInvBalances");
@@ -264,13 +304,7 @@ export class Ledger {
         lock: transaction.LOCK.UPDATE,
       });
       if (!row) throw new Error(`Balance row missing after insert: ${keyString(key)}`);
-      const b = get(row);
-      balances.set(keyString(key), {
-        qty: parse(String(b.qty), QTY_SCALE),
-        value: parse(String(b.value), VALUE_SCALE),
-        unitCost: parse(String(b.unitCost), COST_SCALE),
-        lastPostingDate: b.lastPostingDate ? String(b.lastPostingDate) : null,
-      });
+      balances.set(keyString(key), balanceOf(get(row)));
     }
     return balances;
   }
@@ -325,22 +359,31 @@ export class Ledger {
         { where: { item: key.item, warehouse: key.warehouse, dimKey: key.dimKey }, transaction },
       );
     }
-    return plan.moves.map((m, i) => ({
-      id: String(get(rows[i]).id),
-      lineId: m.lineId,
-      item: m.item,
-      warehouse: m.warehouse,
-      dimensions: m.dimensions,
-      attributes: m.attributes,
-      qty: format(m.qty, QTY_SCALE),
-      unitCost: format(m.unitCost, COST_SCALE),
-      value: format(m.value, VALUE_SCALE),
-      variance: format(m.variance, VALUE_SCALE),
-      qtyAfter: format(m.qtyAfter, QTY_SCALE),
-      valueAfter: format(m.valueAfter, VALUE_SCALE),
-    }));
+    return plan.moves.map((m, i) => moveResult(m, String(get(rows[i]).id)));
   }
 }
+
+const balanceOf = (b: Row): Balance => ({
+  qty: parse(String(b.qty), QTY_SCALE),
+  value: parse(String(b.value), VALUE_SCALE),
+  unitCost: parse(String(b.unitCost), COST_SCALE),
+  lastPostingDate: b.lastPostingDate ? String(b.lastPostingDate) : null,
+});
+
+const moveResult = (m: PlannedMove, id: string): MoveResult => ({
+  id,
+  lineId: m.lineId,
+  item: m.item,
+  warehouse: m.warehouse,
+  dimensions: m.dimensions,
+  attributes: m.attributes,
+  qty: format(m.qty, QTY_SCALE),
+  unitCost: format(m.unitCost, COST_SCALE),
+  value: format(m.value, VALUE_SCALE),
+  variance: format(m.variance, VALUE_SCALE),
+  qtyAfter: format(m.qtyAfter, QTY_SCALE),
+  valueAfter: format(m.valueAfter, VALUE_SCALE),
+});
 
 function sourceOf(input: { sourceCollection: unknown; sourceId: unknown }) {
   const { sourceCollection, sourceId } = input;
