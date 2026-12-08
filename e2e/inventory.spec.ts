@@ -175,19 +175,24 @@ test("an administrator sets up receipts for inventory", async ({ page }) => {
     .last()
     .click();
   await page.getByRole("button", { name: "Add transaction type" }).click();
-  await expect(page.locator(".ant-modal-wrap:visible").getByLabel("Code")).toHaveValue("");
+  const typeForm = page.locator(".ant-modal-wrap:visible");
+  await expect(typeForm.getByLabel("Code")).toHaveValue("");
+  // A new type of our own, used by the profile below (the editor must offer it).
+  await typeForm.getByLabel("Code").fill("E2E-RCV");
+  await typeForm.getByLabel("Title").fill("E2E receipt");
+  await typeForm.locator(".ant-select", { has: page.locator("#mhdInvType_action") }).click();
   await page
-    .locator(".ant-modal-wrap:visible")
-    .getByRole("button", { name: "Close", exact: true })
-    .last()
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "receive" })
     .click();
+  await typeForm.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".ant-tabs-tabpane-active .ant-table-tbody")).toContainText("E2E-RCV");
   await page.getByRole("tab", { name: "Document profiles" }).click();
 
   await page.getByTestId("mhd-inv-add-profile").click();
   const modal = page.locator(".ant-modal-wrap:visible .ant-modal").last();
   await choose(modal, page, "Document collection", "Receipts (e2e_receipts)");
   await modal.getByLabel("Title", { exact: true }).fill("Goods receipts");
-  await choose(modal, page, "Transaction type", "RCV-PO");
+  await choose(modal, page, "Transaction type", "E2E-RCV");
   await choose(modal, page, "Lines field", "Lines (lines)");
   await choose(modal, page, "Status field", "Status (status)");
   await modal.getByLabel("Draft value").fill("draft");

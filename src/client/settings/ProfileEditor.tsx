@@ -36,14 +36,7 @@ interface Values {
 }
 
 const MANY = new Set(["hasMany", "belongsToMany", "hasOne"]);
-const DATE_TYPES = new Set([
-  "date",
-  "dateOnly",
-  "datetime",
-  "datetimeTz",
-  "datetimeNoTz",
-  "unixTimestamp",
-]);
+const DATE_TYPES = new Set(["date", "dateOnly", "datetime", "datetimeTz", "datetimeNoTz"]);
 
 const toPairs = (map: Record<string, string> | undefined): Pair[] =>
   Object.entries(map ?? {}).map(([name, field]) => ({ name, field }));

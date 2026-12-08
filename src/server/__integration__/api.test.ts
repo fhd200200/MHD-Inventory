@@ -164,6 +164,7 @@ describe("profiles", () => {
       { config: config({ line: { item: "item", warehouse: "doc.warehouse", qty: "quantity" } }) },
       { config: config(), transactionType: "NOPE" },
       { config: config({ statusField: "missing" }) },
+      { config: config({ postingDateField: "code" }) },
       { config: config({ statuses: { draft: "draft", posted: "draft", cancelled: "cancelled" } }) },
       { collectionName: "mhdInvMoves", config: config() },
       { config: { ...config(), extra: 1 } },

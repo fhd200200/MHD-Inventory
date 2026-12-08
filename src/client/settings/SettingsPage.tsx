@@ -90,6 +90,11 @@ function ProfilesTab({ api }: { api: InventoryApi }) {
     void load();
   }, [load]);
   const act = useAct(load);
+  /** Opens the editor on fresh metadata (types or fields may have changed since). */
+  const edit = async (row: ProfileRow | "new") => {
+    await load();
+    setEditing(row);
+  };
   const titleOf = (name: string) =>
     metadata?.collections.find((c) => c.name === name)?.title ?? name;
 
@@ -102,7 +107,7 @@ function ProfilesTab({ api }: { api: InventoryApi }) {
         <Button
           type="primary"
           disabled={!metadata}
-          onClick={() => setEditing("new")}
+          onClick={() => void edit("new")}
           data-testid="mhd-inv-add-profile"
         >
           {t("Add document profile")}
@@ -148,7 +153,7 @@ function ProfilesTab({ api }: { api: InventoryApi }) {
             key: "actions",
             render: (_, row) => (
               <Space>
-                <Button type="link" onClick={() => setEditing(row)}>
+                <Button type="link" onClick={() => void edit(row)}>
                   {t("Edit")}
                 </Button>
                 <Popconfirm

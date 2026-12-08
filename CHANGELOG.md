@@ -27,6 +27,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- The profile editor showed a transaction type added in the same visit only after a page reload; it now loads fresh metadata each time it opens.
+- Unix timestamp fields are no longer offered (or accepted) as posting or document date fields: they have no calendar day by themselves.
 - A profile edit or delete at the moment of the collection's first post could miss that post. Posts take a shared lock on the profile; an edit or delete takes the exclusive lock, so it waits for them and counts their postings.
 - A collection that is a document and also another profile's lines was checked only as a document; its parent's lock is checked too now.
 - Record actions saw a profile change only after 30 seconds; the settings page now clears their cache.

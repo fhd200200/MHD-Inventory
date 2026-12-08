@@ -117,8 +117,15 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
     }
   };
   docField(config.statusField, "Status field");
-  docField(config.postingDateField, "Posting date field");
-  docField(config.documentDateField, "Document date field");
+  const dateField = (name: string | null | undefined, label: string) => {
+    docField(name, label);
+    const type = name ? fieldOf(db, collectionName, name)?.type : null;
+    if (type && !DATE_TYPES.has(type)) {
+      throw fail(`${label}: ${name} must be a date field.`);
+    }
+  };
+  dateField(config.postingDateField, "Posting date field");
+  dateField(config.documentDateField, "Document date field");
   const { line } = config;
   check(line.item, "Item");
   check(line.warehouse, "Warehouse");
@@ -218,6 +225,9 @@ export async function loadDocument(
     })),
   };
 }
+
+/** Date fields a profile may read; a Unix timestamp has no calendar day by itself. */
+const DATE_TYPES = new Set(["date", "dateOnly", "datetime", "datetimeTz", "datetimeNoTz"]);
 
 /** "YYYY-MM-DD" from a date-only string or a date-time; null when empty. */
 export function dateOf(value: unknown): string | null {
