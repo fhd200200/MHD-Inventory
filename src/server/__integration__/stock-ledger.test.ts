@@ -316,4 +316,29 @@ describe("The pages that Create inventory pages made", () => {
       "INVALID_INPUT",
     );
   });
+  it("are made by one run at a time, held until it is done or a while has passed", async () => {
+    // Two runs starting together: exactly one holds the pages.
+    const [a, b] = await Promise.all([
+      call(root, "savePages", { run: "run-a" }),
+      call(root, "savePages", { run: "run-b" }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const [winner, loser] = a.status === 200 ? ["run-a", "run-b"] : ["run-b", "run-a"];
+    const busy = await call(root, "savePages", { run: loser, ledger: "99" });
+    expect(busy.error?.code).toBe("PAGES_BUSY");
+    expect((await call(root, "getPages")).data).not.toMatchObject({ ledger: "99" });
+    // The holder goes on; a call with no run (as before) is not held up either.
+    expect((await call(root, "savePages", { run: winner, pending: {} })).status).toBe(200);
+    await call(root, "savePages", { run: winner, done: true });
+    expect((await call(root, "savePages", { run: loser })).status).toBe(200);
+    // A run that never finished holds the pages only for a while.
+    const row = await app.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
+    const pages = row!.get("pages") as Record<string, unknown>;
+    await app.db.getRepository("mhdInvSettings").update({
+      filterByTk: 1,
+      values: { pages: { ...pages, run: { token: loser, until: Date.now() - 1 } } },
+    });
+    expect((await call(root, "savePages", { run: "run-c" })).status).toBe(200);
+    expect((await call(root, "savePages", { run: "run-c", done: true })).status).toBe(200);
+  });
 });

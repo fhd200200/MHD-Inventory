@@ -17,6 +17,7 @@ function server(saved: Partial<InventoryPages> = {}) {
   // The pages made, by their key: route and the grid of their first tab.
   const made = new Map<string, { route: string; tab: string; grid: string }>();
   let route = 100;
+  let holder: string | undefined;
   const strings = (map: Record<string, string | null | undefined>) =>
     Object.fromEntries(
       Object.entries(map).filter((e): e is [string, string] => typeof e[1] === "string"),
@@ -31,8 +32,13 @@ function server(saved: Partial<InventoryPages> = {}) {
       }
       return found;
     },
+    // As the plugin's server: one run at a time.
     savePages: async (change: PagesChange) => {
-      const { pending, planned, ...routes } = change;
+      const { pending, planned, run, done, ...routes } = change;
+      if (holder && run !== holder) {
+        throw Object.assign(new Error("busy"), { code: "PAGES_BUSY", status: 409 });
+      }
+      if (run) holder = done ? undefined : run;
       pages = {
         ...pages,
         ...routes,
@@ -60,7 +66,7 @@ function server(saved: Partial<InventoryPages> = {}) {
       return url;
     },
   } as unknown as InventoryApi;
-  return { api, requests, pages: () => pages };
+  return { api, requests, pages: () => pages, holder: () => holder };
 }
 
 /** The same server, failing the requests `fails` picks. */
@@ -202,6 +208,31 @@ describe("createInventoryPages", () => {
       ["flowModels:save", "grid104"],
     ]);
     expect(pages()).toMatchObject({ ledger: "103", pending: {}, planned: {} });
+  });
+
+  it("makes the pages in one run at a time, and lets go when done or failed", async () => {
+    const { api, requests, holder } = server();
+    // A second run starting while the first makes its pages is refused.
+    let second: Promise<unknown> | undefined;
+    const first = failing(api, (url) => {
+      if (url === "flowSurfaces:createMenu") second ??= createInventoryPages(api, t);
+      return false;
+    });
+    await createInventoryPages(first, t);
+    await expect(second).rejects.toMatchObject({ code: "PAGES_BUSY" });
+    expect(requests.filter((r) => r.url === "flowSurfaces:createPage")).toHaveLength(3);
+    expect(holder()).toBeUndefined();
+    // A run that fails lets go too, so the next one can start at once.
+    const { api: other } = server();
+    await expect(
+      createInventoryPages(
+        failing(other, (url) => url === "flowSurfaces:createMenu"),
+        t,
+      ),
+    ).rejects.toThrow("offline");
+    await expect(createInventoryPages(other, t)).resolves.toMatchObject({
+      created: ["balances", "ledger", "reconciliation"],
+    });
   });
 
   it("makes a page with a new key when the planned one was never made", async () => {

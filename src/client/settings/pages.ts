@@ -1,4 +1,4 @@
-import type { InventoryApi, InventoryPages } from "../api";
+import type { InventoryApi, InventoryPages, PagesChange } from "../api";
 
 /** The stock pages "Create inventory pages" makes, each with one block of this plugin. */
 export const DEFAULT_PAGES = [
@@ -51,6 +51,22 @@ export async function createInventoryPages(
   api: InventoryApi,
   t: (text: string) => string,
 ): Promise<{ created: DefaultPageKey[]; kept: DefaultPageKey[] }> {
+  // One run at a time: a second administrator pressing the button meanwhile is refused.
+  const run = newUid();
+  const save = (change: PagesChange) => api.savePages({ ...change, run });
+  await save({});
+  try {
+    return await makePages(api, t, save);
+  } finally {
+    await api.savePages({ run, done: true }).catch(() => undefined);
+  }
+}
+
+async function makePages(
+  api: InventoryApi,
+  t: (text: string) => string,
+  save: (change: PagesChange) => Promise<InventoryPages>,
+): Promise<{ created: DefaultPageKey[]; kept: DefaultPageKey[] }> {
   const pages: InventoryPages = await api.getPages();
   let group = pages.group;
   if (!group) {
@@ -60,7 +76,7 @@ export async function createInventoryPages(
       icon: "DatabaseOutlined",
     });
     group = String(menu.routeId);
-    await api.savePages({ group });
+    await save({ group });
   }
   const created: DefaultPageKey[] = [];
   const kept: DefaultPageKey[] = [];
@@ -83,7 +99,7 @@ export async function createInventoryPages(
     }
     if (!grid) {
       const uid = newUid();
-      await api.savePages({ planned: { [page.key]: uid } });
+      await save({ planned: { [page.key]: uid } });
       const made = await api.request<{ routeId: string | number; gridUid: string }>(
         "flowSurfaces:createPage",
         {
@@ -96,7 +112,7 @@ export async function createInventoryPages(
       );
       route = String(made.routeId);
       grid = made.gridUid;
-      await api.savePages({ [page.key]: route, pending: { [page.key]: grid } });
+      await save({ [page.key]: route, pending: { [page.key]: grid } });
     }
     // The block, saved as the UI editor saves a block added to the page.
     await api.request("flowModels:save", {
@@ -110,7 +126,7 @@ export async function createInventoryPages(
       sortIndex: 1,
       flowRegistry: {},
     });
-    await api.savePages({
+    await save({
       [page.key]: route,
       pending: { [page.key]: null },
       planned: { [page.key]: null },

@@ -259,6 +259,8 @@ export const AR: Record<string, string> = {
   "Pages made: {{count}}. Reload the page to see them in the menu.":
     "اتعمل {{count}} صفحة. اعمل تحديث للصفحة عشان تظهر في القايمة.",
   "Every page is there already.": "كل الصفحات موجودة أصلًا.",
+  "Another administrator is making the inventory pages. Try again in a minute.":
+    "في أدمن تاني بيعمل صفحات المخزون دلوقتي. جرّب تاني بعد دقيقة.",
   "Makes an Inventory menu with ready pages. They are ordinary pages: change them in the UI editor as you like. Pages already made are left as they are; a deleted one is made again.":
     'بيعمل قايمة "المخزون" فيها صفحات جاهزة. دي صفحات عادية تقدر تعدّلها بمحرر الواجهة زي ما تحب. الصفحات اللي اتعملت قبل كده مبتتلمسش، واللي اتمسحت بتتعمل تاني.',
 };

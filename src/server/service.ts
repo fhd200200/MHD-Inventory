@@ -37,6 +37,8 @@ import {
 
 /** The pages "Create inventory pages" makes: a menu group and the stock pages in it. */
 export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation"] as const;
+/** How long a run of "Create inventory pages" holds the pages after each of its calls. */
+export const PAGES_RUN_MS = 2 * 60 * 1000;
 export type PageKey = (typeof PAGE_KEYS)[number];
 
 type Row = Record<string, unknown>;
@@ -1027,9 +1029,14 @@ export class InventoryService {
   }
 
   /**
-   * Records the routes of pages just made, and the grids still waiting for their block
+   * Records the routes of pages just made, the grids still waiting for their block
    * (`pending`, null once the block is saved), and the key each page is about to be
    * made with (`planned`, null once it is done). Only the pages given change.
+   *
+   * One run makes pages at a time: each call of a run carries its token (`run`), which
+   * holds the pages for that run for {@link PAGES_RUN_MS}, renewed on each call, until it
+   * ends (`done`). A call of another run in that time is refused with PAGES_BUSY, so two
+   * administrators pressing the button together cannot both make a missing page.
    */
   async savePages(values: unknown) {
     const route = z.union([z.string().min(1), z.number()]).nullish();
@@ -1042,32 +1049,62 @@ export class InventoryService {
           ...Object.fromEntries(PAGE_KEYS.map((k) => [k, route])),
           pending: grids.optional(),
           planned: grids.optional(),
+          run: z.string().min(1).max(64).optional(),
+          done: z.boolean().optional(),
         })
         .strict(),
       values,
     ) as Partial<Record<PageKey, string | number | null>> & {
       pending?: Partial<Record<PageKey, string | null>>;
       planned?: Partial<Record<PageKey, string | null>>;
+      run?: string;
+      done?: boolean;
     };
     const repo = this.db.getRepository("mhdInvSettings");
-    const row = await repo.findOne({ filterByTk: 1 });
-    const pages = { ...(((row?.get("pages") as Row | null) ?? {}) as Row) };
-    const merge = (before: unknown, change: Partial<Record<PageKey, string | null>> = {}) => {
-      const out: Row = {};
-      for (const key of PAGE_KEYS) {
-        const value = change[key] === undefined ? (before as Row | undefined)?.[key] : change[key];
-        if (typeof value === "string") out[key] = value;
-      }
-      return out;
-    };
-    for (const key of PAGE_KEYS) {
-      const id = input[key];
-      if (id !== undefined) pages[key] = id === null ? null : String(id);
+    // The row to lock: made first if missing, by whichever call gets there first.
+    if (!(await repo.findOne({ filterByTk: 1 }))) {
+      await repo.create({ values: { id: 1 } }).catch(async (error: unknown) => {
+        if (!(await repo.findOne({ filterByTk: 1 }))) throw error;
+      });
     }
-    pages.pending = merge(pages.pending, input.pending);
-    pages.planned = merge(pages.planned, input.planned);
-    if (row) await repo.update({ filterByTk: 1, values: { pages } });
-    else await repo.create({ values: { id: 1, pages } });
+    await this.db.sequelize.transaction(async (transaction) => {
+      const row = await this.db.getModel("mhdInvSettings").findOne({
+        where: { id: 1 },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const pages = { ...(((row?.get("pages") as Row | null) ?? {}) as Row) };
+      const now = Date.now();
+      const held = pages.run as { token?: string; until?: number } | undefined;
+      if (held?.token && held.token !== input.run && Number(held.until) > now) {
+        throw new InventoryError(
+          "PAGES_BUSY",
+          "Another administrator is making the inventory pages. Try again in a minute.",
+          409,
+        );
+      }
+      const merge = (before: unknown, change: Partial<Record<PageKey, string | null>> = {}) => {
+        const out: Row = {};
+        for (const key of PAGE_KEYS) {
+          const value =
+            change[key] === undefined ? (before as Row | undefined)?.[key] : change[key];
+          if (typeof value === "string") out[key] = value;
+        }
+        return out;
+      };
+      for (const key of PAGE_KEYS) {
+        const id = input[key];
+        if (id !== undefined) pages[key] = id === null ? null : String(id);
+      }
+      pages.pending = merge(pages.pending, input.pending);
+      pages.planned = merge(pages.planned, input.planned);
+      // The run's hold is renewed with each of its calls, and let go when it is done.
+      if (input.run)
+        pages.run = input.done ? null : { token: input.run, until: now + PAGES_RUN_MS };
+      await this.db
+        .getRepository("mhdInvSettings")
+        .update({ filterByTk: 1, values: { pages }, transaction });
+    });
     return this.getPages();
   }
 

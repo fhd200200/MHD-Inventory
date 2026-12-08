@@ -200,6 +200,10 @@ Each page's key is chosen and recorded (`planned`) before the page is made, so a
 made but not recorded is found by that key; its grid is then marked as waiting for its
 block (`pending`) until the block is saved. The menu group needs neither: NocoBase gives
 back the group of the same title under the same parent rather than making another.
+One run makes pages at a time: each `savePages` call of a run carries its token (`run`),
+which holds the pages for two minutes, renewed on each call, until the run ends
+(`done: true`). Another run in that time is refused with `PAGES_BUSY` (409), so two
+administrators pressing the button together cannot both make a missing page.
 
 ## Opening balances
 

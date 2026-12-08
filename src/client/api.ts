@@ -105,6 +105,10 @@ export type InventoryPages = Record<"group" | PageName, string | null> & {
 export type PagesChange = Partial<Record<"group" | PageName, string | null>> & {
   pending?: Partial<Record<PageName, string | null>>;
   planned?: Partial<Record<PageName, string | null>>;
+  /** The run making the pages: only one at a time (PAGES_BUSY otherwise). */
+  run?: string;
+  /** The run is over, and lets go of the pages. */
+  done?: boolean;
 };
 
 export interface ProfileConfig {

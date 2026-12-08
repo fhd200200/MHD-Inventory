@@ -52,6 +52,8 @@ export function errorText(t: TFunction, error: ApiError): string {
       return t("Line {{line}}: an opening balance needs a unit cost above zero.", d);
     case "WORKFLOW_FAILED":
       return t('The workflow "{{title}}" failed, so nothing was posted.', d);
+    case "PAGES_BUSY":
+      return t("Another administrator is making the inventory pages. Try again in a minute.");
     default:
       return error.status === 403 ? t("You do not have permission to do this.") : error.message;
   }
