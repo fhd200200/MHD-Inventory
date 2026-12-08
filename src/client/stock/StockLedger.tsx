@@ -1,0 +1,164 @@
+import { Alert, DatePicker, Select, Space, Table, Tag } from "antd";
+import React, { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { ApiError, InventoryApi, LedgerRow, Option } from "../api";
+import { amount, money } from "../documents/MovesTable";
+import { errorText } from "../documents/errorText";
+import { NS } from "../locale";
+
+const PAGE_SIZE = 20;
+
+/** A date picker's value: only its day is sent. */
+type Day = { format: (pattern: string) => string } | null;
+
+type Filters = {
+  item?: string;
+  warehouse?: string;
+  transactionType?: string;
+  fromDate?: string;
+  toDate?: string;
+};
+
+/**
+ * The stock ledger of every document, newest first, narrowed by item, warehouse,
+ * transaction type and posting dates (as ERPNext's Stock Ledger or SAP's MB51).
+ */
+export function StockLedger(props: { api: InventoryApi }) {
+  const { api } = props;
+  const { t } = useTranslation(NS);
+  const [filters, setFilters] = useState<Filters>({});
+  const [page, setPage] = useState(1);
+  const [options, setOptions] = useState<{
+    items: Option[];
+    warehouses: Option[];
+    types: Option[];
+  } | null>(null);
+  const [data, setData] = useState<{ items: LedgerRow[]; total: number } | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+
+  useEffect(() => {
+    api.ledgerFilters().then(setOptions, (e: ApiError) => setError(e));
+  }, [api]);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api.moves({ ...filters, page, pageSize: PAGE_SIZE }));
+      setError(null);
+    } catch (e) {
+      setError(e as ApiError);
+    }
+  }, [api, filters, page]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const narrow = (change: Filters) => {
+    setFilters((f) => ({ ...f, ...change }));
+    setPage(1);
+  };
+  const day = (value: Day) => (value ? value.format("YYYY-MM-DD") : undefined);
+  const select = (
+    testId: string,
+    placeholder: string,
+    choices: Option[] | undefined,
+    key: "item" | "warehouse" | "transactionType",
+  ) => (
+    <Select
+      data-testid={testId}
+      style={{ minWidth: 180 }}
+      allowClear
+      showSearch
+      optionFilterProp="label"
+      placeholder={placeholder}
+      options={choices ?? []}
+      loading={!options && !error}
+      value={filters[key]}
+      onChange={(value?: string) => narrow({ [key]: value })}
+    />
+  );
+
+  return (
+    <div data-testid="mhd-inv-stock-ledger">
+      <Space wrap style={{ marginBottom: 12 }}>
+        {select("mhd-inv-ledger-item", t("Item"), options?.items, "item")}
+        {select("mhd-inv-ledger-warehouse", t("Warehouse"), options?.warehouses, "warehouse")}
+        {select("mhd-inv-ledger-type", t("Transaction type"), options?.types, "transactionType")}
+        <DatePicker
+          data-testid="mhd-inv-ledger-from"
+          placeholder={t("From")}
+          onChange={(value: Day) => narrow({ fromDate: day(value) })}
+        />
+        <DatePicker
+          data-testid="mhd-inv-ledger-to"
+          placeholder={t("To")}
+          onChange={(value: Day) => narrow({ toDate: day(value) })}
+        />
+      </Space>
+      {error && <Alert type="error" showIcon message={errorText(t, error)} />}
+      <Table<LedgerRow>
+        size="small"
+        rowKey="id"
+        loading={!data && !error}
+        dataSource={data?.items ?? []}
+        locale={{ emptyText: t("No moves.") }}
+        pagination={{
+          current: page,
+          pageSize: PAGE_SIZE,
+          total: data?.total ?? 0,
+          onChange: setPage,
+          showSizeChanger: false,
+        }}
+        columns={[
+          { title: t("Date"), dataIndex: "postingDate" },
+          {
+            title: t("Document"),
+            key: "document",
+            render: (_, r) => r.documentLabel ?? r.sourceId,
+          },
+          {
+            title: t("Type"),
+            key: "type",
+            render: (_, r) => (
+              <Tag color={r.reversalOfId ? "red" : "blue"}>
+                {r.reversalOfId ? t("Reversal") : r.transactionType}
+              </Tag>
+            ),
+          },
+          { title: t("Item"), dataIndex: "itemLabel" },
+          { title: t("Warehouse"), dataIndex: "warehouseLabel" },
+          {
+            title: t("In"),
+            key: "in",
+            align: "end",
+            render: (_, r) => (r.qty.startsWith("-") ? "" : amount(r.qty)),
+          },
+          {
+            title: t("Out"),
+            key: "out",
+            align: "end",
+            render: (_, r) => (r.qty.startsWith("-") ? amount(r.qty.slice(1)) : ""),
+          },
+          {
+            title: t("Stock after"),
+            dataIndex: "qtyAfter",
+            align: "end",
+            render: (v: string) => amount(v),
+          },
+          {
+            title: t("Value"),
+            dataIndex: "value",
+            align: "end",
+            render: (v: string) => money(v),
+          },
+          {
+            title: t("Value after"),
+            dataIndex: "valueAfter",
+            align: "end",
+            render: (v: string) => money(v),
+          },
+        ]}
+      />
+    </div>
+  );
+}

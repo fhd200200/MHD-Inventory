@@ -148,6 +148,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "warehousesCollection", type: "string" },
       // The reconciliation report: where the cost entries of stock documents are.
       { name: "reconciliation", type: "json" },
+      // The menu routes "Create inventory pages" made, by page: it makes only those missing.
+      { name: "pages", type: "json" },
     ],
   },
   {

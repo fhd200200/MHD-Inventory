@@ -81,7 +81,21 @@ export interface LedgerRow extends BalanceRow {
   sourceCollection: string;
   sourceId: string;
   reversalOfId: string | null;
+  /** The document's title (its collection's title field), else its key. */
+  documentLabel?: string;
 }
+
+/** A choice in the stock ledger's filters. */
+export interface Option {
+  value: string;
+  label: string;
+}
+
+/** What "Create inventory pages" made, by page: the menu route, or null if missing. */
+export type InventoryPages = Record<
+  "group" | "balances" | "ledger" | "reconciliation",
+  string | null
+>;
 
 export interface ProfileConfig {
   linesField: string;
@@ -293,9 +307,26 @@ export class InventoryApi {
     sourceId?: string | number;
     item?: string;
     warehouse?: string;
+    transactionType?: string;
+    fromDate?: string;
+    toDate?: string;
     page: number;
     pageSize: number;
   }) => this.call<{ items: LedgerRow[]; total: number }>("moves", query);
+  ledgerFilters = () =>
+    this.call<{ items: Option[]; warehouses: Option[]; types: Option[] }>("ledgerFilters");
+  getPages = () => this.call<InventoryPages>("getPages");
+  savePages = (pages: Partial<InventoryPages>) => this.call<InventoryPages>("savePages", pages);
+
+  /** Any other NocoBase action, such as the menu and page builder (`flowSurfaces`). */
+  async request<T>(url: string, data: unknown): Promise<T> {
+    try {
+      const res = await this.client.request({ url, method: "post", data, skipNotify: true });
+      return res.data?.data as T;
+    } catch (error) {
+      throw toApiError(error);
+    }
+  }
 
   metadata = () => this.call<Metadata>("metadata");
   listProfiles = () => this.call<ProfileRow[]>("listProfiles");

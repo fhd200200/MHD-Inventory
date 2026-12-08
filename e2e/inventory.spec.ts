@@ -900,3 +900,55 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   await expect(page.getByTestId("mhd-inv-available-short")).toHaveText(["10"]);
   await docShot(page, "available-lines");
 });
+
+test("an administrator creates the inventory pages", async ({ page, request }) => {
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Pages" }).click();
+  const tab = page.getByTestId("mhd-inv-pages");
+  const create = tab.getByRole("button", { name: "Create inventory pages" });
+  await expect(tab.getByText("Not made")).toHaveCount(4);
+  await create.click();
+  await expect(page.getByText("Pages made: 3.", { exact: false })).toBeVisible();
+  await expect(tab.getByText("Made", { exact: true })).toHaveCount(4);
+  await expect(create).toBeDisabled();
+
+  // Ordinary pages in an "Inventory" menu, each with its block.
+  await page.reload();
+  await page.getByRole("menuitem", { name: "Inventory" }).first().click();
+  await page.getByRole("menuitem", { name: "Stock balances" }).first().click();
+  await expect(page.getByTestId("mhd-inv-balances")).toBeVisible();
+  await page.getByRole("menuitem", { name: "Stock reconciliation" }).first().click();
+  await expect(page.getByTestId("mhd-inv-reconciliation")).toBeVisible();
+  await page.getByRole("menuitem", { name: "Stock ledger" }).first().click();
+  const ledger = page.getByTestId("mhd-inv-stock-ledger");
+  const rows = ledger.locator(".ant-table-tbody tr.ant-table-row");
+  await expect(rows.first()).toBeVisible();
+  const all = await rows.count();
+  // Narrowed to one warehouse: every move left is in it.
+  await ledger.getByTestId("mhd-inv-ledger-warehouse").click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Site store" })
+    .first()
+    .click();
+  await expect(async () => {
+    const warehouses = await rows.locator("td:nth-child(5)").allTextContents();
+    expect(warehouses.length).toBeGreaterThan(0);
+    expect(warehouses.length).toBeLessThan(all);
+    expect(new Set(warehouses)).toEqual(new Set(["Site store"]));
+  }).toPass();
+  await docShot(page, "stock-ledger");
+
+  // A deleted page is made again; the others are left as they are.
+  const pages = await call<{ ledger: string }>(request, adminToken, "mhdInventory:getPages");
+  const res = await request.post(`/api/desktopRoutes:destroy?filterByTk=${pages.ledger}`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  expect(res.ok()).toBeTruthy();
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Pages" }).click();
+  await expect(tab.getByText("Not made")).toHaveCount(1);
+  await create.click();
+  await expect(page.getByText("Pages made: 1.", { exact: false })).toBeVisible();
+  await expect(create).toBeDisabled();
+});

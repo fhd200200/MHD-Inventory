@@ -11,6 +11,7 @@ import {
   DocumentStockMovesBlockModel,
   PostDocumentActionModel,
   StockBalancesBlockModel,
+  StockLedgerBlockModel,
   StockReconciliationBlockModel,
 } from "../client/models";
 import { SettingsPage } from "../client/settings/SettingsPage";
@@ -24,6 +25,7 @@ export default class MhdInventoryClientV2 extends Plugin {
       PostDocumentActionModel,
       CancelPostingActionModel,
       StockBalancesBlockModel,
+      StockLedgerBlockModel,
       DocumentStockMovesBlockModel,
       StockReconciliationBlockModel,
       AvailableStockColumnModel,

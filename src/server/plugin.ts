@@ -27,10 +27,12 @@ const CONFIGURE_ACTIONS = [
   "getReconciliation",
   "saveReconciliation",
   "metadata",
+  "getPages",
+  "savePages",
 ];
 
 /** Reading stock: granted by `pm.mhd-inventory.view` and the other inventory permissions. */
-const READ_STOCK = ["balances", "moves", "reconcile", "available"];
+const READ_STOCK = ["balances", "moves", "ledgerFilters", "reconcile", "available"];
 /** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
 const SNIPPET = "pm.mhd-inventory";
 
@@ -118,6 +120,7 @@ export default class MhdInventoryServer extends Plugin {
         balances: run((_a, v) => s.balances(v)),
         available: run((a, v) => s.available(a, v)),
         moves: run((_a, v) => s.moves(v)),
+        ledgerFilters: run(() => s.ledgerFilters()),
         metadata: run(() => s.metadata()),
         listProfiles: run(() => s.listProfiles()),
         saveProfile: run((_a, v) => s.saveProfile(v)),
@@ -131,6 +134,8 @@ export default class MhdInventoryServer extends Plugin {
         reconcile: run((a, v) => s.reconcile(a, v)),
         getReconciliation: run(() => s.getReconciliation()),
         saveReconciliation: run((_a, v) => s.saveReconciliation(v)),
+        getPages: run(() => s.getPages()),
+        savePages: run((_a, v) => s.savePages(v)),
       },
     });
 

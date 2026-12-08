@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Added
 
 - "Available stock" column for a document's lines: in a sub-table of the document's form it shows, while the lines are typed, the stock of each line's item in its warehouse (and dimensions) left for it after the lines above it (including stock an earlier transfer line brings in), in the line's unit, as a Post applies them; red, with what the line needs, when it takes more than is left. It works in a table of a document's saved lines too. Action `available` (permission `pm.mhd-inventory.view`).
+- "Stock ledger" block: every move, newest first, narrowed by item, warehouse, transaction type and posting dates, with the document's title, in and out quantities, the stock and value after each move. `moves` takes those filters (none required now) and returns `documentLabel`; new action `ledgerFilters` (permission `pm.mhd-inventory.view`).
+- Default pages: **Settings > MHD Inventory > Pages > Create inventory pages** makes an "Inventory" menu with Stock balances, Stock ledger and Stock reconciliation pages, through NocoBase's page builder, so they are ordinary pages to change in the UI editor. Only missing pages are made; one that was deleted is made again. Actions `getPages` and `savePages` (permission `pm.mhd-inventory.configure`).
 
 ## [0.1.0-alpha.1] - 2026-12-08
 

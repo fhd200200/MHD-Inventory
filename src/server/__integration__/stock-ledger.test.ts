@@ -1,0 +1,270 @@
+import type { Model } from "@nocobase/database";
+import { createMockServer, type MockServer } from "@nocobase/test";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import MhdInventoryServer from "../plugin";
+
+let app: MockServer;
+type Agent = ReturnType<MockServer["agent"]>;
+let root: Agent;
+let viewer: Agent;
+
+async function call(agent: Agent, action: string, values: unknown = {}) {
+  const res = await agent.resource("mhdInventory")[action]!({ values });
+  const body = res.body as { data?: unknown; errors?: Array<{ message: string; code?: string }> };
+  return { status: res.status, data: body.data as never, error: body.errors?.[0] };
+}
+
+const field = (name: string, type: string, extra: object = {}) => ({ name, type, ...extra });
+const m2o = (name: string, target: string) => ({
+  name,
+  type: "belongsTo",
+  target,
+  foreignKey: `${name}_id`,
+  interface: "m2o",
+});
+
+async function collection(name: string, fields: object[], extra: object = {}) {
+  await app.db
+    .getRepository("collections")
+    .create({ values: { name, fields, ...extra }, context: {} });
+}
+
+const MAIN = 1;
+const SITE = 2;
+const REBAR = 1;
+const CEMENT = 2;
+
+async function postDoc(
+  name: string,
+  code: string,
+  date: string,
+  warehouse: number,
+  lines: Array<{ item: number; quantity: string; unit_cost?: string }>,
+) {
+  const record = await app.db.getRepository(name).create({
+    values: { code, status: "draft", warehouse_id: warehouse, doc_date: date },
+  });
+  const id = record.get("id") as number;
+  for (const { item, ...line } of lines) {
+    await app.db
+      .getRepository(`${name}_lines`)
+      .create({ values: { item_id: item, ...line, doc_id: id } });
+  }
+  const posted = await call(root, "post", { collection: name, filterByTk: id });
+  expect(posted.error, JSON.stringify(posted.error)).toBeUndefined();
+  return id;
+}
+
+type Moves = {
+  total: number;
+  items: Array<{
+    item: string;
+    warehouse: string;
+    transactionType: string;
+    postingDate: string;
+    qty: string;
+    itemLabel: string;
+    warehouseLabel: string;
+    documentLabel: string;
+  }>;
+};
+
+beforeAll(async () => {
+  app = await createMockServer({
+    acl: true,
+    plugins: [
+      "field-sort",
+      "users",
+      "acl",
+      "auth",
+      "data-source-manager",
+      "data-source-main",
+      "error-handler",
+      "system-settings",
+      [MhdInventoryServer, { name: "@mhd/plugin-inventory" }],
+    ],
+  });
+  await collection("items", [field("name", "string")]);
+  await collection("warehouses", [field("name", "string")]);
+  for (const doc of ["receipts", "issues"]) {
+    // Documents show by their code in the ledger.
+    await collection(
+      doc,
+      [
+        field("code", "string"),
+        field("status", "string"),
+        field("doc_date", "dateOnly"),
+        m2o("warehouse", "warehouses"),
+      ],
+      { titleField: "code" },
+    );
+    await collection(`${doc}_lines`, [
+      m2o("item", "items"),
+      m2o("doc", doc),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    await app.db.getRepository("collections.fields", doc).create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: `${doc}_lines`,
+        foreignKey: "doc_id",
+        interface: "o2m",
+      },
+      context: {},
+    });
+  }
+  await app.db
+    .getRepository("roles")
+    .create({ values: { name: "viewer", snippets: ["pm.mhd-inventory.view"] } });
+  const viewerUser = await app.db
+    .getRepository("users")
+    .create({ values: { username: "viewer", roles: ["viewer"] } });
+  root = await app.agent().login(1, "root");
+  viewer = await app.agent().login(viewerUser as Model, "viewer");
+
+  for (const name of ["Rebar 16", "Cement"]) {
+    await app.db.getRepository("items").create({ values: { name } });
+  }
+  for (const name of ["Main", "Site"]) {
+    await app.db.getRepository("warehouses").create({ values: { name } });
+  }
+  await call(root, "saveSettings", {
+    itemsCollection: "items",
+    warehousesCollection: "warehouses",
+  });
+  for (const [name, type] of [
+    ["receipts", "RCV-PO"],
+    ["issues", "ISS-PRJ"],
+  ] as const) {
+    const saved = await call(root, "saveProfile", {
+      collectionName: name,
+      title: name,
+      transactionType: type,
+      config: {
+        linesField: "lines",
+        statusField: "status",
+        statuses: { draft: "draft", posted: "posted", cancelled: "cancelled" },
+        postingDateField: "doc_date",
+        line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+  }
+
+  await postDoc("receipts", "GRN-1", "2026-11-01", MAIN, [
+    { item: REBAR, quantity: "10", unit_cost: "100" },
+    { item: CEMENT, quantity: "50", unit_cost: "5" },
+  ]);
+  await postDoc("receipts", "GRN-2", "2026-11-20", SITE, [
+    { item: CEMENT, quantity: "20", unit_cost: "5" },
+  ]);
+  await postDoc("issues", "ISS-1", "2026-12-03", MAIN, [{ item: REBAR, quantity: "4" }]);
+});
+
+afterAll(async () => {
+  await app?.destroy();
+});
+
+describe("The stock ledger", () => {
+  const moves = async (values: object) => {
+    const res = await call(viewer, "moves", values);
+    expect(res.error).toBeUndefined();
+    return res.data as Moves;
+  };
+
+  it("lists every move, newest first, with the names of items, warehouses and documents", async () => {
+    const all = await moves({});
+    expect(all.total).toBe(4);
+    expect(all.items.map((m) => [m.documentLabel, m.itemLabel, m.warehouseLabel, m.qty])).toEqual([
+      ["ISS-1", "Rebar 16", "Main", "-4.0000"],
+      ["GRN-2", "Cement", "Site", "20.0000"],
+      ["GRN-1", "Cement", "Main", "50.0000"],
+      ["GRN-1", "Rebar 16", "Main", "10.0000"],
+    ]);
+  });
+
+  it("narrows by item, warehouse, type, dates and document collection", async () => {
+    const count = async (values: object) => (await moves(values)).total;
+    expect(await count({ item: CEMENT })).toBe(2);
+    // A warehouse alone, without an item.
+    expect(await count({ warehouse: SITE })).toBe(1);
+    expect(await count({ item: REBAR, warehouse: MAIN })).toBe(2);
+    expect(await count({ transactionType: "ISS-PRJ" })).toBe(1);
+    expect(await count({ fromDate: "2026-11-20" })).toBe(2);
+    expect(await count({ toDate: "2026-11-20" })).toBe(3);
+    expect(await count({ fromDate: "2026-11-02", toDate: "2026-11-30" })).toBe(1);
+    expect(await count({ sourceCollection: "receipts" })).toBe(3);
+    expect(await count({ page: 2, pageSize: 3 })).toBe(4);
+    expect((await moves({ page: 2, pageSize: 3 })).items).toHaveLength(1);
+  });
+
+  it("offers the items, warehouses and types to narrow by, with their names", async () => {
+    const res = await call(viewer, "ledgerFilters");
+    expect(res.error).toBeUndefined();
+    const data = res.data as {
+      items: unknown[];
+      warehouses: unknown[];
+      types: Array<{ value: string; label: string }>;
+    };
+    expect(data.items).toEqual([
+      { value: String(CEMENT), label: "Cement" },
+      { value: String(REBAR), label: "Rebar 16" },
+    ]);
+    expect(data.warehouses).toEqual([
+      { value: String(MAIN), label: "Main" },
+      { value: String(SITE), label: "Site" },
+    ]);
+    expect(data.types).toContainEqual({ value: "ISS-PRJ", label: "ISS-PRJ · Issue to project" });
+  });
+
+  it("refuses a document without its collection, and a date that is not one", async () => {
+    for (const values of [{ sourceId: 1 }, { fromDate: "2026-13-01" }, { toDate: "soon" }]) {
+      expect((await call(viewer, "moves", values)).error?.code).toBe("INVALID_INPUT");
+    }
+  });
+});
+
+describe("The pages that Create inventory pages made", () => {
+  it("are recorded by page, and only for those who configure inventory", async () => {
+    expect((await call(root, "getPages")).data).toEqual({
+      group: null,
+      balances: null,
+      ledger: null,
+      reconciliation: null,
+    });
+    await call(root, "savePages", { group: 7, balances: "8" });
+    expect((await call(root, "savePages", { ledger: "9" })).data).toEqual({
+      group: "7",
+      balances: "8",
+      ledger: "9",
+      reconciliation: null,
+    });
+    // Not part of the settings the settings tab edits.
+    expect((await call(root, "getSettings")).data).not.toHaveProperty("pages");
+    expect((await call(viewer, "getPages")).status).toBe(403);
+    expect((await call(viewer, "savePages", { group: 1 })).status).toBe(403);
+    expect((await call(root, "savePages", { menu: 1 })).error?.code).toBe("INVALID_INPUT");
+  });
+
+  it("reads a page the administrator deleted as missing, so that it is made again", async () => {
+    // The menu routes, as the UI layout plugin keeps them.
+    await collection("desktopRoutes", [field("title", "string")]);
+    const routes = app.db.getRepository("desktopRoutes");
+    const group = await routes.create({ values: { title: "Inventory" } });
+    const balances = await routes.create({ values: { title: "Stock balances" } });
+    await call(root, "savePages", {
+      group: group.get("id") as number,
+      balances: balances.get("id") as number,
+      ledger: null,
+    });
+    await routes.destroy({ filterByTk: balances.get("id") as never });
+    expect((await call(root, "getPages")).data).toEqual({
+      group: String(group.get("id")),
+      balances: null,
+      ledger: null,
+      reconciliation: null,
+    });
+  });
+});
