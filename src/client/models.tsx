@@ -1,7 +1,8 @@
 import { ActionModel, ActionSceneEnum, BlockModel } from "@nocobase/client-v2";
 import { tExpr, type FlowModelContext } from "@nocobase/flow-engine";
 import React from "react";
-import { InventoryApi, type ProfileInfo, type RequestClient } from "./api";
+import { InventoryApi, type RequestClient } from "./api";
+import { profileOf } from "./profileCache";
 import { CancelDialog } from "./documents/CancelDialog";
 import { PostDialog } from "./documents/PostDialog";
 import { Direction } from "./Direction";
@@ -64,18 +65,6 @@ function openDialog(
       </Direction>
     ),
   });
-}
-
-/** Profile info per collection, shared by all rows; kept briefly. */
-const profiles = new Map<string, { at: number; info: Promise<ProfileInfo | null> }>();
-const PROFILE_TTL = 30_000;
-
-function profileOf(api: InventoryApi, collection: string): Promise<ProfileInfo | null> {
-  const hit = profiles.get(collection);
-  if (hit && Date.now() - hit.at < PROFILE_TTL) return hit.info;
-  const info = api.profileInfo(collection).catch(() => null);
-  profiles.set(collection, { at: Date.now(), info });
-  return info;
 }
 
 /**

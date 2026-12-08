@@ -27,6 +27,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- A collection that is a document and also another profile's lines was checked only as a document; its parent's lock is checked too now.
+- Record actions saw a profile change only after 30 seconds; the settings page now clears their cache.
 - Two profiles whose lines are in the same collection: only one was guarded. Every profile's lines are guarded now.
 - A profile's draft, posted and cancelled values must differ.
 - The Enabled switch of a profile could not save (it sent the profile's id); adding a transaction type after editing one kept the old code and title; the settings forms shared field ids, so a label could point to another form's field.

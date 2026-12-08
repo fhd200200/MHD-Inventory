@@ -29,6 +29,7 @@ import type {
 } from "../api";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
+import { clearProfileCache } from "../profileCache";
 import { ProfileEditor } from "./ProfileEditor";
 
 const ACTIONS = ["receive", "issue", "transfer", "adjust"] as const;
@@ -56,6 +57,8 @@ function useAct(reload: () => Promise<void>) {
   return async (fn: () => Promise<unknown>, done = "Saved.") => {
     try {
       await fn();
+      // Record actions read the profiles: let them see the change.
+      clearProfileCache();
       message.success(t(done));
       await reload();
       return true;

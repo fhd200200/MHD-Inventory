@@ -128,7 +128,8 @@ export class DocumentGuards {
     if (name.startsWith("mhdInv") || options[OWN_WRITE]) return;
     await this.refresh(options.transaction);
     const doc = this.documents.get(name);
-    if (doc) return this.checkDocument(name, doc, instance, options, kind);
+    if (doc) await this.checkDocument(name, doc, instance, options, kind);
+    // A collection can be a document and also the lines of another profile.
     for (const lines of this.lines.get(name) ?? []) {
       const parents = new Set<unknown>([instance.get(lines.foreignKey)]);
       if (!instance.isNewRecord) parents.add(instance.previous(lines.foreignKey));

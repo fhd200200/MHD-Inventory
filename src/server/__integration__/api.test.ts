@@ -690,4 +690,71 @@ describe("review fixes", () => {
     const receiptLine = await lines.findOne({ filter: { doc_id: postedReceipt!.get("id") } });
     expect(await update(receiptLine!.get("id"))).toBe("DOCUMENT_POSTED");
   });
+
+  it("guards a document collection that is also another profile's lines", async () => {
+    // Crates are documents (with their own lines) and also the lines of pallets.
+    await collection("pallets", [field("status", "string"), m2o("warehouse", "warehouses")]);
+    await collection("crates", [
+      field("status", "string"),
+      m2o("item", "items"),
+      m2o("warehouse", "warehouses"),
+      field("pallet_id", "bigInt"),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    await collection("crate_lines", [
+      m2o("item", "items"),
+      field("crate_id", "bigInt"),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    const hasMany = (source: string, target: string, foreignKey: string) =>
+      app.db.getRepository("collections.fields", source).create({
+        values: { name: "lines", type: "hasMany", target, foreignKey, interface: "o2m" },
+        context: {},
+      });
+    await hasMany("pallets", "crates", "pallet_id");
+    await hasMany("crates", "crate_lines", "crate_id");
+    const line = {
+      item: "item",
+      warehouse: "doc.warehouse",
+      qty: "quantity",
+      unitCost: "unit_cost",
+    };
+    for (const collectionName of ["pallets", "crates"]) {
+      const saved = await call(root, "saveProfile", {
+        collectionName,
+        title: collectionName,
+        transactionType: "RCV-PO",
+        config: { ...config({ postingDateField: null }), line },
+      });
+      expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    }
+    const pallet = await app.db
+      .getRepository("pallets")
+      .create({ values: { status: "draft", warehouse_id: 2 } });
+    const crate = await app.db.getRepository("crates").create({
+      values: {
+        status: "draft",
+        item_id: 1,
+        warehouse_id: 2,
+        pallet_id: pallet.get("id"),
+        quantity: "1",
+        unit_cost: "4",
+      },
+    });
+    const posted = await call(keeper, "post", {
+      collection: "pallets",
+      filterByTk: pallet.get("id") as number,
+    });
+    expect(posted.status, JSON.stringify(posted.error)).toBe(200);
+    const refused = await app.db
+      .getRepository("crates")
+      .update({ filterByTk: crate.get("id") as number, values: { quantity: "9" } })
+      .then(
+        () => null,
+        (error: { code?: string }) => error.code,
+      );
+    expect(refused).toBe("DOCUMENT_POSTED");
+  });
 });
