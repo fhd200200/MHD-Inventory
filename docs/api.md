@@ -160,6 +160,51 @@ document's form (while the lines are typed, before saving), and in a table of a
 document's lines (its association block, such as in the document's popup). The number
 is red when the line is short, with what the line needs in a tooltip.
 
+## Stock ledger
+
+`moves` (permission `pm.mhd-inventory.view`): the moves, newest first, paged (`page`,
+`pageSize` up to 200). Every filter is optional:
+
+| Input              | Narrows to                                        |
+| ------------------ | ------------------------------------------------- |
+| `sourceCollection` | Moves of documents of this collection             |
+| `sourceId`         | Moves of this document (with `sourceCollection`)  |
+| `item`             | Moves of this item                                |
+| `warehouse`        | Moves in this warehouse                           |
+| `transactionType`  | Moves of this transaction type (its code)         |
+| `fromDate`         | Moves posted on or after this day (`YYYY-MM-DD`)  |
+| `toDate`           | Moves posted on or before this day (`YYYY-MM-DD`) |
+
+Each move comes with `itemLabel` and `warehouseLabel` (from the collections in the
+settings) and `documentLabel` (the document's title field, else its key).
+`ledgerFilters` gives the choices for those filters: the items and warehouses that have
+a balance, and the transaction types, each as `{ value, label }`.
+
+In the UI, the **Stock ledger** block shows it, with those filters (as ERPNext's Stock
+Ledger and SAP's material documents list).
+
+## Default pages
+
+In **Settings > MHD Inventory > Pages**, **Create inventory pages** makes an
+**Inventory** menu with three pages: **Stock balances**, **Stock ledger** and **Stock
+reconciliation**, each with its block. It uses NocoBase's page builder
+(`flowSurfaces:createMenu` and `flowSurfaces:createPage`, then saves the block as the UI
+editor does), so they are ordinary pages: change them, move them, or give roles access
+to them like any page. It needs the configure permission and the right to edit the UI.
+
+Only missing pages are made. The plugin keeps the menu route of each page it made
+(`getPages` and `savePages`, permission `pm.mhd-inventory.configure`); a page still
+there is left as it is, with any change made to it, and a deleted one is made again.
+A run that stops at any step goes on from there the next time, without a second page.
+Each page's key is chosen and recorded (`planned`) before the page is made, so a page
+made but not recorded is found by that key; its grid is then marked as waiting for its
+block (`pending`) until the block is saved. The menu group needs neither: NocoBase gives
+back the group of the same title under the same parent rather than making another.
+One run makes pages at a time: each `savePages` call of a run carries its token (`run`),
+which holds the pages for two minutes, renewed on each call, until the run ends
+(`done: true`). Another run in that time is refused with `PAGES_BUSY` (409), so two
+administrators pressing the button together cannot both make a missing page.
+
 ## Opening balances
 
 Stock from before the system is posted with a document whose transaction type is an

@@ -32,4 +32,5 @@ export type InventoryErrorCode =
   | "PROFILE_IN_USE"
   | "WORKFLOW_FAILED"
   | "OPENING_NOT_FIRST"
-  | "OPENING_COST_MISSING";
+  | "OPENING_COST_MISSING"
+  | "PAGES_BUSY";

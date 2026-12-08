@@ -18,6 +18,7 @@ import { NS } from "./locale";
 import { BalancesTable } from "./stock/BalancesTable";
 import { LedgerTable } from "./stock/LedgerTable";
 import { ReconciliationReport } from "./stock/ReconciliationReport";
+import { StockLedger } from "./stock/StockLedger";
 
 type Ctx = FlowModelContext & {
   blockModel?: {
@@ -205,6 +206,24 @@ export class StockBalancesBlockModel extends BlockModel {
   }
 }
 StockBalancesBlockModel.define({ label: tExpr("Stock balances", { ns: NS }) });
+
+function AllMoves({ api }: { api: InventoryApi }) {
+  const n = useChanged();
+  return <StockLedger key={n} api={api} />;
+}
+
+/** Block: the stock ledger of every document, with filters. */
+export class StockLedgerBlockModel extends BlockModel {
+  override renderComponent() {
+    const api = new InventoryApi(this.context.api as unknown as RequestClient);
+    return (
+      <Direction>
+        <AllMoves api={api} />
+      </Direction>
+    );
+  }
+}
+StockLedgerBlockModel.define({ label: tExpr("Stock ledger", { ns: NS }) });
 
 /** Block for a document's popup: the stock moves it posted (and their reversals). */
 export class DocumentStockMovesBlockModel extends BlockModel {

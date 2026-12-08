@@ -30,6 +30,7 @@ import type {
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
 import { clearProfileCache } from "../profileCache";
+import { PagesTab } from "./PagesTab";
 import { ProfileEditor } from "./ProfileEditor";
 import { ReconciliationTab } from "./ReconciliationTab";
 
@@ -50,6 +51,7 @@ export function SettingsPage({ api }: { api: InventoryApi }) {
             label: t("Reconciliation"),
             children: <ReconciliationTab api={api} />,
           },
+          { key: "pages", label: t("Pages"), children: <PagesTab api={api} /> },
         ]}
       />
     </Card>

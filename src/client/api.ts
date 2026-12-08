@@ -4,6 +4,7 @@ export interface RequestClient {
     url: string;
     method?: string;
     data?: unknown;
+    params?: unknown;
     skipNotify?: boolean;
   }): Promise<{ data?: { data?: unknown } }>;
 }
@@ -81,7 +82,34 @@ export interface LedgerRow extends BalanceRow {
   sourceCollection: string;
   sourceId: string;
   reversalOfId: string | null;
+  /** The document's title (its collection's title field), else its key. */
+  documentLabel?: string;
 }
+
+/** A choice in the stock ledger's filters. */
+export interface Option {
+  value: string;
+  label: string;
+}
+
+/** What "Create inventory pages" made, by page: the menu route, or null if missing. */
+type PageName = "balances" | "ledger" | "reconciliation";
+export type InventoryPages = Record<"group" | PageName, string | null> & {
+  /** The grid of each page made whose block is not saved yet. */
+  pending?: Partial<Record<PageName, string>>;
+  /** The key a page was made with, while the run that made it has not finished. */
+  planned?: Partial<Record<PageName, string>>;
+};
+
+/** What to record of the pages just made. */
+export type PagesChange = Partial<Record<"group" | PageName, string | null>> & {
+  pending?: Partial<Record<PageName, string | null>>;
+  planned?: Partial<Record<PageName, string | null>>;
+  /** The run making the pages: only one at a time (PAGES_BUSY otherwise). */
+  run?: string;
+  /** The run is over, and lets go of the pages. */
+  done?: boolean;
+};
 
 export interface ProfileConfig {
   linesField: string;
@@ -293,9 +321,31 @@ export class InventoryApi {
     sourceId?: string | number;
     item?: string;
     warehouse?: string;
+    transactionType?: string;
+    fromDate?: string;
+    toDate?: string;
     page: number;
     pageSize: number;
   }) => this.call<{ items: LedgerRow[]; total: number }>("moves", query);
+  ledgerFilters = () =>
+    this.call<{ items: Option[]; warehouses: Option[]; types: Option[] }>("ledgerFilters");
+  getPages = () => this.call<InventoryPages>("getPages");
+  savePages = (pages: PagesChange) => this.call<InventoryPages>("savePages", pages);
+
+  /** Any other NocoBase action, such as the menu and page builder (`flowSurfaces`). */
+  async request<T>(url: string, data: unknown, method: "get" | "post" = "post"): Promise<T> {
+    try {
+      const res = await this.client.request({
+        url,
+        method,
+        ...(method === "get" ? { params: data } : { data }),
+        skipNotify: true,
+      });
+      return res.data?.data as T;
+    } catch (error) {
+      throw toApiError(error);
+    }
+  }
 
   metadata = () => this.call<Metadata>("metadata");
   listProfiles = () => this.call<ProfileRow[]>("listProfiles");

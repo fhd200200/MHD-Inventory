@@ -243,6 +243,26 @@ export const AR: Record<string, string> = {
     "سطر {{line}}: الصنف عليه حركات قبل كده في المخزن ده. الرصيد الافتتاحي لازم يكون أول حركة ليه.",
   "Line {{line}}: an opening balance needs a unit cost above zero.":
     "سطر {{line}}: الرصيد الافتتاحي محتاج تكلفة وحدة أكبر من صفر.",
+  // Stock ledger and default pages.
+  "Stock ledger": "دفتر حركة المخزون",
+  From: "من",
+  To: "إلى",
+  In: "وارد",
+  Out: "منصرف",
+  "Value after": "القيمة بعد",
+  "No moves.": "مفيش حركات.",
+  Inventory: "المخزون",
+  Pages: "الصفحات",
+  Made: "اتعملت",
+  "Not made": "لسه متعملتش",
+  "Create inventory pages": "اعمل صفحات المخزون",
+  "Pages made: {{count}}. Reload the page to see them in the menu.":
+    "اتعمل {{count}} صفحة. اعمل تحديث للصفحة عشان تظهر في القايمة.",
+  "Every page is there already.": "كل الصفحات موجودة أصلًا.",
+  "Another administrator is making the inventory pages. Try again in a minute.":
+    "في أدمن تاني بيعمل صفحات المخزون دلوقتي. جرّب تاني بعد دقيقة.",
+  "Makes an Inventory menu with ready pages. They are ordinary pages: change them in the UI editor as you like. Pages already made are left as they are; a deleted one is made again.":
+    'بيعمل قايمة "المخزون" فيها صفحات جاهزة. دي صفحات عادية تقدر تعدّلها بمحرر الواجهة زي ما تحب. الصفحات اللي اتعملت قبل كده مبتتلمسش، واللي اتمسحت بتتعمل تاني.',
 };
 
 export function registerLocale(i18n: {

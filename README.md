@@ -21,6 +21,10 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    add the column **Available stock** to its lines (a sub-table): it shows the stock of
    each line's item in its warehouse while the lines are typed, after the lines above it,
    red when a line takes more than is left. The same column works in a table of a document's lines.
+   Or let the plugin make the stock pages: **Settings > MHD Inventory > Pages > Create
+   inventory pages** adds an **Inventory** menu with **Stock balances**, **Stock ledger**
+   (every move, by item, warehouse, type and dates) and **Stock reconciliation**.
+   They are ordinary pages, to change in the UI editor.
 4. Give roles the permissions they need: `pm.mhd-inventory.post`, `.cancel`, `.view`
    or `.configure` (Users & Permissions > a role > System settings / plugin permissions).
 

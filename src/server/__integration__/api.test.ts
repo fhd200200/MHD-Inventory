@@ -459,7 +459,7 @@ describe("reading", () => {
     const moves = await call(keeper, "moves", { item: 1, warehouse: 2 });
     expect((moves.data as { total: number }).total).toBe(1);
     expect((await call(clerk, "balances", {})).status).toBe(403);
-    expect((await call(keeper, "moves", {})).error?.code).toBe("INVALID_INPUT");
+    expect((await call(keeper, "moves", { sourceId: 1 })).error?.code).toBe("INVALID_INPUT");
   });
 
   it("describes collections for the profile editor", async () => {

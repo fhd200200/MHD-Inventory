@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Database, Filter, Model, Transaction } from "@nocobase/database";
+import { type Database, type Filter, type Model, Op, type Transaction } from "@nocobase/database";
 import { z } from "zod";
 import { type Actor, requireVisibleRecord } from "./access";
 import {
@@ -34,6 +34,12 @@ import {
   validateCostSource,
   type ReconciliationSettings,
 } from "./reconcile";
+
+/** The pages "Create inventory pages" makes: a menu group and the stock pages in it. */
+export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation"] as const;
+/** How long a run of "Create inventory pages" holds the pages after each of its calls. */
+export const PAGES_RUN_MS = 2 * 60 * 1000;
+export type PageKey = (typeof PAGE_KEYS)[number];
 
 type Row = Record<string, unknown>;
 const plain = (row: { toJSON: () => unknown }) => row.toJSON() as Row;
@@ -604,56 +610,138 @@ export class InventoryService {
     };
   }
 
-  /** Ledger moves of one document, or of an item (and warehouse), newest first. */
+  /**
+   * The stock ledger: moves, newest first. Those of one document (`sourceCollection` and
+   * `sourceId`), or of all documents narrowed by item, warehouse, transaction type,
+   * document collection and posting dates.
+   */
   async moves(values: unknown) {
+    const id = z.union([z.string(), z.number()]).nullish();
     const input = parse(
       z
         .object({
           sourceCollection: z.string().nullish(),
-          sourceId: z.union([z.string(), z.number()]).nullish(),
-          item: z.union([z.string(), z.number()]).nullish(),
-          warehouse: z.union([z.string(), z.number()]).nullish(),
+          sourceId: id,
+          item: id,
+          warehouse: id,
+          transactionType: z.string().nullish(),
+          fromDate: z.string().nullish(),
+          toDate: z.string().nullish(),
           page: z.number().int().min(1).default(1),
           pageSize: z.number().int().min(1).max(200).default(50),
         })
         .strict(),
       values,
     );
-    const filter: Row = {};
-    if (input.sourceCollection && input.sourceId !== null && input.sourceId !== undefined) {
-      filter.sourceCollection = input.sourceCollection;
-      filter.sourceId = String(input.sourceId);
-    } else if (input.item !== null && input.item !== undefined) {
-      filter.item = String(input.item);
-      if (input.warehouse !== null && input.warehouse !== undefined) {
-        filter.warehouse = String(input.warehouse);
-      }
-    } else {
-      throw new InventoryError("INVALID_INPUT", "Give a document or an item.");
+    const given = (v: unknown): v is string | number => v !== null && v !== undefined && v !== "";
+    if (given(input.sourceId) && !input.sourceCollection) {
+      throw new InventoryError("INVALID_INPUT", "A document needs its collection.");
     }
-    const [rows, count] = await this.db.getRepository("mhdInvMoves").findAndCount({
-      filter: filter as Filter,
-      sort: ["-id"],
+    const where: Row = {};
+    if (input.sourceCollection) where.sourceCollection = input.sourceCollection;
+    if (given(input.sourceId)) where.sourceId = String(input.sourceId);
+    if (given(input.item)) where.item = String(input.item);
+    if (given(input.warehouse)) where.warehouse = String(input.warehouse);
+    if (input.transactionType) where.transactionType = input.transactionType;
+    if (input.fromDate || input.toDate) {
+      where.postingDate = {
+        ...(input.fromDate ? { [Op.gte]: checkDate(input.fromDate, "From") } : {}),
+        ...(input.toDate ? { [Op.lte]: checkDate(input.toDate, "To") } : {}),
+      };
+    }
+    const { rows, count } = await this.db.getModel("mhdInvMoves").findAndCountAll({
+      where,
+      order: [["id", "DESC"]],
       offset: (input.page - 1) * input.pageSize,
       limit: input.pageSize,
     });
     const list = rows.map(plain);
     const labels = await this.labels(list);
+    const documents = await this.documentLabels(list);
     return {
       items: list.map((r) => ({
         ...r,
         itemLabel: labels.items.get(String(r.item)) ?? String(r.item),
         warehouseLabel: labels.warehouses.get(String(r.warehouse)) ?? String(r.warehouse),
+        documentLabel:
+          documents.get(`${String(r.sourceCollection)}:${String(r.sourceId)}`) ??
+          String(r.sourceId),
       })),
       total: count,
     };
   }
 
+  /**
+   * What the stock ledger can be narrowed by: the items and warehouses that have stock
+   * (or had), and the transaction types, with their names.
+   */
+  async ledgerFilters() {
+    const model = this.db.getModel("mhdInvBalances");
+    const distinct = async (column: "item" | "warehouse") =>
+      (
+        (await model.findAll({
+          attributes: [column],
+          group: [column],
+          raw: true,
+        })) as unknown as Row[]
+      ).map((r) => String(r[column]));
+    const items = await distinct("item");
+    const warehouses = await distinct("warehouse");
+    const labels = await this.labels([
+      ...items.map((item) => ({ item, warehouse: "" })),
+      ...warehouses.map((warehouse) => ({ item: "", warehouse })),
+    ]);
+    const options = (keys: string[], names: Map<string, string>) =>
+      keys
+        .map((value) => ({ value, label: names.get(value) ?? value }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+    const types = await this.db
+      .getRepository("mhdInvTransactionTypes")
+      .find({ fields: ["code", "title"], sort: ["code"] });
+    return {
+      items: options(items, labels.items),
+      warehouses: options(warehouses, labels.warehouses),
+      types: types.map((t: Model) => ({
+        value: String(t.get("code")),
+        label: `${String(t.get("code"))} · ${String(t.get("title"))}`,
+      })),
+    };
+  }
+
+  /** The title of each move's document (its collection's title field), by "collection:id". */
+  private async documentLabels(rows: Row[]) {
+    const map = new Map<string, string>();
+    const byCollection = new Map<string, Set<string>>();
+    for (const r of rows) {
+      const name = String(r.sourceCollection);
+      byCollection.set(name, (byCollection.get(name) ?? new Set()).add(String(r.sourceId)));
+    }
+    for (const [name, ids] of byCollection) {
+      if (!this.db.hasCollection(name)) continue;
+      const c = this.db.getCollection(name);
+      const pk = c.model.primaryKeyAttribute;
+      const titleField = c.options.titleField;
+      if (typeof titleField !== "string" || !c.model.rawAttributes[titleField]) continue;
+      const found = await c.model.findAll({
+        where: { [pk]: [...ids] },
+        attributes: [pk, titleField],
+      });
+      for (const f of found) {
+        const title = f.get(titleField);
+        if (title !== null && title !== undefined && title !== "") {
+          map.set(`${name}:${String(f.get(pk))}`, String(title));
+        }
+      }
+    }
+    return map;
+  }
+
   /** Titles of the items and warehouses in these rows, from the collections in the settings. */
   async labels(rows: Row[]) {
     const settings = (await this.getSettings()) as Row;
-    const lookup = async (collection: unknown, keys: string[]) => {
+    const lookup = async (collection: unknown, all: string[]) => {
       const map = new Map<string, string>();
+      const keys = all.filter((k) => k !== "");
       if (typeof collection !== "string" || !this.db.hasCollection(collection) || !keys.length) {
         return map;
       }
@@ -891,7 +979,133 @@ export class InventoryService {
     // The report's settings have their own actions.
     const settings = plain(row);
     delete settings.reconciliation;
+    delete settings.pages;
     return settings;
+  }
+
+  /**
+   * The menu routes that "Create inventory pages" made and that still exist, by page:
+   * a page the administrator deleted reads as null, and is made again. `pending` holds
+   * the grid of each page that exists but whose block is not saved yet, so a run that
+   * stopped there adds the block to that page rather than making another one. `planned`
+   * holds the key a page is about to be made with: if it was made but not recorded, it
+   * is found by that key, so a run that stopped there does not make it twice.
+   */
+  async getPages(): Promise<
+    Record<PageKey, string | null> & {
+      pending: Record<string, string>;
+      planned: Record<string, string>;
+    }
+  > {
+    const row = await this.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
+    const saved = ((row?.get("pages") as Row | null) ?? {}) as Row;
+    const waiting = ((saved.pending as Row | undefined) ?? {}) as Row;
+    const planned = ((saved.planned as Row | undefined) ?? {}) as Row;
+    const routes = this.db.hasCollection("desktopRoutes")
+      ? this.db.getRepository("desktopRoutes")
+      : null;
+    const pages = { pending: {}, planned: {} } as Record<PageKey, string | null> & {
+      pending: Record<string, string>;
+      planned: Record<string, string>;
+    };
+    for (const key of PAGE_KEYS) {
+      const id = saved[key];
+      let route: string | null =
+        (typeof id === "string" || typeof id === "number") &&
+        (!routes || !!(await routes.findOne({ filterByTk: id as never })))
+          ? String(id)
+          : null;
+      const uid = planned[key];
+      if (typeof uid === "string") {
+        // A page made with the planned key but not recorded yet is that page.
+        const made = route ? null : await routes?.findOne({ filter: { schemaUid: uid } });
+        if (made) route = String(made.get("id"));
+        if (route) pages.planned[key] = uid;
+      }
+      pages[key] = route;
+      if (route && typeof waiting[key] === "string") pages.pending[key] = waiting[key];
+    }
+    return pages;
+  }
+
+  /**
+   * Records the routes of pages just made, the grids still waiting for their block
+   * (`pending`, null once the block is saved), and the key each page is about to be
+   * made with (`planned`, null once it is done). Only the pages given change.
+   *
+   * One run makes pages at a time: each call of a run carries its token (`run`), which
+   * holds the pages for that run for {@link PAGES_RUN_MS}, renewed on each call, until it
+   * ends (`done`). A call of another run in that time is refused with PAGES_BUSY, so two
+   * administrators pressing the button together cannot both make a missing page.
+   */
+  async savePages(values: unknown) {
+    const route = z.union([z.string().min(1), z.number()]).nullish();
+    const grids = z
+      .object(Object.fromEntries(PAGE_KEYS.map((k) => [k, z.string().min(1).nullish()])))
+      .strict();
+    const input = parse(
+      z
+        .object({
+          ...Object.fromEntries(PAGE_KEYS.map((k) => [k, route])),
+          pending: grids.optional(),
+          planned: grids.optional(),
+          run: z.string().min(1).max(64).optional(),
+          done: z.boolean().optional(),
+        })
+        .strict(),
+      values,
+    ) as Partial<Record<PageKey, string | number | null>> & {
+      pending?: Partial<Record<PageKey, string | null>>;
+      planned?: Partial<Record<PageKey, string | null>>;
+      run?: string;
+      done?: boolean;
+    };
+    const repo = this.db.getRepository("mhdInvSettings");
+    // The row to lock: made first if missing, by whichever call gets there first.
+    if (!(await repo.findOne({ filterByTk: 1 }))) {
+      await repo.create({ values: { id: 1 } }).catch(async (error: unknown) => {
+        if (!(await repo.findOne({ filterByTk: 1 }))) throw error;
+      });
+    }
+    await this.db.sequelize.transaction(async (transaction) => {
+      const row = await this.db.getModel("mhdInvSettings").findOne({
+        where: { id: 1 },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const pages = { ...(((row?.get("pages") as Row | null) ?? {}) as Row) };
+      const now = Date.now();
+      const held = pages.run as { token?: string; until?: number } | undefined;
+      if (held?.token && held.token !== input.run && Number(held.until) > now) {
+        throw new InventoryError(
+          "PAGES_BUSY",
+          "Another administrator is making the inventory pages. Try again in a minute.",
+          409,
+        );
+      }
+      const merge = (before: unknown, change: Partial<Record<PageKey, string | null>> = {}) => {
+        const out: Row = {};
+        for (const key of PAGE_KEYS) {
+          const value =
+            change[key] === undefined ? (before as Row | undefined)?.[key] : change[key];
+          if (typeof value === "string") out[key] = value;
+        }
+        return out;
+      };
+      for (const key of PAGE_KEYS) {
+        const id = input[key];
+        if (id !== undefined) pages[key] = id === null ? null : String(id);
+      }
+      pages.pending = merge(pages.pending, input.pending);
+      pages.planned = merge(pages.planned, input.planned);
+      // The run's hold is renewed with each of its calls, and let go when it is done.
+      if (input.run)
+        pages.run = input.done ? null : { token: input.run, until: now + PAGES_RUN_MS };
+      await this.db
+        .getRepository("mhdInvSettings")
+        .update({ filterByTk: 1, values: { pages }, transaction });
+    });
+    return this.getPages();
   }
 
   async saveSettings(values: unknown) {
