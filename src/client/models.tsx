@@ -1,8 +1,16 @@
-import { ActionModel, ActionSceneEnum, BlockModel } from "@nocobase/client-v2";
-import { tExpr, type FlowModelContext } from "@nocobase/flow-engine";
+import {
+  ActionModel,
+  ActionSceneEnum,
+  BlockModel,
+  SubTableColumnModel,
+  TableCustomColumnModel,
+} from "@nocobase/client-v2";
+import { FlowsFloatContextMenu, tExpr, type FlowModelContext } from "@nocobase/flow-engine";
 import React from "react";
 import { InventoryApi, type RequestClient } from "./api";
 import { profileOf } from "./profileCache";
+import { AvailableCell } from "./documents/Availability";
+import { AvailabilityStore, type AvailabilityQuery } from "./documents/availabilityStore";
 import { CancelDialog } from "./documents/CancelDialog";
 import { PostDialog } from "./documents/PostDialog";
 import { Direction } from "./Direction";
@@ -227,3 +235,228 @@ export class StockReconciliationBlockModel extends BlockModel {
   }
 }
 StockReconciliationBlockModel.define({ label: tExpr("Stock reconciliation", { ns: NS }) });
+
+// ---- "Available" columns -------------------------------------------------------
+
+/** Settings of an "Available" column: its title (empty: "Available") and width. */
+function availableColumnSettings(key: string) {
+  return {
+    key,
+    title: tExpr("Table column settings"),
+    steps: {
+      title: {
+        title: tExpr("Column title"),
+        uiSchema: {
+          title: {
+            "x-component": "Input",
+            "x-decorator": "FormItem",
+            "x-component-props": { placeholder: tExpr("Available", { ns: NS }) },
+          },
+        },
+        defaultParams: { title: "" },
+        handler(ctx: FlowModelContext, params: { title?: string }) {
+          ctx.model.setProps("title", params.title || ctx.t("Available", { ns: NS }));
+        },
+      },
+      width: {
+        title: tExpr("Column width"),
+        uiSchema: {
+          width: { "x-component": "NumberPicker", "x-decorator": "FormItem" },
+        },
+        defaultParams: { width: 120 },
+        handler(ctx: FlowModelContext, params: { width?: number }) {
+          ctx.model.setProps("width", params.width || 120);
+        },
+      },
+    },
+  };
+}
+
+type ColumnModel = {
+  props: { title?: React.ReactNode; width?: number };
+  hidden?: boolean;
+  context: FlowModelContext & {
+    blockModel?: {
+      collection?: { name: string; dataSourceKey?: string };
+      resource?: {
+        getResourceName?: () => string;
+        getSourceId?: () => string | number | null | undefined;
+        getData?: () => unknown;
+      };
+      form?: { getFieldsValue?: (all: true) => Record<string, unknown> };
+    };
+    collection?: { getFilterByTK?: (record: unknown) => unknown };
+    /** In a sub-table: the association it edits, of the collection that owns it. */
+    collectionField?: { name?: string; collection?: { name?: string } };
+    flowSettingsEnabled?: boolean;
+  };
+};
+
+/** The column's header, with the settings menu in the UI editor. */
+function columnTitle(model: ColumnModel) {
+  return (
+    <FlowsFloatContextMenu
+      model={model as never}
+      containerStyle={{ display: "block", padding: "11px 8px", margin: "-11px -8px" }}
+      showBorder={false}
+    >
+      <span>{model.props.title}</span>
+    </FlowsFloatContextMenu>
+  );
+}
+
+/**
+ * Whether an association of a collection is the lines of its profile: the column reads
+ * the lines the profile names, so it has nothing to say in another table of the document.
+ */
+async function isProfileLines(
+  ctx: FlowModelContext,
+  collection: string | undefined,
+  field: string | undefined,
+): Promise<boolean> {
+  if (!collection || !field) return false;
+  const info = await profileOf(new InventoryApi(ctx.api as unknown as RequestClient), collection);
+  return info?.linesField === field;
+}
+
+/** Whether a table block shows a document's lines (`<collection>.<lines field>`). */
+async function isLinesBlock(ctx: FlowModelContext): Promise<boolean> {
+  const block = ctx.model as unknown as {
+    resource?: { getResourceName?: () => string };
+  };
+  const [collection, field, ...rest] = (block.resource?.getResourceName?.() ?? "").split(".");
+  return rest.length === 0 && isProfileLines(ctx, collection, field);
+}
+
+/**
+ * Column for a table of a document's lines (an association block, such as the lines
+ * in a document's popup): the stock each saved line can take, from the saved document.
+ */
+export class AvailableStockColumnModel extends TableCustomColumnModel {
+  private store?: AvailabilityStore;
+
+  private storeOf(): AvailabilityStore {
+    const self = this as unknown as ColumnModel;
+    this.store ??= new AvailabilityStore(
+      new InventoryApi(self.context.api as unknown as RequestClient),
+      () => {
+        const resource = self.context.blockModel?.resource;
+        const name = resource?.getResourceName?.() ?? "";
+        const sourceId = resource?.getSourceId?.();
+        const query: AvailabilityQuery | null =
+          name.includes(".") && sourceId !== undefined && sourceId !== null
+            ? { collection: name.split(".")[0] as string, filterByTk: sourceId }
+            : null;
+        // The lines on the page: a line added, changed or removed asks again.
+        return { query, stamp: resource?.getData?.() };
+      },
+      // Fresh after a Post or Cancel anywhere on the page, while the column is shown.
+      CHANGED_EVENT,
+    );
+    return this.store;
+  }
+
+  getColumnProps() {
+    const self = this as unknown as ColumnModel;
+    if (self.hidden && !self.context.flowSettingsEnabled) return null;
+    const store = this.storeOf();
+    return {
+      ...self.props,
+      title: columnTitle(self),
+      render: (_value: unknown, record: Record<string, unknown>) => {
+        const key = String(self.context.collection?.getFilterByTK?.(record) ?? record?.id ?? "");
+        return (
+          <Direction>
+            <AvailableCell store={store} pick={(r) => r.lines.find((l) => l.lineId === key)} />
+          </Direction>
+        );
+      },
+    };
+  }
+}
+AvailableStockColumnModel.define({
+  label: tExpr("Available stock", { ns: NS }),
+  // Offered only in a table of the lines a profile names (an association of its collection).
+  // The menu awaits it, though the type says boolean.
+  hide: (async (ctx: FlowModelContext) => !(await isLinesBlock(ctx))) as never,
+});
+AvailableStockColumnModel.registerFlow(availableColumnSettings("tableColumnSettings") as never);
+
+/**
+ * Column for a sub-table of lines in a document's form: the stock each line can take,
+ * while it is being typed, before the document is saved.
+ */
+export class AvailableStockSubTableColumnModel extends SubTableColumnModel {
+  private store?: AvailabilityStore;
+
+  private storeOf(): AvailabilityStore {
+    const self = this as unknown as ColumnModel;
+    this.store ??= new AvailabilityStore(
+      new InventoryApi(self.context.api as unknown as RequestClient),
+      () => {
+        const block = self.context.blockModel;
+        const collection = block?.collection?.name;
+        const values = block?.form?.getFieldsValue?.(true);
+        return { query: collection && values ? { collection, values } : null };
+      },
+      // Fresh after a Post or Cancel anywhere on the page, while the column is shown.
+      CHANGED_EVENT,
+    );
+    return this.store;
+  }
+
+  override getColumnProps() {
+    const self = this as unknown as ColumnModel;
+    const store = this.storeOf();
+    return {
+      ...self.props,
+      key: (this as unknown as { uid: string }).uid,
+      title: columnTitle(self),
+      hidden: self.hidden && !self.context.flowSettingsEnabled,
+      render: (cell: { rowIdx?: number } | undefined) => (
+        <Direction>
+          <AvailableCell store={store} pick={(r) => r.lines[cell?.rowIdx ?? -1]} />
+        </Direction>
+      ),
+    } as never;
+  }
+}
+AvailableStockSubTableColumnModel.define({ label: tExpr("Available stock", { ns: NS }) });
+// It shows no field of the line: the field settings of a sub-table column do not apply.
+AvailableStockSubTableColumnModel.registerFlow({ key: "fieldSettings", steps: {} } as never);
+AvailableStockSubTableColumnModel.registerFlow(
+  availableColumnSettings("subTableColumnSettings") as never,
+);
+
+/**
+ * A sub-table's column menu lists the fields of its lines (SubTableColumnModel's own
+ * children), not the subclasses of SubTableColumnModel, so "Available stock" is added
+ * to that list: in the sub-table of the lines a profile names.
+ */
+type ChildrenOf = (ctx: FlowModelContext) => unknown[] | Promise<unknown[]>;
+const SubTableColumns = SubTableColumnModel as unknown as {
+  defineChildren: ChildrenOf;
+  mhdInvAvailable?: boolean;
+};
+if (!SubTableColumns.mhdInvAvailable) {
+  SubTableColumns.mhdInvAvailable = true;
+  const fields = SubTableColumns.defineChildren;
+  SubTableColumns.defineChildren = async function (this: unknown, ctx: FlowModelContext) {
+    const items = await fields.call(this, ctx);
+    if (this !== SubTableColumnModel) return items;
+    // The sub-table's own field: the profile's lines, not another table of the document.
+    const { blockModel, collectionField } = (ctx.model as unknown as ColumnModel).context;
+    const collection = collectionField?.collection?.name ?? blockModel?.collection?.name;
+    if (!(await isProfileLines(ctx, collection, collectionField?.name))) return items;
+    return [
+      ...items,
+      {
+        key: "mhdInvAvailable",
+        label: ctx.t("Available stock", { ns: NS }),
+        useModel: "AvailableStockSubTableColumnModel",
+        toggleable: (model: unknown) => model instanceof AvailableStockSubTableColumnModel,
+        createModelOptions: { use: "AvailableStockSubTableColumnModel" },
+      },
+    ];
+  };
+}
