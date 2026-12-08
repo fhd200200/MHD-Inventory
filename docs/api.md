@@ -29,6 +29,7 @@ Permission: `pm.mhd-inventory.configure`.
 | `saveType`                                 | `code`, `title`, `action` (`receive`, `issue`, `transfer`, `adjust`), `affectsCost?`, `enabled?`                  |
 | `getSettings` / `saveSettings`             | `lockedThrough?`, `itemsCollection?`, `warehousesCollection?`                                                     |
 | `listWarehouseRules` / `saveWarehouseRule` | `warehouse`, `allowNegative`                                                                                      |
+| `getReconciliation` / `saveReconciliation` | `cost` (see [Reconciliation](#reconciliation)), or `cost: null` to turn the cost check off                        |
 
 ### Profile `config`
 
@@ -127,6 +128,41 @@ joins the workflow's transaction. Refusals end the node as failed, with the erro
 `code`, `message` and `details` as its result; on success the result is the posting
 (`postingId`, `kind`, `transactionType`, `moves`…). The posting raises its own Inventory
 event; a workflow that already ran in the chain is not started again.
+
+## Reconciliation
+
+`reconcile` (permission `pm.mhd-inventory.view`): input `asOf?` (`YYYY-MM-DD`, default
+today) and `all?` (also list rows that match; default only differences). It reads and
+reports; nothing is corrected, so every fix is a visible entry (as in SAP's and
+ERPNext's stock-to-ledger reports). Each list holds up to 2,000 rows (`truncated`); the
+counts cover everything.
+
+**Stock against its moves** (`stock`): per item, warehouse and dimensions, as of the
+date, three numbers must agree for quantity and value: the sum of the moves, the
+running balance on the last move, and the balance (today's balance less the moves after
+the date).
+
+**Stock against cost** (`cost`): per stock document of the compared transaction types,
+the value of its moves up to the date must equal the total of its cost entries. A
+cancelled document matches when its cost entries were reversed too. `status` is
+`notConfigured` until a cost source is saved, and `forbidden` when the user may not view
+the cost collection. Under a data scope on the cost collection only the visible entries
+count, and `scoped` is true.
+
+The cost source (`saveReconciliation`, permission `pm.mhd-inventory.configure`):
+
+| Field                     | Meaning                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `collection`              | The cost collection, such as `cost_ledger`                                                                                                                          |
+| `documentCollectionField` | Its text field holding the stock document's collection name                                                                                                         |
+| `documentIdField`         | Its field holding the stock document's key (text, number or many-to-one)                                                                                            |
+| `amountField`             | Its amount field                                                                                                                                                    |
+| `dateField?`              | Its date field, for `asOf`; without one every entry counts                                                                                                          |
+| `filter?`                 | A NocoBase filter on the entries, such as `{"entry_type": "actual"}`                                                                                                |
+| `types`                   | Transaction types to compare: `{ "ISS-PRJ": "opposite" }`. `opposite`: an issue (negative in stock) is a positive cost; `same`: the cost has the stock value's sign |
+
+A cost workflow on the Inventory event fills these fields from `sourceCollection`,
+`sourceId` and the moves' values.
 
 ## Error codes
 

@@ -19,6 +19,30 @@ export function actorOf(ctx: Context): Actor {
 }
 
 /**
+ * The actor's data scope on a collection for an action: `null` when the action is not
+ * allowed, `undefined` when it is allowed on every record, or the scope's filter.
+ */
+export async function scopeOf(
+  actor: Actor,
+  db: Database,
+  collectionName: string,
+  action: string,
+): Promise<Filter | null | undefined> {
+  const access = actor.ctx.can({
+    roles: actor.roleNames,
+    resource: collectionName,
+    action,
+  }) as { params?: { filter?: Record<string, unknown> } } | null | undefined;
+  if (!access) return null;
+  const raw = access.params?.filter;
+  if (!raw || Object.keys(raw).length === 0) return undefined;
+  return (await parseJsonTemplate(raw, {
+    state: actor.ctx.state,
+    userProvider: createUserProvider({ db, currentUser: actor.ctx.state.currentUser }),
+  })) as Filter;
+}
+
+/**
  * Throws unless the actor may view this record under their roles and data scope:
  * posting a document needs the right to see it, whatever the posting permission.
  */
@@ -29,22 +53,10 @@ export async function requireVisibleRecord(
   key: string | number,
   transaction: Transaction,
 ): Promise<void> {
-  const access = actor.ctx.can({
-    roles: actor.roleNames,
-    resource: collectionName,
-    action: "view",
-  }) as { params?: { filter?: Record<string, unknown> } } | null | undefined;
   const forbidden = () =>
     new InventoryError("FORBIDDEN", "The document does not exist or is outside your access.", 403);
-  if (!access) throw forbidden();
-  const raw = access.params?.filter;
-  const filter =
-    raw && Object.keys(raw).length > 0
-      ? ((await parseJsonTemplate(raw, {
-          state: actor.ctx.state,
-          userProvider: createUserProvider({ db, currentUser: actor.ctx.state.currentUser }),
-        })) as Filter)
-      : undefined;
+  const filter = await scopeOf(actor, db, collectionName, "view");
+  if (filter === null) throw forbidden();
   const pk = db.getCollection(collectionName).model.primaryKeyAttribute;
   const found = await db.getRepository(collectionName).findOne({
     filterByTk: key,

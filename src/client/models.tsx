@@ -9,6 +9,7 @@ import { Direction } from "./Direction";
 import { NS } from "./locale";
 import { BalancesTable } from "./stock/BalancesTable";
 import { LedgerTable } from "./stock/LedgerTable";
+import { ReconciliationReport } from "./stock/ReconciliationReport";
 
 type Ctx = FlowModelContext & {
   blockModel?: {
@@ -213,3 +214,16 @@ export class DocumentStockMovesBlockModel extends BlockModel {
   }
 }
 DocumentStockMovesBlockModel.define({ label: tExpr("Stock moves of this document", { ns: NS }) });
+
+/** Block: the reconciliation report, stock against its moves and against cost. */
+export class StockReconciliationBlockModel extends BlockModel {
+  override renderComponent() {
+    const api = new InventoryApi(this.context.api as unknown as RequestClient);
+    return (
+      <Direction>
+        <ReconciliationReport api={api} />
+      </Direction>
+    );
+  }
+}
+StockReconciliationBlockModel.define({ label: tExpr("Stock reconciliation", { ns: NS }) });

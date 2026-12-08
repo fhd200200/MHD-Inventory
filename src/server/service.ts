@@ -7,6 +7,13 @@ import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
 import { loadDocument, perLine, profileConfig, validateProfile, type Profile } from "./profiles";
+import {
+  reconcileInput,
+  Reconciler,
+  reconciliationSettings,
+  validateCostSource,
+  type ReconciliationSettings,
+} from "./reconcile";
 
 type Row = Record<string, unknown>;
 const plain = (row: { toJSON: () => unknown }) => row.toJSON() as Row;
@@ -466,7 +473,7 @@ export class InventoryService {
   }
 
   /** Titles of the items and warehouses in these rows, from the collections in the settings. */
-  private async labels(rows: Row[]) {
+  async labels(rows: Row[]) {
     const settings = (await this.getSettings()) as Row;
     const lookup = async (collection: unknown, keys: string[]) => {
       const map = new Map<string, string>();
@@ -535,6 +542,42 @@ export class InventoryService {
         }),
       transactionTypes: fieldTypes.map(plain),
     };
+  }
+
+  // ---- Reconciliation --------------------------------------------------------
+
+  /** The reconciliation report up to a date: stock against itself, and against cost. */
+  async reconcile(actor: Actor, values: unknown) {
+    const input = parse(reconcileInput, values);
+    const reconciler = new Reconciler(this.db, (rows) => this.labels(rows));
+    return reconciler.run(actor, input, await this.getReconciliation(), today());
+  }
+
+  async getReconciliation(): Promise<ReconciliationSettings> {
+    const row = await this.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
+    const parsed = reconciliationSettings.safeParse(row?.get("reconciliation") ?? {});
+    return parsed.success ? parsed.data : { cost: null };
+  }
+
+  async saveReconciliation(values: unknown) {
+    const input = parse(reconciliationSettings, values);
+    if (input.cost) {
+      validateCostSource(this.db, input.cost);
+      const known = new Set((await this.listTypes()).map((t: Row) => String(t.code)));
+      for (const code of Object.keys(input.cost.types)) {
+        if (!known.has(code)) {
+          throw new InventoryError("UNKNOWN_TRANSACTION_TYPE", `Unknown transaction type: ${code}`);
+        }
+      }
+    }
+    const value = { cost: input.cost ?? null };
+    const repo = this.db.getRepository("mhdInvSettings");
+    if (await repo.findOne({ filterByTk: 1 })) {
+      await repo.update({ filterByTk: 1, values: { reconciliation: value } });
+    } else {
+      await repo.create({ values: { id: 1, reconciliation: value } });
+    }
+    return this.getReconciliation();
   }
 
   // ---- Configuration ---------------------------------------------------------
@@ -667,9 +710,11 @@ export class InventoryService {
 
   async getSettings() {
     const row = await this.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
-    return row
-      ? plain(row)
-      : { lockedThrough: null, itemsCollection: null, warehousesCollection: null };
+    if (!row) return { lockedThrough: null, itemsCollection: null, warehousesCollection: null };
+    // The report's settings have their own actions.
+    const settings = plain(row);
+    delete settings.reconciliation;
+    return settings;
   }
 
   async saveSettings(values: unknown) {
