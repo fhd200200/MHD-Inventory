@@ -77,8 +77,8 @@ const EVENT_FIELDS: EventField[] = [
   { key: "moves", label: "Moves", type: "list", children: MOVE_FIELDS },
 ];
 
-/** Attribute names across profiles (project, cost code…), for the moves' variables. */
-let attributeNames: string[] = [];
+/** Dimension and attribute names across profiles, for the moves' variables. */
+let moveKeys: { dimensions: string[]; attributes: string[] } = { dimensions: [], attributes: [] };
 
 /**
  * Variable options for the editor. A typed request (a number field…) gets only fields
@@ -96,13 +96,20 @@ function toOptions(
     const label = t(f.label);
     if (f.children) {
       const children = [...f.children];
-      if (f.key === "moves" && attributeNames.length) {
-        children.push({
-          key: "attributes",
-          label: "Attributes",
-          type: "object",
-          children: attributeNames.map((name) => ({ key: name, label: name, type: "string" })),
-        });
+      if (f.key === "moves") {
+        for (const [key, label] of [
+          ["dimensions", "Dimensions"],
+          ["attributes", "Attributes"],
+        ] as const) {
+          const names = moveKeys[key];
+          if (!names.length) continue;
+          children.push({
+            key,
+            label,
+            type: "object",
+            children: names.map((name) => ({ key: name, label: name, type: "string" })),
+          });
+        }
       }
       const nested = toOptions(children, t, types);
       if (nested.length || !typed) out.push({ value: f.key, label, children: nested });
@@ -120,8 +127,12 @@ const RESULT_FIELDS: EventField[] = [
   { key: "moves", label: "Moves", type: "list", children: MOVE_FIELDS },
 ];
 
-const namesOf = (rows: ProfileRow[]) =>
-  [...new Set(rows.flatMap((p) => Object.keys(p.config?.attributes ?? {})))].sort();
+const namesOf = (rows: ProfileRow[], key: "dimensions" | "attributes") =>
+  [...new Set(rows.flatMap((p) => Object.keys(p.config?.[key] ?? {})))].sort();
+const keysOf = (rows: ProfileRow[]) => ({
+  dimensions: namesOf(rows, "dimensions"),
+  attributes: namesOf(rows, "attributes"),
+});
 
 /** Profiles and transaction types for the selects. */
 function useInventoryOptions(api: InventoryApi) {
@@ -134,7 +145,7 @@ function useInventoryOptions(api: InventoryApi) {
       .then((rows) => {
         if (!live) return;
         setProfiles(rows);
-        attributeNames = namesOf(rows);
+        moveKeys = keysOf(rows);
       })
       .catch(() => undefined);
     void api
@@ -287,7 +298,7 @@ export async function registerWorkflow(app: HostApp, api: InventoryApi): Promise
   void api
     .listProfiles()
     .then((rows) => {
-      attributeNames = namesOf(rows);
+      moveKeys = keysOf(rows);
     })
     .catch(() => undefined);
   const TriggerFieldset = makeTriggerFieldset(api);
