@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - 2026-12-08
+
 ### Added
 
 - Project setup: build, Plugin Manager archive, unit and integration tests, CI and release workflows.
