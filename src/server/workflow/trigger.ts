@@ -4,6 +4,7 @@ import type PluginWorkflowServer from "@nocobase/plugin-workflow";
 import type { Transaction } from "sequelize";
 import { z } from "zod";
 import { InventoryError } from "../engine";
+import { issues } from "./instruction";
 import type { EmitOptions, InventoryEvent } from "../events";
 
 /** The trigger's type, as stored on workflows. */
@@ -44,15 +45,9 @@ export function matches(config: unknown, event: InventoryEvent): boolean {
  * stock and cost never disagree. An asynchronous one runs after the commit.
  */
 export class InventoryEventTrigger extends Trigger {
+  /** Checks what is set: a new workflow is saved before its trigger is configured. */
   override validateConfig(config: Record<string, unknown>): Record<string, string> | null {
-    const result = configSchema.safeParse(config);
-    if (result.success) return null;
-    const errors: Record<string, string> = {};
-    for (const issue of result.error.issues) {
-      const key = issue.path.join(".") || "config";
-      errors[key] ??= issue.message;
-    }
-    return errors;
+    return issues(configSchema.partial().safeParse(config));
   }
 
   override validateContext(values: unknown): Record<string, string> | null {
@@ -95,7 +90,12 @@ export class InventoryEventTrigger extends Trigger {
           "WORKFLOW_FAILED",
           `The workflow "${workflow.title}" failed, so nothing was posted.`,
           422,
-          { workflowId: workflow.id, executionId: execution?.id ?? null, reason },
+          {
+            workflowId: workflow.id,
+            title: workflow.title,
+            executionId: execution?.id ?? null,
+            reason,
+          },
         );
       }
     }

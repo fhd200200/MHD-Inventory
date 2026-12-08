@@ -36,18 +36,12 @@ export class PostDocumentInstruction extends Instruction {
     super(workflow);
   }
 
+  /**
+   * Checks what is set; the editor saves a node before it is filled in, so required
+   * values are checked when the node runs.
+   */
   override validateConfig(config: Record<string, unknown>): Record<string, string> | null {
-    const shape = configSchema.pick({ operation: true, collection: true });
-    const result = shape.safeParse(config);
-    const missing = (v: unknown) => v === null || v === undefined || v === "";
-    if (result.success && !missing(config.recordId) && !missing(config.userId)) return null;
-    const errors: Record<string, string> = {};
-    for (const issue of result.success ? [] : result.error.issues) {
-      errors[issue.path.join(".")] ??= issue.message;
-    }
-    if (missing(config.recordId)) errors.recordId = "Required";
-    if (missing(config.userId)) errors.userId = "Required";
-    return errors;
+    return issues(configSchema.partial().safeParse(config));
   }
 
   async run(node: Node, _input: unknown, processor: Processor) {
@@ -90,6 +84,15 @@ export class PostDocumentInstruction extends Instruction {
       throw error;
     }
   }
+}
+
+export function issues(result: z.ZodSafeParseResult<unknown>): Record<string, string> | null {
+  if (result.success) return null;
+  const errors: Record<string, string> = {};
+  for (const issue of result.error.issues) {
+    errors[issue.path.join(".") || "config"] ??= issue.message;
+  }
+  return errors;
 }
 
 const failed = (code: string, message: string, details: Record<string, unknown> = {}) => ({

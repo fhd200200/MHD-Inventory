@@ -197,7 +197,9 @@ describe("Inventory event trigger", () => {
     };
     const trigger = plugin.triggers.get("mhd-inventory-event");
     expect(trigger.validateConfig({ kinds: ["post"] })).toBeNull();
-    expect(trigger.validateConfig({ kinds: [] })).toHaveProperty("kinds");
+    expect(trigger.validateConfig({ kinds: ["posted"] })).toHaveProperty("kinds.0");
+    // Saved before it is filled in.
+    expect(trigger.validateConfig({})).toBeNull();
   });
 
   it("runs a synchronous workflow inside the posting: cost is written with the stock", async () => {

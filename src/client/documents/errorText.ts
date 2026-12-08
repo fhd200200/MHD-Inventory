@@ -43,6 +43,8 @@ export function errorText(t: TFunction, error: ApiError): string {
         : t(
             "Documents of this collection are already posted. Disable the profile instead of deleting it.",
           );
+    case "WORKFLOW_FAILED":
+      return t('The workflow "{{title}}" failed, so nothing was posted.', d);
     default:
       return error.status === 403 ? t("You do not have permission to do this.") : error.message;
   }

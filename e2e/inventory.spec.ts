@@ -333,3 +333,129 @@ test("the storekeeper cancels the posting, in Arabic", async ({ browser }) => {
   await expect(page.getByTestId("mhd-inv-balances")).toContainText("مفيش مخزون لسه.");
   await close();
 });
+
+/** Today on this machine, "YYYY-MM-DD": the cancel above moved the stock today. */
+const today = () => {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+async function newReceipt(request: Parameters<typeof call>[0], code: string) {
+  const items = await call<Array<{ id: number }>>(request, adminToken, "e2e_items:list");
+  const stores = await call<Array<{ id: number }>>(request, adminToken, "e2e_warehouses:list");
+  const [item] = items;
+  const [store] = stores;
+  if (!item || !store) throw new Error("No item or warehouse.");
+  return call<{ id: number }>(request, adminToken, "e2e_receipts:create", {
+    code,
+    status: "draft",
+    doc_date: today(),
+    warehouse: store.id,
+    lines: [{ item: item.id, quantity: 4, unit_cost: 30 }],
+  });
+}
+
+test("an administrator builds a cost workflow on the Inventory event", async ({
+  page,
+  browser,
+  request,
+}) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  await admin("collections:create", {
+    name: "e2e_costs",
+    title: "Costs",
+    fields: [
+      // One row per stock move: a second write of the same move is refused.
+      { name: "move_id", type: "string", unique: true, interface: "input", uiSchema: ui("Move") },
+      { name: "kind", type: "string", interface: "input", uiSchema: ui("Kind") },
+      decimal("amount", "Amount", 2),
+    ],
+  });
+
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/workflow");
+  await page.getByRole("button", { name: "Add new" }).click();
+  await page.locator(".ant-drawer input").first().fill("E2E cost");
+  await page.locator(".ant-drawer .ant-select").first().click();
+  await page.locator(".ant-select-dropdown").getByText("Inventory event", { exact: true }).click();
+  await page.getByText("Synchronously", { exact: true }).click();
+  await page.getByRole("button", { name: "Submit" }).click();
+  await page.locator(".ant-table-tbody tr", { hasText: "E2E cost" }).getByText("Configure").click();
+  await page.getByText("Inventory event", { exact: true }).first().click();
+  // The workflow's own drawer may still be closing: take the open one.
+  const drawer = page.locator(".ant-drawer-open .ant-drawer-content", { hasText: "Trigger on" });
+  await expect(drawer).toContainText("if it fails, nothing is posted");
+  await drawer.getByLabel("Document posted").check();
+  await drawer.getByLabel("Only transaction types that affect cost").check();
+  await docShot(page, "workflow-trigger");
+  await drawer.getByRole("button", { name: "Submit" }).click();
+  await expect(drawer).toHaveCount(0);
+
+  // The Post document node is offered, with the event's variables.
+  await page.locator("button.ant-btn-circle").first().click();
+  await expect(page.getByText("Inventory: Post document")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const wf = (
+    await admin<Array<{ id: number; title: string; config: Record<string, unknown> }>>(
+      "workflows:list",
+    )
+  ).find((w) => w.title === "E2E cost");
+  if (!wf) throw new Error("The workflow was not saved.");
+  expect(wf.config).toMatchObject({ kinds: ["post"], affectsCostOnly: true });
+  // The rest through the API: a node that writes one cost row per posting.
+  await admin(`workflows/${wf.id}/nodes:create`, {
+    type: "create",
+    title: "Cost entry",
+    config: {
+      collection: "e2e_costs",
+      params: {
+        values: {
+          move_id: "{{$context.moves.0.id}}",
+          kind: "{{$context.kind}}",
+          amount: "{{$context.totalValue}}",
+        },
+      },
+    },
+  });
+  await admin(`workflows:update?filterByTk=${wf.id}`, { enabled: true });
+
+  await newReceipt(request, "RCV-2");
+  const { page: keeper, close } = await asKeeper(browser);
+  await keeper.goto(receiptsUrl);
+  await row(keeper, "RCV-2").getByRole("button", { name: "Post", exact: true }).click();
+  await keeper.getByTestId("mhd-inv-confirm-post").click();
+  await expect(keeper.getByText("Posted.")).toBeVisible();
+  await close();
+  const costs = await admin<Array<{ kind: string; amount: string }>>("e2e_costs:list");
+  expect(costs).toMatchObject([{ kind: "post", amount: "120.00" }]);
+});
+
+test("a failing cost workflow stops the posting", async ({ browser, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  const wf = await admin<{ id: number }>("workflows:create", {
+    title: "E2E failing",
+    type: "mhd-inventory-event",
+    sync: true,
+    config: { kinds: ["post"] },
+  });
+  await admin(`workflows/${wf.id}/nodes:create`, { type: "end", config: { endStatus: -1 } });
+  await admin(`workflows:update?filterByTk=${wf.id}`, { enabled: true });
+
+  const rcv3 = await newReceipt(request, "RCV-3");
+  const { page, close } = await asKeeper(browser);
+  await page.goto(receiptsUrl);
+  await row(page, "RCV-3").getByRole("button", { name: "Post", exact: true }).click();
+  await page.getByTestId("mhd-inv-confirm-post").click();
+  await expect(page.getByTestId("mhd-inv-post-dialog")).toContainText(
+    'The workflow "E2E failing" failed, so nothing was posted.',
+  );
+  await docShot(page, "workflow-failed");
+  await close();
+  // Nothing was posted: the receipt is a draft, and no cost was written.
+  const receipt = await admin<{ status: string }>(`e2e_receipts:get?filterByTk=${rcv3.id}`);
+  expect(receipt.status).toBe("draft");
+  expect(await admin<unknown[]>("e2e_costs:list")).toHaveLength(1);
+  await admin(`workflows:update?filterByTk=${wf.id}`, { enabled: false });
+});

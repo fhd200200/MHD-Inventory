@@ -2,6 +2,7 @@ import { Plugin } from "@nocobase/client";
 import React from "react";
 import { InventoryApi, type RequestClient } from "./api";
 import { Direction } from "./Direction";
+import { registerWorkflow } from "./workflow";
 import { NS, registerLocale } from "./locale";
 import {
   CancelPostingActionModel,
@@ -22,6 +23,8 @@ export default class MhdInventoryClient extends Plugin {
       StockBalancesBlockModel,
       DocumentStockMovesBlockModel,
     });
+    // Workflows: the "Inventory event" trigger and the "Post document" node.
+    void registerWorkflow(this.app as never, api);
     this.app.pluginSettingsManager.add("mhd-inventory", {
       title: this.app.i18n.t("MHD Inventory", { ns: NS }),
       icon: "DatabaseOutlined",
