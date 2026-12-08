@@ -43,6 +43,13 @@ export function errorText(t: TFunction, error: ApiError): string {
         : t(
             "Documents of this collection are already posted. Disable the profile instead of deleting it.",
           );
+    case "OPENING_NOT_FIRST":
+      return t(
+        "Line {{line}}: the item already has stock moves in this warehouse. An opening balance must be its first move.",
+        d,
+      );
+    case "OPENING_COST_MISSING":
+      return t("Line {{line}}: an opening balance needs a unit cost above zero.", d);
     case "WORKFLOW_FAILED":
       return t('The workflow "{{title}}" failed, so nothing was posted.', d);
     default:

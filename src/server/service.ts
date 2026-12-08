@@ -65,9 +65,14 @@ const typeInput = z
     title: z.string().min(1).max(200),
     action: z.enum(ACTIONS),
     affectsCost: z.boolean().default(true),
+    opening: z.boolean().default(false),
     enabled: z.boolean().default(true),
   })
-  .strict();
+  .strict()
+  .refine((t) => !t.opening || t.action === "receive", {
+    message: "Only a receive type can be an opening balance.",
+    path: ["opening"],
+  });
 
 const settingsInput = z
   .object({

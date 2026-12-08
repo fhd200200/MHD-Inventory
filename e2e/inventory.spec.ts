@@ -1,8 +1,10 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import ExcelJS from "exceljs";
 import {
   addFrom,
   ADMIN,
   call,
+  callError,
   choose,
   docShot,
   login,
@@ -540,4 +542,133 @@ test("an administrator reconciles stock with cost", async ({ page, request }) =>
   const text = (await import("node:fs")).readFileSync(path, "utf8");
   expect(text.charCodeAt(0)).toBe(0xfeff);
   expect(text).toContain(`Receipts,${rcv4.id},E2E-RCV,120.00,0,0.00,-120.00,Differs`);
+});
+
+test("an administrator brings in opening stock from Excel", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  const site = await admin<{ id: number }>("e2e_warehouses:create", { name: "Site store" });
+  await admin("collections:create", {
+    name: "e2e_openings",
+    title: "Opening balances",
+    fields: [
+      { name: "code", type: "string", interface: "input", uiSchema: ui("Code") },
+      { name: "status", type: "string", interface: "input", uiSchema: ui("Status") },
+      { name: "doc_date", type: "dateOnly", interface: "date", uiSchema: ui("Date", "DatePicker") },
+      m2o("warehouse", "Warehouse", "e2e_warehouses"),
+    ],
+  });
+  await admin("collections:create", {
+    name: "e2e_opening_lines",
+    title: "Opening lines",
+    fields: [
+      m2o("item", "Item", "e2e_items"),
+      decimal("quantity", "Quantity", 4),
+      decimal("unit_cost", "Unit cost", 6),
+    ],
+  });
+  await admin("collections/e2e_openings/fields:create", {
+    name: "lines",
+    type: "hasMany",
+    target: "e2e_opening_lines",
+    foreignKey: "opening_id",
+    interface: "o2m",
+    uiSchema: { title: "Lines", "x-component": "AssociationField" },
+  });
+  // The built-in OPEN type is an opening balance.
+  await admin("mhdInventory:saveProfile", {
+    collectionName: "e2e_openings",
+    title: "Opening balances",
+    transactionType: "OPEN",
+    config: {
+      linesField: "lines",
+      statusField: "status",
+      statuses: { draft: "draft", posted: "posted", cancelled: "cancelled" },
+      postingDateField: "doc_date",
+      line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+    },
+  });
+  const opening = await admin<{ id: number }>("e2e_openings:create", {
+    code: "OPEN-1",
+    status: "draft",
+    doc_date: today(),
+    warehouse: site.id,
+  });
+
+  // The lines come from Excel, through the endpoint of NocoBase's Import button on the
+  // document's lines (items matched by name).
+  const book = new ExcelJS.Workbook();
+  book.addWorksheet("Sheet1").addRows([
+    ["Item", "Quantity", "Unit cost"],
+    ["Rebar 16", 40, 2300],
+    ["Cement", 200, 50],
+  ]);
+  const file = Buffer.from(await book.xlsx.writeBuffer());
+  const columns = JSON.stringify([
+    { dataIndex: ["item", "name"], defaultTitle: "Item" },
+    { dataIndex: ["quantity"], defaultTitle: "Quantity" },
+    { dataIndex: ["unit_cost"], defaultTitle: "Unit cost" },
+  ]);
+  const importLines = (id: number) =>
+    request.post(`/api/e2e_openings/${id}/lines:importXlsx`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      multipart: {
+        file: { name: "opening.xlsx", mimeType: "application/octet-stream", buffer: file },
+        columns,
+      },
+    });
+  const imported = await importLines(opening.id);
+  expect(imported.ok(), await imported.text()).toBeTruthy();
+
+  // Posted from its page, like any document, after the preview.
+  await login(page, ADMIN.account, ADMIN.password);
+  await toggleEditor(page);
+  const openingsUrl = await createPage(page, "Opening balances");
+  // A fresh load, so the hidden blocks of the page visited before are gone.
+  await page.goto(openingsUrl);
+  await expect(page.locator("header").getByText("Opening balances", { exact: true })).toBeVisible();
+  await page.waitForTimeout(1500);
+  const addBlock = page.getByRole("button", { name: "Add block" }).first();
+  // The UI editor may or may not survive the reload.
+  if (!(await addBlock.isVisible())) await toggleEditor(page);
+  await addBlock.hover();
+  await page.waitForTimeout(1500);
+  await page.locator(".ant-dropdown-menu-submenu-title", { hasText: "Table" }).last().hover();
+  await page.waitForTimeout(1500);
+  await page.getByRole("menuitem", { name: "Opening balances", exact: true }).last().click();
+  await page.mouse.move(5, 880);
+  await addFrom(page, page.getByRole("button", { name: "Fields" }).first(), "Code");
+  await page.locator("th", { hasText: "Actions" }).first().hover();
+  await addFrom(page, page.locator("span[aria-label=plus]").last(), "Post to stock");
+  await toggleEditor(page);
+  await row(page, "OPEN-1").getByRole("button", { name: "Post", exact: true }).click();
+  const dialog = page.getByTestId("mhd-inv-post-dialog");
+  await expect(dialog).toContainText("92,000.00");
+  await expect(dialog).toContainText("10,000.00");
+  await docShot(page, "opening-preview");
+  await page.getByTestId("mhd-inv-confirm-post").click();
+  await expect(page.getByText("Posted.")).toBeVisible();
+
+  const balances = await admin<{ items: Array<{ itemLabel: string; qty: string; value: string }> }>(
+    "mhdInventory:balances",
+    { warehouse: String(site.id) },
+  );
+  expect(balances.items.map((b) => [b.itemLabel, b.qty, b.value]).sort()).toEqual([
+    ["Cement", "200.0000", "10000.00"],
+    ["Rebar 16", "40.0000", "92000.00"],
+  ]);
+  // A posted opening takes no more lines, and a second one for the same items is refused.
+  expect((await importLines(opening.id)).ok()).toBeFalsy();
+  const again = await admin<{ id: number }>("e2e_openings:create", {
+    code: "OPEN-2",
+    status: "draft",
+    doc_date: today(),
+    warehouse: site.id,
+  });
+  expect((await importLines(again.id)).ok()).toBeTruthy();
+  expect(
+    await callError(request, adminToken, "mhdInventory:post", {
+      collection: "e2e_openings",
+      filterByTk: again.id,
+    }),
+  ).toBe("OPENING_NOT_FIRST");
 });

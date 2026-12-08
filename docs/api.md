@@ -20,16 +20,16 @@ The posting date is, in order: `postingDate`, the profile's posting date field, 
 
 Permission: `pm.mhd-inventory.configure`.
 
-| Action                                     | Input                                                                                                             |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `listProfiles`                             | —                                                                                                                 |
-| `saveProfile`                              | `collectionName`, `title`, `transactionType`, `config`, `enabled?` (creates or replaces the collection's profile) |
-| `deleteProfile`                            | `collectionName` (refused with `PROFILE_IN_USE` once the collection has postings: disable the profile instead)    |
-| `listTypes`                                | —                                                                                                                 |
-| `saveType`                                 | `code`, `title`, `action` (`receive`, `issue`, `transfer`, `adjust`), `affectsCost?`, `enabled?`                  |
-| `getSettings` / `saveSettings`             | `lockedThrough?`, `itemsCollection?`, `warehousesCollection?`                                                     |
-| `listWarehouseRules` / `saveWarehouseRule` | `warehouse`, `allowNegative`                                                                                      |
-| `getReconciliation` / `saveReconciliation` | `cost` (see [Reconciliation](#reconciliation)), or `cost: null` to turn the cost check off                        |
+| Action                                     | Input                                                                                                                                                                  |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listProfiles`                             | —                                                                                                                                                                      |
+| `saveProfile`                              | `collectionName`, `title`, `transactionType`, `config`, `enabled?` (creates or replaces the collection's profile)                                                      |
+| `deleteProfile`                            | `collectionName` (refused with `PROFILE_IN_USE` once the collection has postings: disable the profile instead)                                                         |
+| `listTypes`                                | —                                                                                                                                                                      |
+| `saveType`                                 | `code`, `title`, `action` (`receive`, `issue`, `transfer`, `adjust`), `affectsCost?`, `opening?` (receive only: see [Opening balances](#opening-balances)), `enabled?` |
+| `getSettings` / `saveSettings`             | `lockedThrough?`, `itemsCollection?`, `warehousesCollection?`                                                                                                          |
+| `listWarehouseRules` / `saveWarehouseRule` | `warehouse`, `allowNegative`                                                                                                                                           |
+| `getReconciliation` / `saveReconciliation` | `cost` (see [Reconciliation](#reconciliation)), or `cost: null` to turn the cost check off                                                                             |
 
 ### Profile `config`
 
@@ -129,6 +129,24 @@ joins the workflow's transaction. Refusals end the node as failed, with the erro
 (`postingId`, `kind`, `transactionType`, `moves`…). The posting raises its own Inventory
 event; a workflow that already ran in the chain is not started again.
 
+## Opening balances
+
+Stock from before the system is posted with a document whose transaction type is an
+opening balance (`opening: true`; the built-in `OPEN` is one, and does not feed cost
+control). It posts like any receive, with two more rules (as SAP's movement type 561
+and ERPNext's opening stock):
+
+- Every line has a unit cost above zero (`OPENING_COST_MISSING`, with the `line`).
+- It is the first move of each item in its warehouse (and dimensions)
+  (`OPENING_NOT_FIRST`, with the `line`, `item` and `warehouse`). Moves of a cancelled
+  posting do not count, so a wrong opening can be cancelled and posted again. Two lines
+  of the same item, at two costs, are fine.
+
+The lines can come from Excel with NocoBase's **Import** action on the document's lines
+(the template has the importable fields; items are matched by the field you choose,
+such as their name or code). Lines cannot be added to a posted document, by import or
+otherwise. After posting, close the stock period through the opening date.
+
 ## Reconciliation
 
 `reconcile` (permission `pm.mhd-inventory.view`): input `asOf?` (`YYYY-MM-DD`, default
@@ -168,17 +186,19 @@ A cost workflow on the Inventory event fills these fields from `sourceCollection
 
 ## Error codes
 
-| Code                                                     | Status    | Meaning                                            |
-| -------------------------------------------------------- | --------- | -------------------------------------------------- |
-| `INVALID_INPUT`                                          | 400       | Bad input or profile                               |
-| `FORBIDDEN`                                              | 403       | The document is not visible to the user            |
-| `NO_PROFILE`                                             | 404       | The collection has no enabled profile              |
-| `NOT_FOUND`                                              | 404       | The document does not exist                        |
-| `WRONG_STATUS`                                           | 409       | Not a draft (post) or not posted (cancel)          |
-| `CONDITION_NOT_MET`                                      | 409       | The profile's condition is not met                 |
-| `INSUFFICIENT_STOCK`                                     | 409       | An issue above the stock                           |
-| `BACKDATED`                                              | 409       | Dated before the item's last move in the warehouse |
-| `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                           |
-| `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                            |
-| `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                          |
-| `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed      |
+| Code                                                     | Status    | Meaning                                                           |
+| -------------------------------------------------------- | --------- | ----------------------------------------------------------------- |
+| `INVALID_INPUT`                                          | 400       | Bad input or profile                                              |
+| `FORBIDDEN`                                              | 403       | The document is not visible to the user                           |
+| `NO_PROFILE`                                             | 404       | The collection has no enabled profile                             |
+| `NOT_FOUND`                                              | 404       | The document does not exist                                       |
+| `WRONG_STATUS`                                           | 409       | Not a draft (post) or not posted (cancel)                         |
+| `CONDITION_NOT_MET`                                      | 409       | The profile's condition is not met                                |
+| `INSUFFICIENT_STOCK`                                     | 409       | An issue above the stock                                          |
+| `BACKDATED`                                              | 409       | Dated before the item's last move in the warehouse                |
+| `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                                          |
+| `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                                           |
+| `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                                         |
+| `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed                     |
+| `OPENING_NOT_FIRST`                                      | 409       | An opening balance after other moves of the item in the warehouse |
+| `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero            |

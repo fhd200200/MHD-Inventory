@@ -37,6 +37,9 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "action", type: "string", allowNull: false },
       // Whether its moves feed cost control (the "Inventory event" carries this flag).
       { name: "affectsCost", type: "boolean", allowNull: false, defaultValue: true },
+      // An opening balance (receive only): the first move of an item in a warehouse,
+      // with a unit cost above zero (as SAP's movement type 561).
+      { name: "opening", type: "boolean", allowNull: false, defaultValue: false },
       { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
       // Shipped with the plugin: can be disabled, not deleted.
       { name: "builtIn", type: "boolean", allowNull: false, defaultValue: false },
@@ -161,7 +164,7 @@ export const COLLECTIONS: CollectionOptions[] = [
 
 /** Transaction types created when the plugin is installed. */
 export const BUILT_IN_TYPES = [
-  { code: "OPEN", title: "Opening balance", action: "receive", affectsCost: false },
+  { code: "OPEN", title: "Opening balance", action: "receive", affectsCost: false, opening: true },
   { code: "RCV-PO", title: "Receipt from supplier", action: "receive", affectsCost: true },
   { code: "RCV-SITE", title: "Return from site", action: "receive", affectsCost: true },
   { code: "ISS-PRJ", title: "Issue to project", action: "issue", affectsCost: true },

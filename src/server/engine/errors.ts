@@ -30,4 +30,6 @@ export type InventoryErrorCode =
   | "STATUS_PROTECTED"
   | "PLAN_CHANGED"
   | "PROFILE_IN_USE"
-  | "WORKFLOW_FAILED";
+  | "WORKFLOW_FAILED"
+  | "OPENING_NOT_FIRST"
+  | "OPENING_COST_MISSING";
