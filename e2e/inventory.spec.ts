@@ -386,8 +386,14 @@ test("an administrator builds a cost workflow on the Inventory event", async ({
   // The workflow's own drawer may still be closing: take the open one.
   const drawer = page.locator(".ant-drawer-open .ant-drawer-content", { hasText: "Trigger on" });
   await expect(drawer).toContainText("if it fails, nothing is posted");
-  await drawer.getByLabel("Document posted").check();
-  await drawer.getByLabel("Only transaction types that affect cost").check();
+  // The form loads the saved config after it opens: check until the box stays checked.
+  for (const label of ["Document posted", "Only transaction types that affect cost"]) {
+    const box = drawer.getByLabel(label);
+    await expect(async () => {
+      await box.check();
+      await expect(box).toBeChecked({ timeout: 500 });
+    }).toPass();
+  }
   await docShot(page, "workflow-trigger");
   await drawer.getByRole("button", { name: "Submit" }).click();
   await expect(drawer).toHaveCount(0);
