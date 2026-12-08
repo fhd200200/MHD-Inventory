@@ -49,6 +49,8 @@ export interface ProfileInfo {
   enabled: boolean;
   statusField: string;
   statuses: { draft: string; posted: string; cancelled: string };
+  /** The association that holds the document's lines. */
+  linesField: string;
   canPost: boolean;
   canCancel: boolean;
 }
@@ -238,7 +240,7 @@ export interface LineAvailability {
   lineId: string | null;
   /** In the line's unit; null when the line has no item or warehouse yet. */
   available: string | null;
-  /** What the whole document takes of this item here, in the line's unit. */
+  /** What this line takes out, in the line's unit. */
   needed?: string | null;
   short: boolean;
 }

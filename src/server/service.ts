@@ -464,6 +464,7 @@ export class InventoryService {
         enabled: profile.enabled,
         statusField: profile.config.statusField,
         statuses: profile.config.statuses,
+        linesField: profile.config.linesField,
         canPost: can("post"),
         canCancel: can("cancel"),
       },
@@ -472,8 +473,8 @@ export class InventoryService {
 
   /**
    * The stock each line of a draft can take, for the "Available" column: the balance of
-   * its item in its warehouse (and dimensions), and whether the whole document needs
-   * more of it than that (lines of the same item are added up, as a Post does). Reads
+   * its item in its warehouse (and dimensions) left for it by the lines before it, and
+   * whether it takes more than that (lines are applied in order, as a Post does). Reads
    * a saved document (`filterByTk`) or a form's values, saved or not. A posted or
    * cancelled document has nothing to check.
    */

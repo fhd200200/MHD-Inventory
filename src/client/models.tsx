@@ -286,6 +286,8 @@ type ColumnModel = {
       form?: { getFieldsValue?: (all: true) => Record<string, unknown> };
     };
     collection?: { getFilterByTK?: (record: unknown) => unknown };
+    /** In a sub-table: the association it edits, of the collection that owns it. */
+    collectionField?: { name?: string; collection?: { name?: string } };
     flowSettingsEnabled?: boolean;
   };
 };
@@ -303,16 +305,27 @@ function columnTitle(model: ColumnModel) {
   );
 }
 
-/** The document collection of a table of its lines, if it has a profile. */
-async function documentOfLinesBlock(ctx: FlowModelContext): Promise<string | null> {
+/**
+ * Whether an association of a collection is the lines of its profile: the column reads
+ * the lines the profile names, so it has nothing to say in another table of the document.
+ */
+async function isProfileLines(
+  ctx: FlowModelContext,
+  collection: string | undefined,
+  field: string | undefined,
+): Promise<boolean> {
+  if (!collection || !field) return false;
+  const info = await profileOf(new InventoryApi(ctx.api as unknown as RequestClient), collection);
+  return info?.linesField === field;
+}
+
+/** Whether a table block shows a document's lines (`<collection>.<lines field>`). */
+async function isLinesBlock(ctx: FlowModelContext): Promise<boolean> {
   const block = ctx.model as unknown as {
     resource?: { getResourceName?: () => string };
   };
-  const name = block.resource?.getResourceName?.() ?? "";
-  if (!name.includes(".")) return null;
-  const collection = name.split(".")[0] as string;
-  const info = await profileOf(new InventoryApi(ctx.api as unknown as RequestClient), collection);
-  return info ? collection : null;
+  const [collection, field, ...rest] = (block.resource?.getResourceName?.() ?? "").split(".");
+  return rest.length === 0 && isProfileLines(ctx, collection, field);
 }
 
 /**
@@ -363,9 +376,9 @@ export class AvailableStockColumnModel extends TableCustomColumnModel {
 }
 AvailableStockColumnModel.define({
   label: tExpr("Available stock", { ns: NS }),
-  // Offered only in a table of a document's lines (an association of a profile's collection).
+  // Offered only in a table of the lines a profile names (an association of its collection).
   // The menu awaits it, though the type says boolean.
-  hide: (async (ctx: FlowModelContext) => !(await documentOfLinesBlock(ctx))) as never,
+  hide: (async (ctx: FlowModelContext) => !(await isLinesBlock(ctx))) as never,
 });
 AvailableStockColumnModel.registerFlow(availableColumnSettings("tableColumnSettings") as never);
 
@@ -418,7 +431,7 @@ AvailableStockSubTableColumnModel.registerFlow(
 /**
  * A sub-table's column menu lists the fields of its lines (SubTableColumnModel's own
  * children), not the subclasses of SubTableColumnModel, so "Available stock" is added
- * to that list: in the form of a document that has a profile.
+ * to that list: in the sub-table of the lines a profile names.
  */
 type ChildrenOf = (ctx: FlowModelContext) => unknown[] | Promise<unknown[]>;
 const SubTableColumns = SubTableColumnModel as unknown as {
@@ -431,10 +444,10 @@ if (!SubTableColumns.mhdInvAvailable) {
   SubTableColumns.defineChildren = async function (this: unknown, ctx: FlowModelContext) {
     const items = await fields.call(this, ctx);
     if (this !== SubTableColumnModel) return items;
-    const form = (ctx.model as unknown as ColumnModel).context.blockModel;
-    const collection = form?.collection?.name;
-    const api = new InventoryApi(ctx.api as unknown as RequestClient);
-    if (!collection || !(await profileOf(api, collection))) return items;
+    // The sub-table's own field: the profile's lines, not another table of the document.
+    const { blockModel, collectionField } = (ctx.model as unknown as ColumnModel).context;
+    const collection = collectionField?.collection?.name ?? blockModel?.collection?.name;
+    if (!(await isProfileLines(ctx, collection, collectionField?.name))) return items;
     return [
       ...items,
       {

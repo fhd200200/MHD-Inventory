@@ -720,6 +720,20 @@ test("the storekeeper sees the stock available while typing an issue", async ({
     interface: "o2m",
     uiSchema: { title: "Lines", "x-component": "AssociationField" },
   });
+  // Another table of the document, which is not its lines.
+  await admin("collections:create", {
+    name: "e2e_issue_notes",
+    title: "Issue notes",
+    fields: [{ name: "note", type: "string", interface: "input", uiSchema: ui("Note") }],
+  });
+  await admin("collections/e2e_issues/fields:create", {
+    name: "notes",
+    type: "hasMany",
+    target: "e2e_issue_notes",
+    foreignKey: "issue_id",
+    interface: "o2m",
+    uiSchema: { title: "Notes", "x-component": "AssociationField" },
+  });
   await admin("mhdInventory:saveProfile", {
     collectionName: "e2e_issues",
     title: "Issues",
@@ -759,23 +773,33 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   await page.mouse.move(5, 880);
   await page.waitForTimeout(1500);
   const formFields = drawer.getByRole("button", { name: "Fields" }).last();
-  for (const f of [/^Code$/, /^Warehouse$/, /^Lines$/]) {
+  for (const f of [/^Code$/, /^Warehouse$/, /^Lines$/, /^Notes$/]) {
     await formFields.hover();
     await page.getByRole("menuitem", { name: f }).first().click();
     await page.mouse.move(5, 880);
     await page.waitForTimeout(800);
   }
   await addFrom(page, drawer.getByRole("button", { name: "Actions" }).last(), /^Submit$/);
-  // Lines as a sub-table.
-  await drawer.locator(".ant-form-item", { hasText: "Lines" }).first().hover();
-  await page.locator("[aria-label=flows-settings]:visible").last().hover();
-  await page.getByRole("menuitem", { name: /Field component/ }).click();
-  await page
-    .locator(".ant-select-item-option", { hasText: "Subtable (Inline editing)" })
-    .last()
-    .click();
+  const subTable = async (label: string) => {
+    await drawer.locator(".ant-form-item", { hasText: label }).first().hover();
+    await page.locator("[aria-label=flows-settings]:visible").last().hover();
+    await page.getByRole("menuitem", { name: /Field component/ }).click();
+    await page
+      .locator(".ant-select-item-option", { hasText: "Subtable (Inline editing)" })
+      .last()
+      .click();
+    await page.mouse.move(5, 880);
+    await page.waitForTimeout(1500);
+  };
+  await subTable("Lines");
+  await subTable("Notes");
+  // The column is for the lines the profile names, not for the notes.
+  const notes = drawer.locator(".ant-form-item", { hasText: "Notes" }).first();
+  await notes.getByRole("button", { name: "Fields" }).first().hover();
+  await expect(page.getByRole("menuitem", { name: /^Note$/ }).first()).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /^Available stock$/ })).toHaveCount(0);
   await page.mouse.move(5, 880);
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(800);
   const lines = () => drawer.locator(".ant-form-item", { hasText: "Lines" }).first();
   const columns = lines().getByRole("button", { name: "Fields" }).first();
   for (const c of [/^Item$/, /^Quantity$/, /^Available stock$/]) await addFrom(page, columns, c);

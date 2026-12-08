@@ -437,7 +437,7 @@ describe("reading", () => {
   it("tells the buttons about the profile and the user's rights", async () => {
     const keeperInfo = await call(keeper, "profileInfo", { collection: "issues" });
     expect(keeperInfo.data).toMatchObject({
-      profile: { statusField: "status", canPost: true, canCancel: true },
+      profile: { statusField: "status", linesField: "lines", canPost: true, canCancel: true },
     });
     const clerkInfo = await call(clerk, "profileInfo", { collection: "issues" });
     expect(clerkInfo.data).toMatchObject({ profile: { canPost: false, canCancel: false } });
