@@ -1,0 +1,372 @@
+import { UniqueConstraintError, type Database } from "@nocobase/database";
+import type { Transaction } from "sequelize";
+import {
+  ACTIONS,
+  checkDate,
+  compareKeys,
+  COST_SCALE,
+  format,
+  InventoryError,
+  keyString,
+  keysOf,
+  parse,
+  planPosting,
+  planReversal,
+  QTY_SCALE,
+  VALUE_SCALE,
+  type Action,
+  type Balance,
+  type Dimensions,
+  type LineInput,
+  type Plan,
+  type PostedMove,
+  type Rules,
+  type StockKey,
+} from "./engine";
+
+export interface PostInput {
+  sourceCollection: string;
+  sourceId: string | number;
+  /** Code of a transaction type, such as "ISS-PRJ". */
+  transactionType: string;
+  /** The date stock and periods are counted on. */
+  postingDate: string;
+  /** The date on the paper document, if different. */
+  documentDate?: string | null;
+  lines: LineInput[];
+  userId?: string | number | null;
+}
+
+export interface CancelInput {
+  sourceCollection: string;
+  sourceId: string | number;
+  /** The date of the reversing moves. */
+  postingDate: string;
+  reason?: string | null;
+  userId?: string | number | null;
+}
+
+export interface MoveResult {
+  id: string;
+  lineId: string;
+  item: string;
+  warehouse: string;
+  dimensions: Dimensions;
+  attributes: Dimensions;
+  qty: string;
+  unitCost: string;
+  value: string;
+  variance: string;
+  qtyAfter: string;
+  valueAfter: string;
+}
+
+export interface PostingResult {
+  postingId: string;
+  kind: "post" | "cancel";
+  transactionType: string;
+  action: Action;
+  affectsCost: boolean;
+  moves: MoveResult[];
+}
+
+/** The strictest rules: no closed period, no negative stock. */
+export const STRICT_RULES: Rules = {
+  lockedThrough: null,
+  warehouse: () => ({ allowNegative: false }),
+};
+
+const EMPTY: Balance = { qty: 0n, value: 0n, unitCost: 0n, lastPostingDate: null };
+const ATTEMPTS = 3;
+
+type Row = Record<string, unknown>;
+const get = (row: unknown): Row => (row as { get: (o: object) => Row }).get({ plain: true });
+
+/**
+ * Posts and cancels documents. Each call is one database transaction that claims
+ * the document, locks every balance it touches (always in the same order), plans
+ * the moves with the engine and writes the ledger and the balances. If anything
+ * fails, nothing is written.
+ */
+export class Ledger {
+  constructor(
+    private readonly db: Database,
+    private readonly rules: (transaction: Transaction) => Promise<Rules> = async () => STRICT_RULES,
+  ) {}
+
+  async post(input: PostInput): Promise<PostingResult> {
+    const source = sourceOf(input);
+    const postingDate = checkDate(input.postingDate, "Posting date");
+    const documentDate =
+      input.documentDate === null || input.documentDate === undefined || input.documentDate === ""
+        ? null
+        : checkDate(input.documentDate, "Document date");
+    if (typeof input.transactionType !== "string" || !input.transactionType) {
+      throw new InventoryError("INVALID_INPUT", "Transaction type is required.");
+    }
+    return this.retrying(async (transaction) => {
+      const type = await this.type(input.transactionType, transaction);
+      const posting = await this.claim(
+        {
+          kind: "post",
+          ...source,
+          transactionType: type.code,
+          action: type.action,
+          postingDate,
+          documentDate,
+          userId: userOf(input.userId),
+        },
+        transaction,
+      );
+      const request = { action: type.action, postingDate, lines: input.lines };
+      const balances = await this.lock(keysOf(request), transaction);
+      const plan = planPosting(request, lookup(balances), await this.rules(transaction));
+      const moves = await this.write(
+        plan,
+        posting,
+        type,
+        { postingDate, documentDate, ...source },
+        transaction,
+      );
+      return { postingId: posting, kind: "post", ...typeResult(type), moves };
+    });
+  }
+
+  async cancel(input: CancelInput): Promise<PostingResult> {
+    const source = sourceOf(input);
+    const postingDate = checkDate(input.postingDate, "Cancel date");
+    return this.retrying(async (transaction) => {
+      const original = await this.db.getModel("mhdInvPostings").findOne({
+        where: { ...source, kind: "post" },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!original) {
+        throw new InventoryError("NOT_POSTED", "This document has not been posted.", 409);
+      }
+      const post = get(original);
+      const type = await this.type(String(post.transactionType), transaction, { any: true });
+      const posting = await this.claim(
+        {
+          kind: "cancel",
+          ...source,
+          transactionType: type.code,
+          action: type.action,
+          postingDate,
+          documentDate: null,
+          userId: userOf(input.userId),
+          reason: typeof input.reason === "string" ? input.reason.slice(0, 2000) : null,
+          cancelsId: post.id,
+        },
+        transaction,
+      );
+      const rows = await this.db.getModel("mhdInvMoves").findAll({
+        where: { postingId: post.id },
+        order: [["id", "ASC"]],
+        transaction,
+      });
+      const moves: PostedMove[] = rows.map((row) => {
+        const m = get(row);
+        return {
+          id: String(m.id),
+          lineId: String(m.sourceLineId),
+          item: String(m.item),
+          warehouse: String(m.warehouse),
+          dimKey: String(m.dimKey),
+          dimensions: (m.dimensions ?? {}) as Dimensions,
+          attributes: (m.attributes ?? {}) as Dimensions,
+          qty: parse(String(m.qty), QTY_SCALE),
+          value: parse(String(m.value), VALUE_SCALE),
+        };
+      });
+      const balances = await this.lock(moves, transaction);
+      const plan = planReversal(
+        moves,
+        postingDate,
+        lookup(balances),
+        await this.rules(transaction),
+      );
+      const written = await this.write(
+        plan,
+        posting,
+        type,
+        { postingDate, documentDate: null, ...source },
+        transaction,
+      );
+      return { postingId: posting, kind: "cancel", ...typeResult(type), moves: written };
+    });
+  }
+
+  /** Runs `work` in a transaction, again if the database broke a deadlock by aborting it. */
+  private async retrying<T>(work: (transaction: Transaction) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.db.sequelize.transaction((transaction) => work(transaction));
+      } catch (error) {
+        if (attempt >= ATTEMPTS || !isRetryable(error)) throw error;
+      }
+    }
+  }
+
+  private async type(code: string, transaction: Transaction, options: { any?: boolean } = {}) {
+    const row = await this.db
+      .getModel("mhdInvTransactionTypes")
+      .findOne({ where: { code }, transaction });
+    if (!row) {
+      throw new InventoryError("UNKNOWN_TRANSACTION_TYPE", `Unknown transaction type: ${code}`);
+    }
+    const type = get(row);
+    if (!options.any && !type.enabled) {
+      throw new InventoryError(
+        "TRANSACTION_TYPE_DISABLED",
+        `Transaction type ${code} is disabled.`,
+        409,
+      );
+    }
+    if (!ACTIONS.includes(type.action as Action)) {
+      throw new InventoryError("INVALID_INPUT", `Transaction type ${code} has an unknown action.`);
+    }
+    return {
+      code: String(type.code),
+      action: type.action as Action,
+      affectsCost: Boolean(type.affectsCost),
+    };
+  }
+
+  /** Writes the posting row; its unique key refuses a second post or cancel. */
+  private async claim(values: Row, transaction: Transaction): Promise<string> {
+    try {
+      const row = await this.db.getModel("mhdInvPostings").create(values, { transaction });
+      return String(get(row).id);
+    } catch (error) {
+      if (error instanceof UniqueConstraintError) {
+        throw values.kind === "post"
+          ? new InventoryError("ALREADY_POSTED", "This document is already posted.", 409)
+          : new InventoryError("ALREADY_CANCELLED", "This document is already cancelled.", 409);
+      }
+      throw error;
+    }
+  }
+
+  /** Creates missing balances, then locks every one, in key order. */
+  private async lock(keys: StockKey[], transaction: Transaction): Promise<Map<string, Balance>> {
+    const model = this.db.getModel("mhdInvBalances");
+    const sorted = [...new Map(keys.map((k) => [keyString(k), k])).values()].sort(compareKeys);
+    await model.bulkCreate(
+      sorted.map((k) => ({ item: k.item, warehouse: k.warehouse, dimKey: k.dimKey })),
+      { ignoreDuplicates: true, transaction },
+    );
+    const balances = new Map<string, Balance>();
+    for (const key of sorted) {
+      const row = await model.findOne({
+        where: { item: key.item, warehouse: key.warehouse, dimKey: key.dimKey },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!row) throw new Error(`Balance row missing after insert: ${keyString(key)}`);
+      const b = get(row);
+      balances.set(keyString(key), {
+        qty: parse(String(b.qty), QTY_SCALE),
+        value: parse(String(b.value), VALUE_SCALE),
+        unitCost: parse(String(b.unitCost), COST_SCALE),
+        lastPostingDate: b.lastPostingDate ? String(b.lastPostingDate) : null,
+      });
+    }
+    return balances;
+  }
+
+  private async write(
+    plan: Plan,
+    postingId: string,
+    type: { code: string; action: Action },
+    doc: {
+      postingDate: string;
+      documentDate: string | null;
+      sourceCollection: string;
+      sourceId: string;
+    },
+    transaction: Transaction,
+  ): Promise<MoveResult[]> {
+    const rows = await this.db.getModel("mhdInvMoves").bulkCreate(
+      plan.moves.map((m) => ({
+        postingId,
+        transactionType: type.code,
+        action: type.action,
+        item: m.item,
+        warehouse: m.warehouse,
+        dimKey: m.dimKey,
+        dimensions: m.dimensions,
+        attributes: m.attributes,
+        qty: format(m.qty, QTY_SCALE),
+        unitCost: format(m.unitCost, COST_SCALE),
+        value: format(m.value, VALUE_SCALE),
+        variance: format(m.variance, VALUE_SCALE),
+        qtyAfter: format(m.qtyAfter, QTY_SCALE),
+        valueAfter: format(m.valueAfter, VALUE_SCALE),
+        postingDate: doc.postingDate,
+        documentDate: doc.documentDate,
+        sourceCollection: doc.sourceCollection,
+        sourceId: doc.sourceId,
+        sourceLineId: m.lineId,
+        reversalOfId: m.reversalOf ?? null,
+      })),
+      { transaction, returning: true },
+    );
+    const model = this.db.getModel("mhdInvBalances");
+    for (const { key, dimensions, balance } of plan.balances.values()) {
+      await model.update(
+        {
+          dimensions,
+          qty: format(balance.qty, QTY_SCALE),
+          value: format(balance.value, VALUE_SCALE),
+          unitCost: format(balance.unitCost, COST_SCALE),
+          lastPostingDate: balance.lastPostingDate,
+        },
+        { where: { item: key.item, warehouse: key.warehouse, dimKey: key.dimKey }, transaction },
+      );
+    }
+    return plan.moves.map((m, i) => ({
+      id: String(get(rows[i]).id),
+      lineId: m.lineId,
+      item: m.item,
+      warehouse: m.warehouse,
+      dimensions: m.dimensions,
+      attributes: m.attributes,
+      qty: format(m.qty, QTY_SCALE),
+      unitCost: format(m.unitCost, COST_SCALE),
+      value: format(m.value, VALUE_SCALE),
+      variance: format(m.variance, VALUE_SCALE),
+      qtyAfter: format(m.qtyAfter, QTY_SCALE),
+      valueAfter: format(m.valueAfter, VALUE_SCALE),
+    }));
+  }
+}
+
+function sourceOf(input: { sourceCollection: unknown; sourceId: unknown }) {
+  const { sourceCollection, sourceId } = input;
+  if (typeof sourceCollection !== "string" || !sourceCollection) {
+    throw new InventoryError("INVALID_INPUT", "Source collection is required.");
+  }
+  if ((typeof sourceId !== "string" && typeof sourceId !== "number") || String(sourceId) === "") {
+    throw new InventoryError("INVALID_INPUT", "Source record is required.");
+  }
+  return { sourceCollection, sourceId: String(sourceId) };
+}
+
+const userOf = (id: unknown): string | null =>
+  typeof id === "string" || typeof id === "number" ? String(id) : null;
+
+const typeResult = (type: { code: string; action: Action; affectsCost: boolean }) => ({
+  transactionType: type.code,
+  action: type.action,
+  affectsCost: type.affectsCost,
+});
+
+const lookup = (balances: Map<string, Balance>) => (key: StockKey) =>
+  balances.get(keyString(key)) ?? EMPTY;
+
+/** Deadlock or serialization failure: PostgreSQL 40P01/40001, MySQL 1213. */
+function isRetryable(error: unknown): boolean {
+  const parent = (error as { parent?: { code?: string; errno?: number } })?.parent;
+  return parent?.code === "40P01" || parent?.code === "40001" || parent?.errno === 1213;
+}

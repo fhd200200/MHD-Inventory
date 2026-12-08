@@ -1,0 +1,23 @@
+/** A refused stock operation: `code` is stable for clients, `status` is the HTTP status. */
+export class InventoryError extends Error {
+  constructor(
+    readonly code: InventoryErrorCode,
+    message: string,
+    readonly status = 400,
+    readonly details: Record<string, unknown> = {},
+  ) {
+    super(message);
+    this.name = "InventoryError";
+  }
+}
+
+export type InventoryErrorCode =
+  | "INVALID_INPUT"
+  | "UNKNOWN_TRANSACTION_TYPE"
+  | "TRANSACTION_TYPE_DISABLED"
+  | "INSUFFICIENT_STOCK"
+  | "BACKDATED"
+  | "PERIOD_CLOSED"
+  | "ALREADY_POSTED"
+  | "NOT_POSTED"
+  | "ALREADY_CANCELLED";
