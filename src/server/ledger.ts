@@ -78,7 +78,7 @@ export const STRICT_RULES: Rules = {
 };
 
 const EMPTY: Balance = { qty: 0n, value: 0n, unitCost: 0n, lastPostingDate: null };
-const ATTEMPTS = 3;
+const ATTEMPTS = 6;
 
 type Row = Record<string, unknown>;
 const get = (row: unknown): Row => (row as { get: (o: object) => Row }).get({ plain: true });
@@ -231,6 +231,8 @@ export class Ledger {
         return await this.db.sequelize.transaction((transaction) => work(transaction));
       } catch (error) {
         if (attempt >= ATTEMPTS || !isRetryable(error)) throw error;
+        // Back off a little, at random, so the same transactions do not collide again.
+        await new Promise((resolve) => setTimeout(resolve, Math.random() * 25 * attempt));
       }
     }
   }
