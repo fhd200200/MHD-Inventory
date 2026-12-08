@@ -298,6 +298,80 @@ describe("posting documents", () => {
   });
 });
 
+describe("posted documents are read-only", () => {
+  const code = async (p: Promise<unknown>) => {
+    try {
+      await p;
+      return null;
+    } catch (error) {
+      return (error as { code?: string }).code ?? String(error);
+    }
+  };
+
+  it("refuses edits and deletes of a posted document and its lines", async () => {
+    const id = await createDoc("receipts", { warehouse_id: 1, doc_date: "2026-12-04" }, [
+      { item_id: 2, quantity: "2", unit_cost: "5" },
+    ]);
+    expect((await call(keeper, "post", { collection: "receipts", filterByTk: id })).status).toBe(
+      200,
+    );
+    const docs = app.db.getRepository("receipts");
+    const lines = app.db.getRepository("receipts_lines");
+    const line = await lines.findOne({ filter: { doc_id: id } });
+    expect(await code(docs.update({ filterByTk: id, values: { code: "X" } }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    expect(await code(docs.destroy({ filterByTk: id }))).toBe("DOCUMENT_POSTED");
+    expect(
+      await code(
+        lines.update({ filterByTk: line!.get("id") as number, values: { quantity: "9" } }),
+      ),
+    ).toBe("DOCUMENT_POSTED");
+    expect(await code(lines.destroy({ filterByTk: line!.get("id") as number }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    expect(await code(lines.create({ values: { item_id: 1, quantity: "1", doc_id: id } }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    // Moving a line of a draft into the posted document is refused too.
+    const draft = await createDoc("receipts", { warehouse_id: 1 }, [
+      { item_id: 2, quantity: "1", unit_cost: "1" },
+    ]);
+    const draftLine = await lines.findOne({ filter: { doc_id: draft } });
+    expect(
+      await code(
+        lines.update({ filterByTk: draftLine!.get("id") as number, values: { doc_id: id } }),
+      ),
+    ).toBe("DOCUMENT_POSTED");
+    // Bulk writes by filter.
+    expect(await code(docs.update({ filter: { id }, values: { code: "Y" } }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    expect(await code(app.db.getModel("receipts").update({ code: "Z" }, { where: { id } }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    // Through the REST API: a clear 4xx error.
+    const res = await root.resource("receipts").update({ filterByTk: id, values: { code: "X" } });
+    expect(res.status).toBe(409);
+    // Drafts stay editable.
+    expect(await code(docs.update({ filterByTk: draft, values: { code: "D" } }))).toBeNull();
+  });
+
+  it("lets only Post and Cancel set those statuses", async () => {
+    const docs = app.db.getRepository("receipts");
+    expect(await code(docs.create({ values: { status: "posted", warehouse_id: 1 } }))).toBe(
+      "STATUS_PROTECTED",
+    );
+    const draft = await createDoc("receipts", { warehouse_id: 1 }, []);
+    expect(await code(docs.update({ filterByTk: draft, values: { status: "posted" } }))).toBe(
+      "STATUS_PROTECTED",
+    );
+    expect(await code(docs.update({ filterByTk: draft, values: { status: "cancelled" } }))).toBe(
+      "STATUS_PROTECTED",
+    );
+  });
+});
+
 describe("permissions", () => {
   it("need the post permission and access to the document", async () => {
     const id = await createDoc("receipts", { warehouse_id: 1, doc_date: "2026-12-05" }, [
@@ -354,5 +428,45 @@ describe("settings", () => {
     const bad = await call(root, "saveType", { code: "bad code", title: "x", action: "issue" });
     expect(bad.status).toBe(400);
     expect((await call(root, "listTypes")).data).toHaveLength(7);
+  });
+});
+
+describe("reading", () => {
+  it("tells the buttons about the profile and the user's rights", async () => {
+    const keeperInfo = await call(keeper, "profileInfo", { collection: "issues" });
+    expect(keeperInfo.data).toMatchObject({
+      profile: { statusField: "status", canPost: true, canCancel: true },
+    });
+    const clerkInfo = await call(clerk, "profileInfo", { collection: "issues" });
+    expect(clerkInfo.data).toMatchObject({ profile: { canPost: false, canCancel: false } });
+    expect((await call(clerk, "profileInfo", { collection: "projects" })).data).toEqual({
+      profile: null,
+    });
+  });
+
+  it("lists balances and moves with labels", async () => {
+    await call(root, "saveSettings", {
+      itemsCollection: "items",
+      warehousesCollection: "warehouses",
+    });
+    const res = await call(keeper, "balances", { item: 1, warehouse: 1 });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect((res.data as { items: unknown[] }).items).toMatchObject([
+      { itemLabel: "Rebar 16", warehouseLabel: "Main", qty: "30.0000" },
+    ]);
+    const moves = await call(keeper, "moves", { item: 1, warehouse: 2 });
+    expect((moves.data as { total: number }).total).toBe(1);
+    expect((await call(clerk, "balances", {})).status).toBe(403);
+    expect((await call(keeper, "moves", {})).error?.code).toBe("INVALID_INPUT");
+  });
+
+  it("describes collections for the profile editor", async () => {
+    const res = await call(root, "metadata");
+    const issues = (
+      res.data as { collections: Array<{ name: string; fields: Array<{ name: string }> }> }
+    ).collections.find((c) => c.name === "issues");
+    expect(issues?.fields.map((f) => f.name)).toEqual(
+      expect.arrayContaining(["status", "lines", "warehouse"]),
+    );
   });
 });
