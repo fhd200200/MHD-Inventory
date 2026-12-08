@@ -1,0 +1,358 @@
+import type { Model } from "@nocobase/database";
+import { createMockServer, type MockServer } from "@nocobase/test";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import MhdInventoryServer from "../plugin";
+
+let app: MockServer;
+type Agent = ReturnType<MockServer["agent"]>;
+let root: Agent;
+let keeper: Agent;
+let clerk: Agent;
+let blind: Agent;
+
+/** Calls an `mhdInventory` action: `{ status, data, error }`. */
+async function call(agent: Agent, action: string, values: unknown = {}) {
+  const res = await agent.resource("mhdInventory")[action]!({ values });
+  const body = res.body as { data?: unknown; errors?: Array<{ message: string; code?: string }> };
+  return { status: res.status, data: body.data as never, error: body.errors?.[0] };
+}
+
+const field = (name: string, type: string, extra: object = {}) => ({ name, type, ...extra });
+const m2o = (name: string, target: string) => ({
+  name,
+  type: "belongsTo",
+  target,
+  foreignKey: `${name}_id`,
+  interface: "m2o",
+});
+
+async function collection(name: string, fields: object[]) {
+  await app.db.getRepository("collections").create({ values: { name, fields }, context: {} });
+}
+
+beforeAll(async () => {
+  app = await createMockServer({
+    acl: true,
+    plugins: [
+      "field-sort",
+      "users",
+      "acl",
+      "auth",
+      "data-source-manager",
+      "data-source-main",
+      "error-handler",
+      "system-settings",
+      [MhdInventoryServer, { name: "mhd-inventory" }],
+    ],
+  });
+  await collection("items", [field("name", "string")]);
+  await collection("warehouses", [field("name", "string")]);
+  await collection("projects", [field("name", "string")]);
+  for (const doc of ["receipts", "issues", "transfers"]) {
+    await collection(doc, [
+      field("code", "string"),
+      field("status", "string"),
+      field("approval_status", "string"),
+      field("doc_date", "dateOnly"),
+      m2o("warehouse", "warehouses"),
+      m2o("to_warehouse", "warehouses"),
+      m2o("project", "projects"),
+    ]);
+    await collection(`${doc}_lines`, [
+      m2o("item", "items"),
+      m2o("doc", doc),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("factor", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+      field("amount", "decimal", { precision: 20, scale: 2 }),
+    ]);
+    await app.db.getRepository("collections.fields", doc).create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: `${doc}_lines`,
+        foreignKey: "doc_id",
+        interface: "o2m",
+      },
+      context: {},
+    });
+  }
+  const roles = app.db.getRepository("roles");
+  await roles.create({
+    values: {
+      name: "keeper",
+      strategy: { actions: ["view", "create", "update"] },
+      snippets: ["pm.mhd-inventory.post", "pm.mhd-inventory.cancel"],
+    },
+  });
+  await roles.create({
+    values: { name: "clerk", strategy: { actions: ["view", "create", "update"] } },
+  });
+  await roles.create({
+    values: { name: "blind", strategy: { actions: [] }, snippets: ["pm.mhd-inventory.post"] },
+  });
+  const users = app.db.getRepository("users");
+  const make = async (username: string, role: string) =>
+    app.agent().login((await users.create({ values: { username, roles: [role] } })) as Model, role);
+  root = await app.agent().login(1, "root");
+  keeper = await make("keeper", "keeper");
+  clerk = await make("clerk", "clerk");
+  blind = await make("blind", "blind");
+
+  for (const [c, name] of [
+    ["items", "Rebar 16"],
+    ["items", "Cement"],
+    ["warehouses", "Main"],
+    ["warehouses", "Site"],
+    ["projects", "Villa 12"],
+  ]) {
+    await app.db.getRepository(c!).create({ values: { name } });
+  }
+});
+
+afterAll(async () => {
+  await app?.destroy();
+});
+
+const config = (extra: object = {}) => ({
+  linesField: "lines",
+  statusField: "status",
+  statuses: { draft: "draft", posted: "posted", cancelled: "cancelled" },
+  postingDateField: "doc_date",
+  line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", factor: "factor" },
+  ...extra,
+});
+
+async function createDoc(
+  name: string,
+  values: object,
+  lines: Array<{ item_id: number; quantity: string; unit_cost?: string; factor?: string }>,
+) {
+  const doc = await app.db.getRepository(name).create({ values: { status: "draft", ...values } });
+  for (const line of lines) {
+    await app.db
+      .getRepository(`${name}_lines`)
+      .create({ values: { ...line, doc_id: doc.get("id") } });
+  }
+  return doc.get("id") as number;
+}
+
+const balance = async (item: number, warehouse: number) =>
+  (
+    await app.db
+      .getRepository("mhdInvBalances")
+      .findOne({ filter: { item: String(item), warehouse: String(warehouse) } })
+  )?.toJSON() as Record<string, unknown> | undefined;
+
+describe("profiles", () => {
+  it("need the configure permission", async () => {
+    expect((await call(keeper, "listProfiles")).status).toBe(403);
+    expect((await call(root, "listProfiles")).status).toBe(200);
+  });
+
+  it("are checked against the collections", async () => {
+    const save = (values: object) =>
+      call(root, "saveProfile", {
+        collectionName: "receipts",
+        title: "Receipt",
+        transactionType: "RCV-PO",
+        ...values,
+      });
+    const bad = [
+      { config: config({ linesField: "code" }) },
+      { config: config({ line: { item: "nope", warehouse: "doc.warehouse", qty: "quantity" } }) },
+      { config: config({ line: { item: "item", warehouse: "doc.warehouse", qty: "quantity" } }) },
+      { config: config(), transactionType: "NOPE" },
+      { config: config({ statusField: "missing" }) },
+      { collectionName: "mhdInvMoves", config: config() },
+      { config: { ...config(), extra: 1 } },
+    ];
+    for (const values of bad) {
+      const res = await save(values);
+      expect(res.status, JSON.stringify(values)).toBeGreaterThanOrEqual(400);
+    }
+    const ok = await save({
+      config: config({
+        line: {
+          item: "item",
+          warehouse: "doc.warehouse",
+          qty: "quantity",
+          unitCost: "unit_cost",
+          factor: "factor",
+        },
+      }),
+    });
+    expect(ok.status, JSON.stringify(ok.error)).toBe(200);
+  });
+
+  it("set up issues with a condition, attributes and write-back, and transfers", async () => {
+    const issue = await call(root, "saveProfile", {
+      collectionName: "issues",
+      title: "Material issue",
+      transactionType: "ISS-PRJ",
+      config: config({
+        condition: { approval_status: "approved" },
+        attributes: { project: "doc.project" },
+        writeBack: { unitCost: "unit_cost", value: "amount" },
+      }),
+    });
+    expect(issue.status, JSON.stringify(issue.error)).toBe(200);
+    const transfer = await call(root, "saveProfile", {
+      collectionName: "transfers",
+      title: "Transfer",
+      transactionType: "TRF",
+      config: config({
+        line: {
+          item: "item",
+          warehouse: "doc.warehouse",
+          toWarehouse: "doc.to_warehouse",
+          qty: "quantity",
+        },
+      }),
+    });
+    expect(transfer.status, JSON.stringify(transfer.error)).toBe(200);
+    expect((await call(root, "listProfiles")).data).toHaveLength(3);
+  });
+});
+
+describe("posting documents", () => {
+  let receipt: number;
+  let issue: number;
+
+  it("posts a receipt, converting units, and marks it posted", async () => {
+    // 2 lines: 10 t at 2,000/t; 30,000 kg (factor 0.001 → 30 t) at 2.4/kg (2,400/t).
+    receipt = await createDoc("receipts", { warehouse_id: 1, doc_date: "2026-12-01" }, [
+      { item_id: 1, quantity: "10", unit_cost: "2000" },
+      { item_id: 1, quantity: "30000", factor: "0.001", unit_cost: "2.4" },
+    ]);
+    const res = await call(keeper, "post", { collection: "receipts", filterByTk: receipt });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect(await balance(1, 1)).toMatchObject({
+      qty: "40.0000",
+      value: "92000.00",
+      unitCost: "2300.000000",
+    });
+    const doc = await app.db.getRepository("receipts").findOne({ filterByTk: receipt });
+    expect(doc!.get("status")).toBe("posted");
+    const again = await call(keeper, "post", { collection: "receipts", filterByTk: receipt });
+    expect([again.status, again.error?.code]).toEqual([409, "WRONG_STATUS"]);
+  });
+
+  it("previews without writing", async () => {
+    issue = await createDoc("issues", { warehouse_id: 1, project_id: 1, doc_date: "2026-12-02" }, [
+      { item_id: 1, quantity: "15" },
+    ]);
+    const before = await app.db.getRepository("mhdInvMoves").count();
+    const res = await call(keeper, "preview", { collection: "issues", filterByTk: issue });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect((res.data as { moves: unknown[] }).moves).toMatchObject([{ value: "-34500.00" }]);
+    expect(await app.db.getRepository("mhdInvMoves").count()).toBe(before);
+  });
+
+  it("waits for the condition, then posts the issue with cost write-back", async () => {
+    const blocked = await call(keeper, "post", { collection: "issues", filterByTk: issue });
+    expect([blocked.status, blocked.error?.code]).toEqual([409, "CONDITION_NOT_MET"]);
+    await app.db
+      .getRepository("issues")
+      .update({ filterByTk: issue, values: { approval_status: "approved" } });
+    const res = await call(keeper, "post", { collection: "issues", filterByTk: issue });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    const line = await app.db.getRepository("issues_lines").findOne({ filter: { doc_id: issue } });
+    expect(Number(line!.get("unit_cost"))).toBe(2300);
+    expect(Number(line!.get("amount"))).toBe(34500);
+    const move = await app.db
+      .getRepository("mhdInvMoves")
+      .findOne({ filter: { sourceCollection: "issues" } });
+    expect(move!.get("attributes")).toEqual({ project: "1" });
+    expect(await balance(1, 1)).toMatchObject({ qty: "25.0000", value: "57500.00" });
+  });
+
+  it("cancels: reversing moves, status cancelled, once", async () => {
+    const res = await call(keeper, "cancel", {
+      collection: "issues",
+      filterByTk: issue,
+      postingDate: "2026-12-03",
+      reason: "Wrong project",
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect(await balance(1, 1)).toMatchObject({ qty: "40.0000", value: "92000.00" });
+    const doc = await app.db.getRepository("issues").findOne({ filterByTk: issue });
+    expect(doc!.get("status")).toBe("cancelled");
+    const again = await call(keeper, "cancel", {
+      collection: "issues",
+      filterByTk: issue,
+      postingDate: "2026-12-03",
+    });
+    expect(again.error?.code).toBe("WRONG_STATUS");
+  });
+
+  it("transfers between warehouses", async () => {
+    const id = await createDoc(
+      "transfers",
+      { warehouse_id: 1, to_warehouse_id: 2, doc_date: "2026-12-04" },
+      [{ item_id: 1, quantity: "10" }],
+    );
+    const res = await call(keeper, "post", { collection: "transfers", filterByTk: id });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect(await balance(1, 2)).toMatchObject({ qty: "10.0000", value: "23000.00" });
+  });
+});
+
+describe("permissions", () => {
+  it("need the post permission and access to the document", async () => {
+    const id = await createDoc("receipts", { warehouse_id: 1, doc_date: "2026-12-05" }, [
+      { item_id: 2, quantity: "1", unit_cost: "1" },
+    ]);
+    expect((await call(clerk, "post", { collection: "receipts", filterByTk: id })).status).toBe(
+      403,
+    );
+    const hidden = await call(blind, "post", { collection: "receipts", filterByTk: id });
+    expect([hidden.status, hidden.error?.code]).toEqual([403, "FORBIDDEN"]);
+    const none = await call(keeper, "post", { collection: "projects", filterByTk: 1 });
+    expect(none.error?.code).toBe("NO_PROFILE");
+  });
+});
+
+describe("settings", () => {
+  it("close periods and allow negative stock per warehouse", async () => {
+    expect((await call(root, "saveSettings", { lockedThrough: "2026-12-05" })).status).toBe(200);
+    const id = await createDoc("receipts", { warehouse_id: 2, doc_date: "2026-12-05" }, [
+      { item_id: 2, quantity: "1", unit_cost: "1" },
+    ]);
+    const closed = await call(keeper, "post", { collection: "receipts", filterByTk: id });
+    expect(closed.error?.code).toBe("PERIOD_CLOSED");
+    // Nothing was written: still a draft.
+    const doc = await app.db.getRepository("receipts").findOne({ filterByTk: id });
+    expect(doc!.get("status")).toBe("draft");
+    await call(root, "saveSettings", { lockedThrough: null });
+
+    const issue = await createDoc(
+      "issues",
+      { warehouse_id: 2, approval_status: "approved", doc_date: "2026-12-06" },
+      [{ item_id: 2, quantity: "5" }],
+    );
+    expect(
+      (await call(keeper, "post", { collection: "issues", filterByTk: issue })).error?.code,
+    ).toBe("INSUFFICIENT_STOCK");
+    await call(root, "saveWarehouseRule", { warehouse: 2, allowNegative: true });
+    const res = await call(keeper, "post", { collection: "issues", filterByTk: issue });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect((await call(root, "listWarehouseRules")).data).toMatchObject([
+      { warehouse: "2", allowNegative: true },
+    ]);
+  });
+
+  it("add transaction types; built-in actions stay", async () => {
+    const add = await call(root, "saveType", {
+      code: "ISS-SUB",
+      title: "Issue to subcontractor",
+      action: "issue",
+    });
+    expect(add.status, JSON.stringify(add.error)).toBe(200);
+    const change = await call(root, "saveType", { code: "RCV-PO", title: "x", action: "issue" });
+    expect(change.error?.code).toBe("INVALID_INPUT");
+    const bad = await call(root, "saveType", { code: "bad code", title: "x", action: "issue" });
+    expect(bad.status).toBe(400);
+    expect((await call(root, "listTypes")).data).toHaveLength(7);
+  });
+});
