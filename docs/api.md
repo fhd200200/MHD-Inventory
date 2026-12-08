@@ -61,6 +61,73 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 - `dimensions` split the stock balance; `attributes` are stored on the moves only.
 - Receipts need `unitCost`; transfers need `toWarehouse`.
 
+## Workflows
+
+With the workflow plugin enabled, the plugin adds a trigger and a node.
+
+### Trigger "Inventory event" (`mhd-inventory-event`)
+
+Runs when a document is posted or its posting is cancelled.
+
+| Config             | Meaning                                                |
+| ------------------ | ------------------------------------------------------ |
+| `kinds`            | `["post"]`, `["cancel"]` or both (required)            |
+| `collections`      | Only these document collections; empty: all            |
+| `transactionTypes` | Only these transaction types; empty: all               |
+| `affectsCostOnly`  | Only transaction types with `affectsCost` (true/false) |
+
+**Synchronous** workflows run inside the posting's transaction, after the moves and
+the status are written. What they write commits with the posting, and if one fails
+(an error, or an End node with a failed status), the whole posting is undone and the
+user gets `WORKFLOW_FAILED` (422) with `details.title`, `details.workflowId`,
+`details.executionId` and `details.reason`. The execution stays in the workflow's
+history. Use this mode for cost entries: stock and cost cannot disagree.
+**Asynchronous** workflows start after the posting is committed; a failure there does
+not touch the posting.
+
+The event (`$context` in the workflow):
+
+| Field                           | Value                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `kind`                          | `post` or `cancel`                                                                                      |
+| `postingId`, `cancelsPostingId` | The posting; for a cancel, the posting it reverses                                                      |
+| `sourceCollection`, `sourceId`  | The document                                                                                            |
+| `transactionType`, `action`     | The transaction type and its action                                                                     |
+| `affectsCost`                   | Whether the type affects cost                                                                           |
+| `postingDate`, `documentDate`   | `YYYY-MM-DD` (`documentDate` is null on a cancel)                                                       |
+| `reason`, `userId`              | Cancel reason; the user who posted or cancelled                                                         |
+| `totalValue`                    | Sum of the moves' values, negative for an issue                                                         |
+| `moves[]`                       | `id`, `lineId`, `item`, `warehouse`, `dimensions`, `attributes`, `qty`, `unitCost`, `value`, `variance` |
+
+Numbers are decimal strings; quantities and values are negative for stock going out.
+A cancel's moves are the reversal (opposite signs).
+
+**Idempotency.** A move's `id` (and a posting's `postingId`) is unique and never
+reused. A cost entry keyed by it, with a unique index on that key, cannot be written
+twice: a second write fails, and in a synchronous workflow that undoes the posting
+instead of duplicating the cost.
+
+### Node "Inventory: Post document" (`mhd-inventory-post`)
+
+Posts a document, or cancels its posting, from a workflow (for example when a request
+is approved).
+
+| Config        | Meaning                                                  |
+| ------------- | -------------------------------------------------------- |
+| `operation`   | `post` or `cancel`                                       |
+| `collection`  | The document collection (it needs a profile)             |
+| `recordId`    | The document's key, usually a variable                   |
+| `userId`      | The user the node acts as, usually a variable (required) |
+| `postingDate` | Optional; as in `post` and `cancel`                      |
+| `reason`      | Cancel only                                              |
+
+The node acts as `userId` with all of that user's roles: it needs `post` (or `cancel`)
+permission and view access to the document, like the API. In a synchronous workflow it
+joins the workflow's transaction. Refusals end the node as failed, with the error
+`code`, `message` and `details` as its result; on success the result is the posting
+(`postingId`, `kind`, `transactionType`, `moves`…). The posting raises its own Inventory
+event; a workflow that already ran in the chain is not started again.
+
 ## Error codes
 
 | Code                                                     | Status    | Meaning                                            |
@@ -76,3 +143,4 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 | `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                           |
 | `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                            |
 | `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                          |
+| `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed      |

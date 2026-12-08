@@ -21,6 +21,12 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
 4. Give roles the permissions they need: `pm.mhd-inventory.post`, `.cancel`, `.view`
    or `.configure` (Users & Permissions > a role > System settings / plugin permissions).
 
+5. For cost control, add a workflow on the **Inventory event** trigger in synchronous
+   mode: it writes the cost entries inside the posting, and if it fails nothing is
+   posted. Key each entry by the move's `id` with a unique index, so it is never
+   written twice. The **Inventory: Post document** node posts from other workflows
+   (for example on approval). See [docs/api.md](docs/api.md#workflows).
+
 A posted document is read-only. To undo it, cancel the posting: reversing moves are
 written at the original cost.
 

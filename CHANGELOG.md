@@ -24,9 +24,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `preview` returns a `planKey`; `post` with it is refused (`PLAN_CHANGED`) if what the preview showed changed (posting date, moves, costs, values or stock after), and the post dialog then shows the new preview.
 - A profile whose collection has postings cannot be deleted, nor its lines field, status field or posted and cancelled values changed (`PROFILE_IN_USE`); disable it instead, so its posted documents stay read-only.
 - Browser tests (Playwright) on a real NocoBase 2.2.53 with the release archive installed.
+- Workflow trigger "Inventory event": runs on posts and cancels (filter by event, document, transaction type, cost-affecting types), with the moves and their cost. A synchronous workflow runs inside the posting's transaction and undoes the posting if it fails (`WORKFLOW_FAILED`), so cost entries and stock cannot disagree; asynchronous workflows run after the commit.
+- Workflow node "Inventory: Post document": posts or cancels a document as a given user, only if that user's roles allow it.
 
 ### Fixed
 
+- Error details (item, quantities, dates) were dropped by NocoBase's error handler, so messages such as "not enough stock" reached the client without their values.
 - The profile editor showed a transaction type added in the same visit only after a page reload; it now loads fresh metadata each time it opens.
 - Unix timestamp fields are no longer offered (or accepted) as posting or document date fields: they have no calendar day by themselves.
 - A profile edit or delete at the moment of the collection's first post could miss that post. Posts take a shared lock on the profile; an edit or delete takes the exclusive lock, so it waits for them and counts their postings.
