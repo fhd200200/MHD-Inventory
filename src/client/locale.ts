@@ -1,0 +1,142 @@
+/** i18n namespace for the plugin's texts. English is the source; Arabic is added here. */
+export const NS = "@mhd/plugin-inventory";
+
+export const AR: Record<string, string> = {
+  "MHD Inventory": "المخازن",
+  "Inventory settings": "إعدادات المخازن",
+  receive: "استلام",
+  issue: "صرف",
+  transfer: "تحويل",
+  adjust: "تسوية",
+  "A NocoBase filter the document must match, e.g. an approval status.":
+    "فلتر لازم المستند يطابقه، زي حالة الاعتماد.",
+  Action: "الحركة",
+  Actions: "إجراءات",
+  "Add document profile": "إضافة ملف مستند",
+  "Add this block to a document's popup.": "ضيف البلوك ده في نافذة المستند.",
+  "Add transaction type": "إضافة نوع حركة",
+  Add: "إضافة",
+  "After posting": "بعد الترحيل",
+  "Allow negative stock": "السماح بالرصيد السالب",
+  Attributes: "بيانات الحركة",
+  "Average cost": "متوسط التكلفة",
+  "Base units in one unit of the line, e.g. 1000 for t to kg.":
+    "عدد الوحدات الأساسية في وحدة السطر، مثلًا 1000 من طن لكيلو.",
+  "Cancel date": "تاريخ الإلغاء",
+  "Cancel posting": "إلغاء الترحيل",
+  "Cancelled value": "قيمة الإلغاء",
+  "Cancelling writes reversing stock moves at the original cost. The document stays, marked cancelled, and cannot be posted again.":
+    "الإلغاء بيكتب حركات عكسية بنفس التكلفة الأصلية. المستند بيفضل موجود بحالة ملغي، ومينفعش يترحّل تاني.",
+  "Capitals, digits, - or _": "حروف كبيرة وأرقام و - أو _",
+  Close: "إغلاق",
+  Code: "الكود",
+  "Condition for posting (optional)": "شرط الترحيل (اختياري)",
+  Date: "التاريخ",
+  "Delete this profile?": "حذف ملف المستند ده؟",
+  Delete: "حذف",
+  Dimensions: "أبعاد المخزون",
+  "Document collection": "جدول المستند",
+  "Document date field": "حقل تاريخ المستند",
+  "Document profiles": "ملفات المستندات",
+  Document: "المستند",
+  "Draft value": "قيمة المسودة",
+  "Edit document profile": "تعديل ملف المستند",
+  "Edit transaction type": "تعديل نوع الحركة",
+  Edit: "تعديل",
+  "Empty: the day of posting.": "لو فاضي: يوم الترحيل.",
+  Enabled: "مفعّل",
+  "Feeds cost control": "يغذّي التكاليف",
+  Field: "الحقل",
+  "For item names in stock lists.": "لأسماء الأصناف في قوائم المخزون.",
+  "Inventory works only with the main data source.": "المخازن شغالة مع مصدر البيانات الرئيسي بس.",
+  "Item {{item}} has moves dated {{lastPostingDate}} in this warehouse; post on or after that date.":
+    "الصنف {{item}} عليه حركات بتاريخ {{lastPostingDate}} في المخزن ده؛ رحّل في التاريخ ده أو بعده.",
+  Item: "الصنف",
+  "Items collection": "جدول الأصناف",
+  "Last move": "آخر حركة",
+  Line: "السطر",
+  "Lines field": "حقل السطور",
+  Lines: "السطور",
+  "Name, e.g. project": "الاسم، مثلًا project",
+  "Negative stock": "الرصيد السالب",
+  "No document profiles yet.": "مفيش ملفات مستندات لسه.",
+  "No record": "مفيش سجل",
+  "No stock yet.": "مفيش مخزون لسه.",
+  "No warehouse allows negative stock.": "مفيش مخزن مسموح فيه بالرصيد السالب.",
+  No: "لا",
+  "Not enough stock of item {{item}} in warehouse {{warehouse}}: {{available}} available, {{needed}} needed.":
+    "رصيد الصنف {{item}} في المخزن {{warehouse}} مش كفاية: المتاح {{available}} والمطلوب {{needed}}.",
+  "Not posted yet.": "لسه متترحّلش.",
+  "Post to stock": "ترحيل للمخزون",
+  Post: "ترحيل",
+  "Posted documents stay posted and read-only; new ones cannot be posted.":
+    "المستندات المرحّلة بتفضل مرحّلة وللقراءة بس؛ ومينفعش ترحيل مستندات جديدة.",
+  "Posted value": "القيمة المرحّلة",
+  "Posted.": "اترحّل.",
+  "Posting cancelled.": "اتلغى الترحيل.",
+  "Posting date field": "حقل تاريخ الترحيل",
+  "Posting date": "تاريخ الترحيل",
+  "Postings dated on or before this day are refused.": "أي ترحيل بتاريخ اليوم ده أو قبله مرفوض.",
+  Quantity: "الكمية",
+  Reason: "السبب",
+  "Receipts need it; adjustments use it when given.":
+    "مطلوب في الاستلام؛ والتسوية بتستخدمه لو موجود.",
+  "Receiving warehouse": "المخزن المستلم",
+  Remove: "إزالة",
+  Required: "مطلوب",
+  Reversal: "عكس",
+  Save: "حفظ",
+  "Saved.": "اتحفظ.",
+  "Deleted.": "اتحذف.",
+  "Show empty balances": "إظهار الأرصدة الصفرية",
+  "Status field": "حقل الحالة",
+  "Stock after": "الرصيد بعد",
+  "Stock balances": "أرصدة المخزون",
+  "Stock dimensions": "أبعاد المخزون",
+  "Stock moves of this document": "حركات المخزون للمستند ده",
+  "Stock period closed through": "الفترة مقفولة لحد",
+  "Stock settings": "إعدادات المخزون",
+  "Stored on each move, such as the project or cost code an issue is charged to.":
+    "بتتسجل على كل حركة، زي المشروع أو بند التكلفة اللي الصرف بيتحمّل عليه.",
+  'The condition must be a JSON filter, e.g. {"approval_status": "approved"}.':
+    'الشرط لازم يكون فلتر JSON، مثلًا {"approval_status": "approved"}.',
+  "The document does not exist or is outside your access.": "المستند مش موجود أو خارج صلاحياتك.",
+  "The document does not meet the condition for posting (for example, it is not approved yet).":
+    "المستند مش مستوفي شرط الترحيل (مثلًا لسه متعتمدش).",
+  "The document's status does not allow this action. Refresh the page.":
+    "حالة المستند متسمحش بالإجراء ده. اعمل تحديث للصفحة.",
+  "The stock period is closed through {{lockedThrough}}.":
+    "فترة المخزون مقفولة لحد {{lockedThrough}}.",
+  "They split the stock balance, such as project stock.": "بتقسم رصيد المخزون، زي مخزون المشروع.",
+  "This collection is not set up for inventory posting.": "الجدول ده مش متجهز لترحيل المخزون.",
+  "This document is posted (or cancelled) and cannot be changed. Cancel it to reverse its stock moves.":
+    "المستند ده مرحّل (أو ملغي) ومينفعش يتعدل. ألغي الترحيل علشان تعكس حركاته.",
+  Title: "العنوان",
+  "Documents of this collection are posted: the lines field, status field and posted and cancelled values cannot change.":
+    "في مستندات من الجدول ده مترحّلة: حقل السطور وحقل الحالة وقيم المرحّل والملغي مينفعش تتغير.",
+  "The document or the stock changed since the preview. Check the new values and post again.":
+    "المستند أو المخزون اتغير بعد المعاينة. راجع القيم الجديدة ورحّل تاني.",
+  "Documents of this collection are already posted. Disable the profile instead of deleting it.":
+    "في مستندات من الجدول ده مترحّلة بالفعل. اقفل الملف (Disable) بدل ما تمسحه.",
+  "Total value": "إجمالي القيمة",
+  "Transaction type": "نوع الحركة",
+  "Transaction types": "أنواع الحركات",
+  Type: "النوع",
+  "Unit cost": "تكلفة الوحدة",
+  "Unit factor": "معامل الوحدة",
+  Value: "القيمة",
+  "Warehouse (key)": "المخزن (المفتاح)",
+  "Warehouse key": "مفتاح المخزن",
+  Warehouse: "المخزن",
+  "Warehouses collection": "جدول المخازن",
+  "Write the unit cost to": "اكتب تكلفة الوحدة في",
+  "Write the value to": "اكتب القيمة في",
+  Yes: "نعم",
+  "You do not have permission to do this.": "معندكش صلاحية تعمل ده.",
+};
+
+export function registerLocale(i18n: {
+  addResources: (lng: string, ns: string, resources: Record<string, string>) => unknown;
+}) {
+  i18n.addResources("ar-EG", NS, AR);
+}

@@ -25,4 +25,8 @@ export type InventoryErrorCode =
   | "NO_PROFILE"
   | "WRONG_STATUS"
   | "CONDITION_NOT_MET"
-  | "FORBIDDEN";
+  | "FORBIDDEN"
+  | "DOCUMENT_POSTED"
+  | "STATUS_PROTECTED"
+  | "PLAN_CHANGED"
+  | "PROFILE_IN_USE";

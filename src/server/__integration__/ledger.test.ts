@@ -21,10 +21,10 @@ beforeAll(async () => {
       "data-source-main",
       "error-handler",
       "system-settings",
-      [MhdInventoryServer, { name: "mhd-inventory" }],
+      [MhdInventoryServer, { name: "@mhd/plugin-inventory" }],
     ],
   });
-  ledger = (app.pm.get("mhd-inventory") as MhdInventoryServer).ledger;
+  ledger = (app.pm.get("@mhd/plugin-inventory") as MhdInventoryServer).ledger;
 });
 
 afterAll(async () => {
@@ -207,7 +207,11 @@ describe("concurrency", () => {
     const refused = results.filter(
       (r) => r.status === "rejected" && (r.reason as InventoryError).code === "INSUFFICIENT_STOCK",
     ).length;
-    expect([ok, refused]).toEqual([16, 4]);
+    const other = results
+      .filter((r) => r.status === "rejected")
+      .map((r) => String((r as PromiseRejectedResult).reason))
+      .filter((reason) => !reason.includes("INSUFFICIENT_STOCK") && !reason.includes("Not enough"));
+    expect([ok, refused], other.join("\n")).toEqual([16, 4]);
     expect(await balance("steel")).toMatchObject([{ qty: "2.0000", value: "6.00" }]);
     expect(await sumOfMoves("steel")).toEqual({ qty: 2, value: 600 });
   });

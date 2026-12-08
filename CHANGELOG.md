@@ -17,3 +17,27 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Document profiles (`mhdInvDocumentProfiles`): any collection with lines can post. A profile names the lines field, status field and values, posting and document date fields, line mappings (item, warehouse, receiving warehouse, quantity, unit factor, unit cost; fields of the line or of the document), stock dimensions, move attributes, cost write-back fields and an optional condition (a NocoBase filter, such as an approval status). Profiles are checked against the collections when saved.
 - API `mhdInventory`: `post`, `cancel` and `preview` documents (permissions `pm.mhd-inventory.post` and `pm.mhd-inventory.cancel`, plus view access to the document); configuration actions for profiles, transaction types, settings (closed period) and per-warehouse negative stock (permission `pm.mhd-inventory.configure`). See `docs/api.md`.
 - Posting a document is one transaction: the document row is locked, its status checked, moves written, line costs written back and the status set through the repository, so "after record updated" workflows run.
+- Posted and cancelled documents are read-only: changing or deleting them (or their lines), or setting a posting status by hand, is refused (`DOCUMENT_POSTED`, `STATUS_PROTECTED`).
+- Read actions for the UI: `profileInfo`, `balances`, `moves` (permission `pm.mhd-inventory.view`) and `metadata`.
+- UI: "Post to stock" and "Cancel posting" record actions (the post dialog previews the moves before posting); "Stock balances" and "Stock moves of this document" blocks; a settings page for document profiles, transaction types, the closed period, the item and warehouse collections and negative-stock warehouses. English and Arabic (right-to-left).
+- Post and Cancel record actions show only where they apply: Post on a draft (enabled profile), Cancel on a posted document, each only to roles allowed to do it.
+- `preview` returns a `planKey`; `post` with it is refused (`PLAN_CHANGED`) if what the preview showed changed (posting date, moves, costs, values or stock after), and the post dialog then shows the new preview.
+- A profile whose collection has postings cannot be deleted, nor its lines field, status field or posted and cancelled values changed (`PROFILE_IN_USE`); disable it instead, so its posted documents stay read-only.
+- Browser tests (Playwright) on a real NocoBase 2.2.53 with the release archive installed.
+
+### Fixed
+
+- The profile editor showed a transaction type added in the same visit only after a page reload; it now loads fresh metadata each time it opens.
+- Unix timestamp fields are no longer offered (or accepted) as posting or document date fields: they have no calendar day by themselves.
+- A profile edit or delete at the moment of the collection's first post could miss that post. Posts take a shared lock on the profile; an edit or delete takes the exclusive lock, so it waits for them and counts their postings.
+- A collection that is a document and also another profile's lines was checked only as a document; its parent's lock is checked too now.
+- Record actions saw a profile change only after 30 seconds; the settings page now clears their cache.
+- Two profiles whose lines are in the same collection: only one was guarded. Every profile's lines are guarded now.
+- A profile's draft, posted and cancelled values must differ.
+- The Enabled switch of a profile could not save (it sent the profile's id); adding a transaction type after editing one kept the old code and title; the settings forms shared field ids, so a label could point to another form's field.
+- Cost write-back with a unit factor wrote the cost per base unit to the line; it is now converted to the line's unit (2,300 per t → 2.3 per kg).
+- Dates with the right shape but no such day (2026-02-31) are refused as `INVALID_INPUT`.
+- Numbers in exponent form (4.999999999999999e-7) were rounded while being expanded; they are now expanded exactly before the single rounding.
+- Lines linked to their document through a custom source key were not guarded once the document was posted.
+- MySQL deadlocks when many posts hit the same balance at once: creating a missing balance with `INSERT IGNORE` took a shared lock on an existing one, and two posts holding it deadlocked when each asked for the exclusive lock. Existing balances are now locked directly; only the first post to a new key inserts. A deadlock is retried up to five times after a short random wait.
+- The permission snippets were named after the plugin's package name in a real app (`pm.@mhd/plugin-inventory.post`); they are now always `pm.mhd-inventory.*`. The integration tests now load the plugin under its package name.

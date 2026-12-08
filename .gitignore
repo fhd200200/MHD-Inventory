@@ -19,3 +19,6 @@ graphify-out/.graphify_root
 test-results/
 playwright-report/
 release/
+
+# Browser-test screenshots (E2E_SCREENSHOTS)
+docs/screenshots/

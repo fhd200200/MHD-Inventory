@@ -6,13 +6,15 @@ All actions are on the `mhdInventory` resource: `POST /api/mhdInventory:<action>
 
 Permission: `pm.mhd-inventory.post` (post, preview) or `pm.mhd-inventory.cancel` (cancel, preview), and the right to view the document under the user's roles and data scope.
 
-| Action    | Input                                                 | Does                                                                                                                                                    |
-| --------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `post`    | `collection`, `filterByTk`, `postingDate?`            | Checks the status (draft) and the profile's condition, writes the moves, writes the cost back to the lines, sets the status to posted. One transaction. |
-| `cancel`  | `collection`, `filterByTk`, `postingDate?`, `reason?` | Reverses every move at its original value (dated `postingDate`, default today) and sets the status to cancelled.                                        |
-| `preview` | `collection`, `filterByTk`, `postingDate?`            | The moves a post would write now, with their cost. Writes nothing.                                                                                      |
+| Action    | Input                                                  | Does                                                                                                                                                    |
+| --------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `post`    | `collection`, `filterByTk`, `postingDate?`, `planKey?` | Checks the status (draft) and the profile's condition, writes the moves, writes the cost back to the lines, sets the status to posted. One transaction. |
+| `cancel`  | `collection`, `filterByTk`, `postingDate?`, `reason?`  | Reverses every move at its original value (dated `postingDate`, default today) and sets the status to cancelled.                                        |
+| `preview` | `collection`, `filterByTk`, `postingDate?`             | The moves a post would write now, with their cost. Writes nothing.                                                                                      |
 
 The posting date is, in order: `postingDate`, the profile's posting date field, today.
+
+`preview` also returns `planKey`, a fingerprint of its moves. Pass it to `post` to post exactly what the user saw: if the stock changed in between and the moves would differ, the post is refused with `PLAN_CHANGED` (409) and nothing is written.
 
 ## Configuration
 
@@ -22,7 +24,7 @@ Permission: `pm.mhd-inventory.configure`.
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
 | `listProfiles`                             | —                                                                                                                 |
 | `saveProfile`                              | `collectionName`, `title`, `transactionType`, `config`, `enabled?` (creates or replaces the collection's profile) |
-| `deleteProfile`                            | `collectionName`                                                                                                  |
+| `deleteProfile`                            | `collectionName` (refused with `PROFILE_IN_USE` once the collection has postings: disable the profile instead)    |
 | `listTypes`                                | —                                                                                                                 |
 | `saveType`                                 | `code`, `title`, `action` (`receive`, `issue`, `transfer`, `adjust`), `affectsCost?`, `enabled?`                  |
 | `getSettings` / `saveSettings`             | `lockedThrough?`, `itemsCollection?`, `warehousesCollection?`                                                     |

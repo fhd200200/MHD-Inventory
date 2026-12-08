@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import type { Database, Filter, Model, Transaction } from "@nocobase/database";
 import { z } from "zod";
 import { type Actor, requireVisibleRecord } from "./access";
 import { ACTIONS, checkDate, InventoryError, type Action } from "./engine";
-import type { Ledger, PostingResult } from "./ledger";
-import { loadDocument, profileConfig, validateProfile, type Profile } from "./profiles";
+import type { Ledger, MoveResult, PostingResult } from "./ledger";
+import { OWN_WRITE } from "./guards";
+import { loadDocument, perLine, profileConfig, validateProfile, type Profile } from "./profiles";
 
 type Row = Record<string, unknown>;
 const plain = (row: { toJSON: () => unknown }) => row.toJSON() as Row;
@@ -15,8 +17,29 @@ const docInput = z
     /** Overrides the profile's posting date field (cancel: the reversal date). */
     postingDate: z.string().nullish(),
     reason: z.string().max(2000).nullish(),
+    /** Post: the `planKey` of the preview the user confirmed; refused if the moves differ. */
+    planKey: z.string().max(128).nullish(),
   })
   .strict();
+
+/** A short fingerprint of a plan as the user sees it: date, moves, costs, values, stock after. */
+export function planKeyOf(moves: MoveResult[], postingDate: string): string {
+  const parts = moves.map((m) => [
+    m.lineId,
+    m.item,
+    m.warehouse,
+    m.dimensions,
+    m.qty,
+    m.unitCost,
+    m.value,
+    m.qtyAfter,
+    m.valueAfter,
+  ]);
+  return createHash("sha256")
+    .update(JSON.stringify([postingDate, parts]))
+    .digest("hex")
+    .slice(0, 32);
+}
 
 const profileInput = z
   .object({
@@ -69,6 +92,9 @@ const today = () => {
 
 /** Posting documents through their profiles, and the plugin's settings. */
 export class InventoryService {
+  /** Called after a profile is saved or deleted (the lock guards reload). */
+  onProfilesChanged: () => void = () => undefined;
+
   constructor(
     private readonly db: Database,
     private readonly ledger: Ledger,
@@ -99,15 +125,23 @@ export class InventoryService {
         );
       }
       await this.checkCondition(profile, doc.key, transaction);
+      const postingDate = input.postingDate ?? doc.postingDate ?? today();
       const result = await this.ledger.postIn(transaction, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
         transactionType: profile.transactionType,
-        postingDate: input.postingDate ?? doc.postingDate ?? today(),
+        postingDate,
         documentDate: doc.documentDate,
         lines: doc.lines.map((l) => l.input),
         userId: actor.userId,
       });
+      if (input.planKey && input.planKey !== planKeyOf(result.moves, postingDate)) {
+        throw new InventoryError(
+          "PLAN_CHANGED",
+          "The document or the stock changed since the preview. Check the new values and post again.",
+          409,
+        );
+      }
       await this.writeBack(profile, action, doc, result, transaction);
       await this.setStatus(profile, doc.key, config.statuses.posted, actor, transaction);
       return result;
@@ -149,7 +183,10 @@ export class InventoryService {
   }
 
   /** The moves a Post would write now, with their cost; nothing is written. */
-  async preview(actor: Actor, values: unknown): Promise<PostingResult> {
+  async preview(
+    actor: Actor,
+    values: unknown,
+  ): Promise<PostingResult & { postingDate: string; planKey: string }> {
     const input = parse(docInput, values);
     const transaction = await this.db.sequelize.transaction();
     try {
@@ -162,13 +199,25 @@ export class InventoryService {
         transaction,
       );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
-      return await this.ledger.preview({
+      const postingDate = input.postingDate ?? doc.postingDate ?? today();
+      const result = await this.ledger.preview({
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
         transactionType: profile.transactionType,
-        postingDate: input.postingDate ?? doc.postingDate ?? today(),
+        postingDate,
         lines: doc.lines.map((l) => l.input),
       });
+      const labels = await this.labels(result.moves as unknown as Row[]);
+      return {
+        ...result,
+        planKey: planKeyOf(result.moves, postingDate),
+        postingDate,
+        moves: result.moves.map((m) => ({
+          ...m,
+          itemLabel: labels.items.get(m.item) ?? m.item,
+          warehouseLabel: labels.warehouses.get(m.warehouse) ?? m.warehouse,
+        })),
+      };
     } finally {
       await transaction.rollback();
     }
@@ -179,9 +228,13 @@ export class InventoryService {
     transaction: Transaction,
     options: { any?: boolean } = {},
   ) {
-    const row = await this.db
-      .getRepository("mhdInvDocumentProfiles")
-      .findOne({ filter: { collectionName: collection }, transaction });
+    // A shared lock: posts run side by side, while a profile edit (which takes the
+    // exclusive lock) waits for them and sees their postings.
+    const row = await this.db.getModel("mhdInvDocumentProfiles").findOne({
+      where: { collectionName: collection },
+      transaction,
+      lock: transaction.LOCK.SHARE,
+    });
     if (!row || (!options.any && !row.get("enabled"))) {
       throw new InventoryError(
         "NO_PROFILE",
@@ -232,9 +285,15 @@ export class InventoryService {
       );
       if (!move) continue;
       const values: Row = {};
-      if (target.unitCost) values[target.unitCost] = move.unitCost;
+      // The move's cost is per base unit; the line's is per its own unit.
+      if (target.unitCost) values[target.unitCost] = perLine(move.unitCost, line.factor);
       if (target.value) values[target.value] = move.value.replace(/^-/, "");
-      await repo.update({ filterByTk: line.input.lineId as never, values, transaction });
+      await repo.update({
+        filterByTk: line.input.lineId as never,
+        values,
+        transaction,
+        [OWN_WRITE]: true,
+      } as never);
     }
   }
 
@@ -251,7 +310,189 @@ export class InventoryService {
       values: { [profile.config.statusField]: status },
       context: { state: { currentUser: { id: actor.userId } } },
       transaction,
+      [OWN_WRITE]: true,
+    } as never);
+  }
+
+  // ---- Reading ---------------------------------------------------------------
+
+  /** What the Post and Cancel buttons need: the collection's profile and the user's rights. */
+  async profileInfo(actor: Actor, values: unknown) {
+    const { collection } = parse(z.object({ collection: z.string().min(1) }).strict(), values);
+    const row = await this.db
+      .getRepository("mhdInvDocumentProfiles")
+      .findOne({ filter: { collectionName: collection } });
+    if (!row) return { profile: null };
+    const profile = toProfile(plain(row));
+    const can = (action: string) =>
+      !!actor.ctx.can({ roles: actor.roleNames, resource: "mhdInventory", action });
+    return {
+      profile: {
+        collectionName: profile.collectionName,
+        title: profile.title,
+        enabled: profile.enabled,
+        statusField: profile.config.statusField,
+        statuses: profile.config.statuses,
+        canPost: can("post"),
+        canCancel: can("cancel"),
+      },
+    };
+  }
+
+  /** Stock balances with item and warehouse labels, newest change first. */
+  async balances(values: unknown) {
+    const input = parse(
+      z
+        .object({
+          item: z.union([z.string(), z.number()]).nullish(),
+          warehouse: z.union([z.string(), z.number()]).nullish(),
+          nonZero: z.boolean().default(true),
+          page: z.number().int().min(1).default(1),
+          pageSize: z.number().int().min(1).max(200).default(50),
+        })
+        .strict(),
+      values,
+    );
+    const filter: Row = {};
+    if (input.item !== null && input.item !== undefined) filter.item = String(input.item);
+    if (input.warehouse !== null && input.warehouse !== undefined) {
+      filter.warehouse = String(input.warehouse);
+    }
+    if (input.nonZero) filter.qty = { $ne: 0 };
+    const repo = this.db.getRepository("mhdInvBalances");
+    const [rows, count] = await repo.findAndCount({
+      filter: filter as Filter,
+      sort: ["item", "warehouse", "dimKey"],
+      offset: (input.page - 1) * input.pageSize,
+      limit: input.pageSize,
     });
+    const list = rows.map(plain);
+    const labels = await this.labels(list);
+    return {
+      items: list.map((r) => ({
+        ...r,
+        itemLabel: labels.items.get(String(r.item)) ?? String(r.item),
+        warehouseLabel: labels.warehouses.get(String(r.warehouse)) ?? String(r.warehouse),
+      })),
+      total: count,
+    };
+  }
+
+  /** Ledger moves of one document, or of an item (and warehouse), newest first. */
+  async moves(values: unknown) {
+    const input = parse(
+      z
+        .object({
+          sourceCollection: z.string().nullish(),
+          sourceId: z.union([z.string(), z.number()]).nullish(),
+          item: z.union([z.string(), z.number()]).nullish(),
+          warehouse: z.union([z.string(), z.number()]).nullish(),
+          page: z.number().int().min(1).default(1),
+          pageSize: z.number().int().min(1).max(200).default(50),
+        })
+        .strict(),
+      values,
+    );
+    const filter: Row = {};
+    if (input.sourceCollection && input.sourceId !== null && input.sourceId !== undefined) {
+      filter.sourceCollection = input.sourceCollection;
+      filter.sourceId = String(input.sourceId);
+    } else if (input.item !== null && input.item !== undefined) {
+      filter.item = String(input.item);
+      if (input.warehouse !== null && input.warehouse !== undefined) {
+        filter.warehouse = String(input.warehouse);
+      }
+    } else {
+      throw new InventoryError("INVALID_INPUT", "Give a document or an item.");
+    }
+    const [rows, count] = await this.db.getRepository("mhdInvMoves").findAndCount({
+      filter: filter as Filter,
+      sort: ["-id"],
+      offset: (input.page - 1) * input.pageSize,
+      limit: input.pageSize,
+    });
+    const list = rows.map(plain);
+    const labels = await this.labels(list);
+    return {
+      items: list.map((r) => ({
+        ...r,
+        itemLabel: labels.items.get(String(r.item)) ?? String(r.item),
+        warehouseLabel: labels.warehouses.get(String(r.warehouse)) ?? String(r.warehouse),
+      })),
+      total: count,
+    };
+  }
+
+  /** Titles of the items and warehouses in these rows, from the collections in the settings. */
+  private async labels(rows: Row[]) {
+    const settings = (await this.getSettings()) as Row;
+    const lookup = async (collection: unknown, keys: string[]) => {
+      const map = new Map<string, string>();
+      if (typeof collection !== "string" || !this.db.hasCollection(collection) || !keys.length) {
+        return map;
+      }
+      const c = this.db.getCollection(collection);
+      const pk = c.model.primaryKeyAttribute;
+      const titleField = [c.options.titleField, "name", "title", "code"].find(
+        (f): f is string => typeof f === "string" && !!c.model.rawAttributes[f],
+      );
+      if (!titleField) return map;
+      const found = await c.model.findAll({
+        where: { [pk]: [...new Set(keys)] },
+        attributes: [pk, titleField],
+      });
+      for (const r of found) map.set(String(r.get(pk)), String(r.get(titleField) ?? ""));
+      return map;
+    };
+    return {
+      items: await lookup(
+        settings.itemsCollection,
+        rows.map((r) => String(r.item)),
+      ),
+      warehouses: await lookup(
+        settings.warehousesCollection,
+        rows.map((r) => String(r.warehouse)),
+      ),
+    };
+  }
+
+  /** Collections and fields, for the profile editor. */
+  async metadata() {
+    const names: string[] = (
+      await this.db.getRepository("collections").find({ fields: ["name"] })
+    ).map((r: Model) => String(r.get("name")));
+    const titleOf = (options: Row) =>
+      String(
+        (options.uiSchema as { title?: string } | undefined)?.title ??
+          options.title ??
+          options.name,
+      );
+    const fieldTypes = await this.db
+      .getRepository("mhdInvTransactionTypes")
+      .find({ sort: ["code"] });
+    return {
+      collections: names
+        .filter((n) => this.db.hasCollection(n) && !n.startsWith("mhdInv"))
+        .sort()
+        .map((name) => {
+          const c = this.db.getCollection(name);
+          return {
+            name,
+            title: titleOf(c.options as Row),
+            fields: [...c.fields.values()].map((f) => {
+              const o = f.options as Row;
+              return {
+                name: String(o.name),
+                title: titleOf(o),
+                type: String(o.type),
+                interface: o.interface ? String(o.interface) : null,
+                target: o.target ? String(o.target) : null,
+              };
+            }),
+          };
+        }),
+      transactionTypes: fieldTypes.map(plain),
+    };
   }
 
   // ---- Configuration ---------------------------------------------------------
@@ -274,11 +515,55 @@ export class InventoryService {
     }
     validateProfile(this.db, input, type.get("action") as Action);
     const repo = this.db.getRepository("mhdInvDocumentProfiles");
-    const existing = await repo.findOne({ filter: { collectionName: input.collectionName } });
-    const row = existing
-      ? (await repo.update({ filterByTk: existing.get("id") as never, values: input }))[0]
-      : await repo.create({ values: input });
+    const row = await this.db.sequelize.transaction(async (transaction) => {
+      // Waits for posts in progress on this collection, so their postings are counted.
+      const existing = await this.db.getModel("mhdInvDocumentProfiles").findOne({
+        where: { collectionName: input.collectionName },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (existing) await this.keepLockSemantics(existing, input.config, transaction);
+      return existing
+        ? (
+            await repo.update({
+              filterByTk: existing.get("id") as never,
+              values: input,
+              transaction,
+            })
+          )[0]
+        : await repo.create({ values: input, transaction });
+    });
+    this.onProfilesChanged();
     return plain(row as never);
+  }
+
+  /**
+   * Once a collection has postings, the fields that mark its documents as posted stay
+   * as they are: the guards read them to keep those documents read-only.
+   */
+  private async keepLockSemantics(
+    existing: Model,
+    config: z.infer<typeof profileConfig>,
+    transaction: Transaction,
+  ) {
+    const before = profileConfig.parse(existing.get("config"));
+    const same =
+      before.statusField === config.statusField &&
+      before.linesField === config.linesField &&
+      before.statuses.posted === config.statuses.posted &&
+      before.statuses.cancelled === config.statuses.cancelled;
+    if (same) return;
+    const postings = await this.db
+      .getRepository("mhdInvPostings")
+      .count({ filter: { sourceCollection: String(existing.get("collectionName")) }, transaction });
+    if (postings > 0) {
+      throw new InventoryError(
+        "PROFILE_IN_USE",
+        "Documents of this collection are posted: the lines field, status field and posted and cancelled values cannot change.",
+        409,
+        { postings, change: true },
+      );
+    }
   }
 
   async deleteProfile(values: unknown) {
@@ -286,10 +571,30 @@ export class InventoryService {
       z.object({ collectionName: z.string().min(1) }).strict(),
       values,
     );
-    const count = await this.db
-      .getRepository("mhdInvDocumentProfiles")
-      .destroy({ filter: { collectionName } });
-    if (!count) throw new InventoryError("NO_PROFILE", `${collectionName} has no profile.`, 404);
+    await this.db.sequelize.transaction(async (transaction) => {
+      // Waits for posts in progress on this collection, so their postings are counted.
+      const existing = await this.db.getModel("mhdInvDocumentProfiles").findOne({
+        where: { collectionName },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!existing)
+        throw new InventoryError("NO_PROFILE", `${collectionName} has no profile.`, 404);
+      // Posted documents of the collection stay read-only only while its profile exists.
+      const postings = await this.db
+        .getRepository("mhdInvPostings")
+        .count({ filter: { sourceCollection: collectionName }, transaction });
+      if (postings > 0) {
+        throw new InventoryError(
+          "PROFILE_IN_USE",
+          `${collectionName} has postings; disable its profile instead of deleting it.`,
+          409,
+          { postings },
+        );
+      }
+      await existing.destroy({ transaction });
+    });
+    this.onProfilesChanged();
     return { deleted: collectionName };
   }
 

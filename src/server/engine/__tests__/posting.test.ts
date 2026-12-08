@@ -164,6 +164,9 @@ describe("checks", () => {
         ],
       },
     ],
+    ["a day that does not exist", { ...issue("1"), postingDate: "2026-02-31" }],
+    ["February 29 outside a leap year", { ...issue("1"), postingDate: "2026-02-29" }],
+    ["month 13", { ...issue("1"), postingDate: "2026-13-01" }],
   ])("refuses %s", (_label, request) => {
     const book = new Book();
     book.post(receive("10", "1", "2026-11-01"));

@@ -42,7 +42,7 @@ beforeAll(async () => {
       "data-source-main",
       "error-handler",
       "system-settings",
-      [MhdInventoryServer, { name: "mhd-inventory" }],
+      [MhdInventoryServer, { name: "@mhd/plugin-inventory" }],
     ],
   });
   await collection("items", [field("name", "string")]);
@@ -164,6 +164,8 @@ describe("profiles", () => {
       { config: config({ line: { item: "item", warehouse: "doc.warehouse", qty: "quantity" } }) },
       { config: config(), transactionType: "NOPE" },
       { config: config({ statusField: "missing" }) },
+      { config: config({ postingDateField: "code" }) },
+      { config: config({ statuses: { draft: "draft", posted: "draft", cancelled: "cancelled" } }) },
       { collectionName: "mhdInvMoves", config: config() },
       { config: { ...config(), extra: 1 } },
     ];
@@ -298,6 +300,80 @@ describe("posting documents", () => {
   });
 });
 
+describe("posted documents are read-only", () => {
+  const code = async (p: Promise<unknown>) => {
+    try {
+      await p;
+      return null;
+    } catch (error) {
+      return (error as { code?: string }).code ?? String(error);
+    }
+  };
+
+  it("refuses edits and deletes of a posted document and its lines", async () => {
+    const id = await createDoc("receipts", { warehouse_id: 1, doc_date: "2026-12-04" }, [
+      { item_id: 2, quantity: "2", unit_cost: "5" },
+    ]);
+    expect((await call(keeper, "post", { collection: "receipts", filterByTk: id })).status).toBe(
+      200,
+    );
+    const docs = app.db.getRepository("receipts");
+    const lines = app.db.getRepository("receipts_lines");
+    const line = await lines.findOne({ filter: { doc_id: id } });
+    expect(await code(docs.update({ filterByTk: id, values: { code: "X" } }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    expect(await code(docs.destroy({ filterByTk: id }))).toBe("DOCUMENT_POSTED");
+    expect(
+      await code(
+        lines.update({ filterByTk: line!.get("id") as number, values: { quantity: "9" } }),
+      ),
+    ).toBe("DOCUMENT_POSTED");
+    expect(await code(lines.destroy({ filterByTk: line!.get("id") as number }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    expect(await code(lines.create({ values: { item_id: 1, quantity: "1", doc_id: id } }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    // Moving a line of a draft into the posted document is refused too.
+    const draft = await createDoc("receipts", { warehouse_id: 1 }, [
+      { item_id: 2, quantity: "1", unit_cost: "1" },
+    ]);
+    const draftLine = await lines.findOne({ filter: { doc_id: draft } });
+    expect(
+      await code(
+        lines.update({ filterByTk: draftLine!.get("id") as number, values: { doc_id: id } }),
+      ),
+    ).toBe("DOCUMENT_POSTED");
+    // Bulk writes by filter.
+    expect(await code(docs.update({ filter: { id }, values: { code: "Y" } }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    expect(await code(app.db.getModel("receipts").update({ code: "Z" }, { where: { id } }))).toBe(
+      "DOCUMENT_POSTED",
+    );
+    // Through the REST API: a clear 4xx error.
+    const res = await root.resource("receipts").update({ filterByTk: id, values: { code: "X" } });
+    expect(res.status).toBe(409);
+    // Drafts stay editable.
+    expect(await code(docs.update({ filterByTk: draft, values: { code: "D" } }))).toBeNull();
+  });
+
+  it("lets only Post and Cancel set those statuses", async () => {
+    const docs = app.db.getRepository("receipts");
+    expect(await code(docs.create({ values: { status: "posted", warehouse_id: 1 } }))).toBe(
+      "STATUS_PROTECTED",
+    );
+    const draft = await createDoc("receipts", { warehouse_id: 1 }, []);
+    expect(await code(docs.update({ filterByTk: draft, values: { status: "posted" } }))).toBe(
+      "STATUS_PROTECTED",
+    );
+    expect(await code(docs.update({ filterByTk: draft, values: { status: "cancelled" } }))).toBe(
+      "STATUS_PROTECTED",
+    );
+  });
+});
+
 describe("permissions", () => {
   it("need the post permission and access to the document", async () => {
     const id = await createDoc("receipts", { warehouse_id: 1, doc_date: "2026-12-05" }, [
@@ -354,5 +430,396 @@ describe("settings", () => {
     const bad = await call(root, "saveType", { code: "bad code", title: "x", action: "issue" });
     expect(bad.status).toBe(400);
     expect((await call(root, "listTypes")).data).toHaveLength(7);
+  });
+});
+
+describe("reading", () => {
+  it("tells the buttons about the profile and the user's rights", async () => {
+    const keeperInfo = await call(keeper, "profileInfo", { collection: "issues" });
+    expect(keeperInfo.data).toMatchObject({
+      profile: { statusField: "status", canPost: true, canCancel: true },
+    });
+    const clerkInfo = await call(clerk, "profileInfo", { collection: "issues" });
+    expect(clerkInfo.data).toMatchObject({ profile: { canPost: false, canCancel: false } });
+    expect((await call(clerk, "profileInfo", { collection: "projects" })).data).toEqual({
+      profile: null,
+    });
+  });
+
+  it("lists balances and moves with labels", async () => {
+    await call(root, "saveSettings", {
+      itemsCollection: "items",
+      warehousesCollection: "warehouses",
+    });
+    const res = await call(keeper, "balances", { item: 1, warehouse: 1 });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect((res.data as { items: unknown[] }).items).toMatchObject([
+      { itemLabel: "Rebar 16", warehouseLabel: "Main", qty: "30.0000" },
+    ]);
+    const moves = await call(keeper, "moves", { item: 1, warehouse: 2 });
+    expect((moves.data as { total: number }).total).toBe(1);
+    expect((await call(clerk, "balances", {})).status).toBe(403);
+    expect((await call(keeper, "moves", {})).error?.code).toBe("INVALID_INPUT");
+  });
+
+  it("describes collections for the profile editor", async () => {
+    const res = await call(root, "metadata");
+    const issues = (
+      res.data as { collections: Array<{ name: string; fields: Array<{ name: string }> }> }
+    ).collections.find((c) => c.name === "issues");
+    expect(issues?.fields.map((f) => f.name)).toEqual(
+      expect.arrayContaining(["status", "lines", "warehouse"]),
+    );
+  });
+});
+
+describe("review fixes", () => {
+  it("refuses a post whose preview is out of date", async () => {
+    const gravel = (await app.db.getRepository("items").create({ values: { name: "Gravel" } })).get(
+      "id",
+    ) as number;
+    const receipt = (unitCost: string) =>
+      createDoc("receipts", { warehouse_id: 2, doc_date: "2026-12-10" }, [
+        { item_id: gravel, quantity: "10", unit_cost: unitCost },
+      ]);
+    const first = await receipt("5");
+    expect((await call(keeper, "post", { collection: "receipts", filterByTk: first })).status).toBe(
+      200,
+    );
+    const issueId = await createDoc(
+      "issues",
+      { warehouse_id: 2, project_id: 1, doc_date: "2026-12-11", approval_status: "approved" },
+      [{ item_id: gravel, quantity: "4" }],
+    );
+    const preview = async () =>
+      (await call(keeper, "preview", { collection: "issues", filterByTk: issueId })).data as {
+        planKey: string;
+        moves: Array<{ value: string }>;
+      };
+    const seen = await preview();
+    expect(seen.moves).toMatchObject([{ value: "-20.00" }]);
+
+    // Another receipt at a higher cost changes the average before the user confirms.
+    const second = await receipt("15");
+    expect(
+      (await call(keeper, "post", { collection: "receipts", filterByTk: second })).status,
+    ).toBe(200);
+    const stale = await call(keeper, "post", {
+      collection: "issues",
+      filterByTk: issueId,
+      planKey: seen.planKey,
+    });
+    expect([stale.status, stale.error?.code]).toEqual([409, "PLAN_CHANGED"]);
+    expect(await balance(gravel, 2)).toMatchObject({ qty: "20.0000", value: "200.00" });
+
+    const fresh = await preview();
+    expect(fresh.moves).toMatchObject([{ value: "-40.00" }]);
+
+    // The same moves on another posting date are not what the user confirmed either.
+    const issues = app.db.getRepository("issues");
+    await issues.update({ filterByTk: issueId, values: { doc_date: "2026-12-12" } });
+    const moved = await call(keeper, "post", {
+      collection: "issues",
+      filterByTk: issueId,
+      planKey: fresh.planKey,
+    });
+    expect([moved.status, moved.error?.code]).toEqual([409, "PLAN_CHANGED"]);
+
+    const ok = await call(keeper, "post", {
+      collection: "issues",
+      filterByTk: issueId,
+      planKey: (await preview()).planKey,
+    });
+    expect(ok.status, JSON.stringify(ok.error)).toBe(200);
+  });
+
+  it("writes the cost back per line unit", async () => {
+    const sand = (await app.db.getRepository("items").create({ values: { name: "Sand" } })).get(
+      "id",
+    ) as number;
+    const receipt = await createDoc("receipts", { warehouse_id: 2, doc_date: "2026-12-12" }, [
+      { item_id: sand, quantity: "10", unit_cost: "100" },
+    ]);
+    expect(
+      (await call(keeper, "post", { collection: "receipts", filterByTk: receipt })).status,
+    ).toBe(200);
+    // 3,000 kg issued, 0.001 t per kg: 3 t at 100 per t, so 0.1 per kg.
+    const issueId = await createDoc(
+      "issues",
+      { warehouse_id: 2, project_id: 1, doc_date: "2026-12-13", approval_status: "approved" },
+      [{ item_id: sand, quantity: "3000", factor: "0.001" }],
+    );
+    const res = await call(keeper, "post", { collection: "issues", filterByTk: issueId });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    const line = await app.db
+      .getRepository("issues_lines")
+      .findOne({ filter: { doc_id: issueId } });
+    expect(Number(line!.get("unit_cost"))).toBe(0.1);
+    expect(Number(line!.get("amount"))).toBe(300);
+  });
+
+  it("keeps a profile with postings: disable it instead", async () => {
+    const res = await call(root, "deleteProfile", { collectionName: "receipts" });
+    expect([res.status, res.error?.code]).toEqual([409, "PROFILE_IN_USE"]);
+  });
+
+  it("keeps the fields that mark posted documents once there are postings", async () => {
+    const profiles = (await call(root, "listProfiles")).data as Array<{
+      collectionName: string;
+      title: string;
+      transactionType: string;
+      config: { statuses: Record<string, string> };
+    }>;
+    const receipts = profiles.find((p) => p.collectionName === "receipts")!;
+    const save = (config: object, enabled = true) =>
+      call(root, "saveProfile", {
+        collectionName: "receipts",
+        title: receipts.title,
+        transactionType: receipts.transactionType,
+        config,
+        enabled,
+      });
+    const renamed = {
+      ...receipts.config,
+      statuses: { ...receipts.config.statuses, posted: "done" },
+    };
+    const res = await save(renamed);
+    expect([res.status, res.error?.code]).toEqual([409, "PROFILE_IN_USE"]);
+    // Other changes, such as disabling it, are fine.
+    expect((await save(receipts.config, false)).status).toBe(200);
+    expect((await save(receipts.config, true)).status).toBe(200);
+  });
+
+  it("guards lines linked through a custom source key", async () => {
+    await collection("orders", [
+      field("code", "string", { unique: true }),
+      field("status", "string"),
+      m2o("warehouse", "warehouses"),
+    ]);
+    await collection("orders_lines", [
+      m2o("item", "items"),
+      field("order_code", "string"),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    await app.db.getRepository("collections.fields", "orders").create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: "orders_lines",
+        foreignKey: "order_code",
+        sourceKey: "code",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    const saved = await call(root, "saveProfile", {
+      collectionName: "orders",
+      title: "Order receipt",
+      transactionType: "RCV-PO",
+      config: {
+        ...config({ postingDateField: null }),
+        line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const order = await app.db
+      .getRepository("orders")
+      .create({ values: { code: "PO-7", status: "draft", warehouse_id: 2 } });
+    const line = await app.db
+      .getRepository("orders_lines")
+      .create({ values: { item_id: 1, order_code: "PO-7", quantity: "1", unit_cost: "3" } });
+    const posted = await call(keeper, "post", {
+      collection: "orders",
+      filterByTk: order.get("id") as number,
+    });
+    expect(posted.status, JSON.stringify(posted.error)).toBe(200);
+    const refused = await app.db
+      .getRepository("orders_lines")
+      .update({ filterByTk: line.get("id") as number, values: { quantity: "5" } })
+      .then(
+        () => null,
+        (error: { code?: string }) => error.code,
+      );
+    expect(refused).toBe("DOCUMENT_POSTED");
+  });
+
+  it("guards the lines of every profile that shares a line collection", async () => {
+    await collection("returns", [field("status", "string"), m2o("warehouse", "warehouses")]);
+    await app.db.getRepository("collections.fields", "returns").create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: "receipts_lines",
+        foreignKey: "return_id",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    const saved = await call(root, "saveProfile", {
+      collectionName: "returns",
+      title: "Site return",
+      transactionType: "RCV-SITE",
+      config: {
+        ...config({ postingDateField: null }),
+        line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const ret = await app.db
+      .getRepository("returns")
+      .create({ values: { status: "draft", warehouse_id: 2 } });
+    const retLine = await app.db.getRepository("receipts_lines").create({
+      values: { item_id: 1, return_id: ret.get("id"), quantity: "1", unit_cost: "3" },
+    });
+    expect(
+      (await call(keeper, "post", { collection: "returns", filterByTk: ret.get("id") as number }))
+        .status,
+    ).toBe(200);
+
+    const lines = app.db.getRepository("receipts_lines");
+    const update = (id: unknown) =>
+      lines.update({ filterByTk: id as number, values: { quantity: "7" } }).then(
+        () => null,
+        (error: { code?: string }) => error.code,
+      );
+    // A line of the posted return, and a line of a posted receipt: both still guarded.
+    expect(await update(retLine.get("id"))).toBe("DOCUMENT_POSTED");
+    const postedReceipt = await app.db
+      .getRepository("receipts")
+      .findOne({ filter: { status: "posted" } });
+    const receiptLine = await lines.findOne({ filter: { doc_id: postedReceipt!.get("id") } });
+    expect(await update(receiptLine!.get("id"))).toBe("DOCUMENT_POSTED");
+  });
+
+  it("guards a document collection that is also another profile's lines", async () => {
+    // Crates are documents (with their own lines) and also the lines of pallets.
+    await collection("pallets", [field("status", "string"), m2o("warehouse", "warehouses")]);
+    await collection("crates", [
+      field("status", "string"),
+      m2o("item", "items"),
+      m2o("warehouse", "warehouses"),
+      field("pallet_id", "bigInt"),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    await collection("crate_lines", [
+      m2o("item", "items"),
+      field("crate_id", "bigInt"),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    const hasMany = (source: string, target: string, foreignKey: string) =>
+      app.db.getRepository("collections.fields", source).create({
+        values: { name: "lines", type: "hasMany", target, foreignKey, interface: "o2m" },
+        context: {},
+      });
+    await hasMany("pallets", "crates", "pallet_id");
+    await hasMany("crates", "crate_lines", "crate_id");
+    const line = {
+      item: "item",
+      warehouse: "doc.warehouse",
+      qty: "quantity",
+      unitCost: "unit_cost",
+    };
+    for (const collectionName of ["pallets", "crates"]) {
+      const saved = await call(root, "saveProfile", {
+        collectionName,
+        title: collectionName,
+        transactionType: "RCV-PO",
+        config: { ...config({ postingDateField: null }), line },
+      });
+      expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    }
+    const pallet = await app.db
+      .getRepository("pallets")
+      .create({ values: { status: "draft", warehouse_id: 2 } });
+    const crate = await app.db.getRepository("crates").create({
+      values: {
+        status: "draft",
+        item_id: 1,
+        warehouse_id: 2,
+        pallet_id: pallet.get("id"),
+        quantity: "1",
+        unit_cost: "4",
+      },
+    });
+    const posted = await call(keeper, "post", {
+      collection: "pallets",
+      filterByTk: pallet.get("id") as number,
+    });
+    expect(posted.status, JSON.stringify(posted.error)).toBe(200);
+    const refused = await app.db
+      .getRepository("crates")
+      .update({ filterByTk: crate.get("id") as number, values: { quantity: "9" } })
+      .then(
+        () => null,
+        (error: { code?: string }) => error.code,
+      );
+    expect(refused).toBe("DOCUMENT_POSTED");
+  });
+
+  it("makes a profile edit wait for a post in progress, then refuses it", async () => {
+    await collection("slips", [field("status", "string"), m2o("warehouse", "warehouses")]);
+    await collection("slips_lines", [
+      m2o("item", "items"),
+      field("slip_id", "bigInt"),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    await app.db.getRepository("collections.fields", "slips").create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: "slips_lines",
+        foreignKey: "slip_id",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    const line = {
+      item: "item",
+      warehouse: "doc.warehouse",
+      qty: "quantity",
+      unitCost: "unit_cost",
+    };
+    const profile = (posted: string) => ({
+      collectionName: "slips",
+      title: "Slips",
+      transactionType: "RCV-PO",
+      config: {
+        ...config({
+          postingDateField: null,
+          statuses: { draft: "draft", posted, cancelled: "cancelled" },
+        }),
+        line,
+      },
+    });
+    expect((await call(root, "saveProfile", profile("posted"))).status).toBe(200);
+
+    // A post in progress: it holds the profile's shared lock and has written its
+    // posting row, but has not committed yet.
+    const transaction = await app.db.sequelize.transaction();
+    await app.db.getModel("mhdInvDocumentProfiles").findOne({
+      where: { collectionName: "slips" },
+      transaction,
+      lock: transaction.LOCK.SHARE,
+    });
+    await app.db.getModel("mhdInvPostings").create(
+      {
+        kind: "post",
+        sourceCollection: "slips",
+        sourceId: "1",
+        transactionType: "RCV-PO",
+        action: "receive",
+        postingDate: "2026-12-14",
+      },
+      { transaction },
+    );
+    const edit = call(root, "saveProfile", profile("done"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await transaction.commit();
+    const res = await edit;
+    expect([res.status, res.error?.code]).toEqual([409, "PROFILE_IN_USE"]);
   });
 });

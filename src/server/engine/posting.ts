@@ -78,8 +78,15 @@ const present = (v: unknown): boolean =>
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** "2026-02-31" has the right shape but is not a day: Date.parse would roll it over. */
+function isCalendarDate(value: string): boolean {
+  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
 export function checkDate(value: unknown, label: string): string {
-  if (typeof value !== "string" || !DATE.test(value) || Number.isNaN(Date.parse(value))) {
+  if (typeof value !== "string" || !DATE.test(value) || !isCalendarDate(value)) {
     throw new InventoryError("INVALID_INPUT", `${label} must be a date (YYYY-MM-DD).`);
   }
   return value;

@@ -27,7 +27,10 @@ export const profileConfig = z
     statusField: z.string().min(1),
     statuses: z
       .object({ draft: z.string().min(1), posted: z.string().min(1), cancelled: z.string().min(1) })
-      .strict(),
+      .strict()
+      .refine((s) => new Set([s.draft, s.posted, s.cancelled]).size === 3, {
+        message: "The draft, posted and cancelled values must differ.",
+      }),
     /** Document field with the posting date; without one, the day of posting. */
     postingDateField: z.string().min(1).nullish(),
     /** Document field with the date on the paper document. */
@@ -114,8 +117,15 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
     }
   };
   docField(config.statusField, "Status field");
-  docField(config.postingDateField, "Posting date field");
-  docField(config.documentDateField, "Document date field");
+  const dateField = (name: string | null | undefined, label: string) => {
+    docField(name, label);
+    const type = name ? fieldOf(db, collectionName, name)?.type : null;
+    if (type && !DATE_TYPES.has(type)) {
+      throw fail(`${label}: ${name} must be a date field.`);
+    }
+  };
+  dateField(config.postingDateField, "Posting date field");
+  dateField(config.documentDateField, "Document date field");
   const { line } = config;
   check(line.item, "Item");
   check(line.warehouse, "Warehouse");
@@ -146,7 +156,7 @@ export interface LoadedDocument {
   postingDate: string | null;
   documentDate: string | null;
   lineCollection: string;
-  lines: Array<{ record: Model; input: LineInput }>;
+  lines: Array<{ record: Model; factor: string | number | null; input: LineInput }>;
 }
 
 /** Reads a document and its lines under a row lock on the document. */
@@ -198,6 +208,8 @@ export async function loadDocument(
     lineCollection,
     lines: rows.map((row) => ({
       record: row,
+      /** Base units in one line unit (null: 1). */
+      factor: line.factor ? numeric(value(row, line.factor)) : null,
       input: {
         lineId: String(row.get(lineModel.primaryKeyAttribute)),
         item: value(row, line.item) as string,
@@ -213,6 +225,9 @@ export async function loadDocument(
     })),
   };
 }
+
+/** Date fields a profile may read; a Unix timestamp has no calendar day by itself. */
+const DATE_TYPES = new Set(["date", "dateOnly", "datetime", "datetimeTz", "datetimeNoTz"]);
 
 /** "YYYY-MM-DD" from a date-only string or a date-time; null when empty. */
 export function dateOf(value: unknown): string | null {
@@ -237,6 +252,12 @@ function scaled(qty: unknown, factor: unknown): string | number {
   } catch {
     return NaN;
   }
+}
+
+/** A cost per base unit, turned back into a cost per line unit (for write-back). */
+export function perLine(cost: string, factor: string | number | null): string {
+  if (isOne(factor)) return cost;
+  return format(mulDiv(exact(cost), exact(factor as string | number), ONE, COST_SCALE), COST_SCALE);
 }
 
 /** A cost per line unit, turned into a cost per base unit. */

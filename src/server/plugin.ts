@@ -2,6 +2,7 @@ import type { Context, Next } from "@nocobase/actions";
 import { Plugin } from "@nocobase/server";
 import { actorOf, type Actor } from "./access";
 import { InventoryError } from "./engine";
+import { DocumentGuards } from "./guards";
 import { Ledger } from "./ledger";
 import { BUILT_IN_TYPES, COLLECTIONS, INTERNAL_PREFIX, RESOURCE } from "./schema";
 import { InventoryService, loadRules } from "./service";
@@ -20,7 +21,13 @@ const CONFIGURE_ACTIONS = [
   "saveSettings",
   "listWarehouseRules",
   "saveWarehouseRule",
+  "metadata",
 ];
+
+/** Reading stock: granted by `pm.mhd-inventory.view` and the other inventory permissions. */
+const READ_STOCK = ["balances", "moves"];
+/** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
+const SNIPPET = "pm.mhd-inventory";
 
 /**
  * MHD Inventory server plugin: the stock ledger and balances, the Post/Cancel engine
@@ -29,6 +36,7 @@ const CONFIGURE_ACTIONS = [
 export default class MhdInventoryServer extends Plugin {
   ledger!: Ledger;
   service!: InventoryService;
+  guards!: DocumentGuards;
 
   override async beforeLoad() {
     for (const options of COLLECTIONS) this.db.collection(options);
@@ -37,6 +45,14 @@ export default class MhdInventoryServer extends Plugin {
   override async load() {
     this.ledger = new Ledger(this.db, (transaction) => loadRules(this.db, transaction));
     this.service = new InventoryService(this.db, this.ledger);
+    this.guards = new DocumentGuards(this.db);
+    this.service.onProfilesChanged = () => {
+      this.guards.invalidate();
+      // Other nodes of a cluster reload too.
+      void this.sendSyncMessage({ type: "profilesChanged" }).catch(() => undefined);
+    };
+    this.app.on("afterStart", () => this.guards.start());
+    this.app.on("beforeStop", () => this.guards.stop());
 
     // The plugin's collections are written only by the plugin: generic writes are
     // refused for everyone, root included. Reads still need the usual permissions.
@@ -73,6 +89,10 @@ export default class MhdInventoryServer extends Plugin {
         post: run((a, v) => s.post(a, v)),
         cancel: run((a, v) => s.cancel(a, v)),
         preview: run((a, v) => s.preview(a, v)),
+        profileInfo: run((a, v) => s.profileInfo(a, v)),
+        balances: run((_a, v) => s.balances(v)),
+        moves: run((_a, v) => s.moves(v)),
+        metadata: run(() => s.metadata()),
         listProfiles: run(() => s.listProfiles()),
         saveProfile: run((_a, v) => s.saveProfile(v)),
         deleteProfile: run((_a, v) => s.deleteProfile(v)),
@@ -88,17 +108,24 @@ export default class MhdInventoryServer extends Plugin {
     // Each action is allowed only to roles with the matching permission (root has all).
     const actions = (names: string[]) => names.map((n) => `${RESOURCE}:${n}`);
     this.app.acl.registerSnippet({
-      name: `pm.${this.name}.configure`,
-      actions: actions(CONFIGURE_ACTIONS),
+      name: `${SNIPPET}.configure`,
+      actions: actions([...CONFIGURE_ACTIONS, ...READ_STOCK]),
     });
     this.app.acl.registerSnippet({
-      name: `pm.${this.name}.post`,
-      actions: actions(["post", "preview"]),
+      name: `${SNIPPET}.post`,
+      actions: actions(["post", "preview", ...READ_STOCK]),
     });
     this.app.acl.registerSnippet({
-      name: `pm.${this.name}.cancel`,
-      actions: actions(["cancel", "preview"]),
+      name: `${SNIPPET}.cancel`,
+      actions: actions(["cancel", "preview", ...READ_STOCK]),
     });
+    this.app.acl.registerSnippet({ name: `${SNIPPET}.view`, actions: actions(READ_STOCK) });
+    // Whether a collection has a profile, and whether the user may post: for the buttons.
+    this.app.acl.allow(RESOURCE, ["profileInfo"], "loggedIn");
+  }
+
+  override async handleSyncMessage(message: { type?: string }) {
+    if (message?.type === "profilesChanged") this.guards.invalidate();
   }
 
   override async install() {
