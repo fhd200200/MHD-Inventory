@@ -1,5 +1,5 @@
 import { Alert, DatePicker, Select, Space, Table, Tag } from "antd";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApiError, InventoryApi, LedgerRow, Option } from "../api";
 import { amount, money } from "../documents/MovesTable";
@@ -34,24 +34,29 @@ export function StockLedger(props: { api: InventoryApi }) {
     types: Option[];
   } | null>(null);
   const [data, setData] = useState<{ items: LedgerRow[]; total: number } | null>(null);
+  // Each request keeps its own error: moves that load do not hide filters that did not.
   const [error, setError] = useState<ApiError | null>(null);
+  const [filtersError, setFiltersError] = useState<ApiError | null>(null);
+  const request = useRef(0);
 
   useEffect(() => {
-    api.ledgerFilters().then(setOptions, (e: ApiError) => setError(e));
+    api.ledgerFilters().then(setOptions, (e: ApiError) => setFiltersError(e));
   }, [api]);
 
-  const load = useCallback(async () => {
-    try {
-      setData(await api.moves({ ...filters, page, pageSize: PAGE_SIZE }));
-      setError(null);
-    } catch (e) {
-      setError(e as ApiError);
-    }
-  }, [api, filters, page]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    // Answers can come back out of order: only the one for what is shown now counts.
+    const mine = ++request.current;
+    api.moves({ ...filters, page, pageSize: PAGE_SIZE }).then(
+      (result) => {
+        if (mine !== request.current) return;
+        setData(result);
+        setError(null);
+      },
+      (e: ApiError) => {
+        if (mine === request.current) setError(e);
+      },
+    );
+  }, [api, filters, page]);
 
   const narrow = (change: Filters) => {
     setFilters((f) => ({ ...f, ...change }));
@@ -72,7 +77,7 @@ export function StockLedger(props: { api: InventoryApi }) {
       optionFilterProp="label"
       placeholder={placeholder}
       options={choices ?? []}
-      loading={!options && !error}
+      loading={!options && !filtersError}
       value={filters[key]}
       onChange={(value?: string) => narrow({ [key]: value })}
     />
@@ -95,6 +100,7 @@ export function StockLedger(props: { api: InventoryApi }) {
           onChange={(value: Day) => narrow({ toDate: day(value) })}
         />
       </Space>
+      {filtersError && <Alert type="error" showIcon message={errorText(t, filtersError)} />}
       {error && <Alert type="error" showIcon message={errorText(t, error)} />}
       <Table<LedgerRow>
         size="small"

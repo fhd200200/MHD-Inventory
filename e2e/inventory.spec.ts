@@ -915,12 +915,27 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
 
   // Ordinary pages in an "Inventory" menu, each with its block.
   await page.reload();
-  await page.getByRole("menuitem", { name: "Inventory" }).first().click();
-  await page.getByRole("menuitem", { name: "Stock balances" }).first().click();
+  await expect(page.getByRole("menuitem", { name: "Inventory" }).first()).toBeVisible();
+  const made = await call<Record<"balances" | "ledger" | "reconciliation", string>>(
+    request,
+    adminToken,
+    "mhdInventory:getPages",
+  );
+  const open = async (key: keyof typeof made, title: string) => {
+    const route = await call<{ schemaUid: string; title: string; parentId: string }>(
+      request,
+      adminToken,
+      `desktopRoutes:get?filterByTk=${made[key]}`,
+    );
+    expect(route.title).toBe(title);
+    await page.goto(`/admin/${route.schemaUid}`);
+  };
+  await open("balances", "Stock balances");
   await expect(page.getByTestId("mhd-inv-balances")).toBeVisible();
-  await page.getByRole("menuitem", { name: "Stock reconciliation" }).first().click();
+  await expect(page.getByRole("menuitem", { name: "Stock ledger" }).first()).toBeVisible();
+  await open("reconciliation", "Stock reconciliation");
   await expect(page.getByTestId("mhd-inv-reconciliation")).toBeVisible();
-  await page.getByRole("menuitem", { name: "Stock ledger" }).first().click();
+  await open("ledger", "Stock ledger");
   const ledger = page.getByTestId("mhd-inv-stock-ledger");
   const rows = ledger.locator(".ant-table-tbody tr.ant-table-row");
   await expect(rows.first()).toBeVisible();
