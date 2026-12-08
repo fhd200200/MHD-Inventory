@@ -80,6 +80,18 @@ describe("AvailabilityStore", () => {
     unsubscribe();
   });
 
+  it("drops an answer that arrives after the document is gone", async () => {
+    const { store, answers, setQuery } = setup();
+    const unsubscribe = store.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(300);
+    setQuery(null);
+    store.check();
+    answers[0]!(result("40"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.get()).toBeNull();
+    unsubscribe();
+  });
+
   it("stops watching when no cell is shown", async () => {
     const { store, calls, setQuery } = setup();
     store.subscribe(() => {})();

@@ -69,6 +69,8 @@ export class AvailabilityStore {
     if (signature === this.signature) return;
     this.signature = signature;
     clearTimeout(this.debounce);
+    // An answer still on its way is for what was there before: drop it.
+    this.request++;
     if (!query) {
       this.set(null);
       return;
