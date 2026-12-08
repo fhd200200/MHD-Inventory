@@ -126,7 +126,17 @@ function ProfilesTab({ api }: { api: InventoryApi }) {
               <Switch
                 size="small"
                 checked={enabled}
-                onChange={(v) => act(() => api.saveProfile({ ...row, enabled: v }))}
+                onChange={(v) =>
+                  act(() =>
+                    api.saveProfile({
+                      collectionName: row.collectionName,
+                      title: row.title,
+                      transactionType: row.transactionType,
+                      config: row.config,
+                      enabled: v,
+                    }),
+                  )
+                }
               />
             ),
           },
@@ -182,6 +192,8 @@ function TypesTab({ api }: { api: InventoryApi }) {
   const act = useAct(load);
 
   const open = (row: TransactionType | "new") => {
+    // One form serves every type: clear what the last one left.
+    form.resetFields();
     form.setFieldsValue(
       row === "new" ? { action: "issue", affectsCost: true, enabled: true } : row,
     );
@@ -242,7 +254,7 @@ function TypesTab({ api }: { api: InventoryApi }) {
           if (await act(() => api.saveType(values))) setEditing(null);
         }}
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} name="mhdInvType" layout="vertical">
           <Form.Item
             name="code"
             label={t("Code")}
@@ -316,6 +328,7 @@ function StockSettingsTab({ api }: { api: InventoryApi }) {
   return (
     <>
       <Form
+        name="mhdInvSettings"
         form={form}
         layout="vertical"
         style={{ maxWidth: 520 }}

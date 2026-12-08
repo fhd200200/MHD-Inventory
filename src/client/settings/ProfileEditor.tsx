@@ -229,7 +229,7 @@ export function ProfileEditor(props: {
       confirmLoading={busy}
       okButtonProps={{ "data-testid": "mhd-inv-save-profile" } as never}
     >
-      <Form form={form} layout="vertical" initialValues={initial(profile)}>
+      <Form form={form} name="mhdInvProfile" layout="vertical" initialValues={initial(profile)}>
         <Form.Item name="collectionName" label={t("Document collection")} rules={required}>
           <Select
             disabled={!!profile}

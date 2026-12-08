@@ -22,7 +22,7 @@ const docInput = z
   })
   .strict();
 
-/** A short fingerprint of what a posting moves: lines, keys, quantities, costs, values. */
+/** A short fingerprint of a plan as the user sees it: moves, costs, values, stock after. */
 export function planKeyOf(moves: MoveResult[]): string {
   const parts = moves.map((m) => [
     m.lineId,
@@ -32,6 +32,8 @@ export function planKeyOf(moves: MoveResult[]): string {
     m.qty,
     m.unitCost,
     m.value,
+    m.qtyAfter,
+    m.valueAfter,
   ]);
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 }
@@ -506,11 +508,37 @@ export class InventoryService {
     validateProfile(this.db, input, type.get("action") as Action);
     const repo = this.db.getRepository("mhdInvDocumentProfiles");
     const existing = await repo.findOne({ filter: { collectionName: input.collectionName } });
+    if (existing) await this.keepLockSemantics(existing, input.config);
     const row = existing
       ? (await repo.update({ filterByTk: existing.get("id") as never, values: input }))[0]
       : await repo.create({ values: input });
     this.onProfilesChanged();
     return plain(row as never);
+  }
+
+  /**
+   * Once a collection has postings, the fields that mark its documents as posted stay
+   * as they are: the guards read them to keep those documents read-only.
+   */
+  private async keepLockSemantics(existing: Model, config: z.infer<typeof profileConfig>) {
+    const before = profileConfig.parse(existing.get("config"));
+    const same =
+      before.statusField === config.statusField &&
+      before.linesField === config.linesField &&
+      before.statuses.posted === config.statuses.posted &&
+      before.statuses.cancelled === config.statuses.cancelled;
+    if (same) return;
+    const postings = await this.db
+      .getRepository("mhdInvPostings")
+      .count({ filter: { sourceCollection: String(existing.get("collectionName")) } });
+    if (postings > 0) {
+      throw new InventoryError(
+        "PROFILE_IN_USE",
+        "Documents of this collection are posted: the lines field, status field and posted and cancelled values cannot change.",
+        409,
+        { postings, change: true },
+      );
+    }
   }
 
   async deleteProfile(values: unknown) {

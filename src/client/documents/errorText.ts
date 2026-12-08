@@ -34,9 +34,13 @@ export function errorText(t: TFunction, error: ApiError): string {
     case "PLAN_CHANGED":
       return t("Stock changed since the preview. Check the new values and post again.");
     case "PROFILE_IN_USE":
-      return t(
-        "Documents of this collection are already posted. Disable the profile instead of deleting it.",
-      );
+      return error.details?.change
+        ? t(
+            "Documents of this collection are posted: the lines field, status field and posted and cancelled values cannot change.",
+          )
+        : t(
+            "Documents of this collection are already posted. Disable the profile instead of deleting it.",
+          );
     default:
       return error.status === 403 ? t("You do not have permission to do this.") : error.message;
   }

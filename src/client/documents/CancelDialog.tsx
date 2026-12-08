@@ -46,7 +46,7 @@ export function CancelDialog(props: {
           "Cancelling writes reversing stock moves at the original cost. The document stays, marked cancelled, and cannot be posted again.",
         )}
       </Typography.Paragraph>
-      <Form layout="vertical">
+      <Form name="mhdInvCancel" layout="vertical">
         <Form.Item label={t("Cancel date")} required>
           <DatePicker value={date} onChange={(d) => d && setDate(d)} allowClear={false} />
         </Form.Item>

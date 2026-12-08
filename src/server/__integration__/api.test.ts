@@ -550,6 +550,33 @@ describe("review fixes", () => {
     expect([res.status, res.error?.code]).toEqual([409, "PROFILE_IN_USE"]);
   });
 
+  it("keeps the fields that mark posted documents once there are postings", async () => {
+    const profiles = (await call(root, "listProfiles")).data as Array<{
+      collectionName: string;
+      title: string;
+      transactionType: string;
+      config: { statuses: Record<string, string> };
+    }>;
+    const receipts = profiles.find((p) => p.collectionName === "receipts")!;
+    const save = (config: object, enabled = true) =>
+      call(root, "saveProfile", {
+        collectionName: "receipts",
+        title: receipts.title,
+        transactionType: receipts.transactionType,
+        config,
+        enabled,
+      });
+    const renamed = {
+      ...receipts.config,
+      statuses: { ...receipts.config.statuses, posted: "done" },
+    };
+    const res = await save(renamed);
+    expect([res.status, res.error?.code]).toEqual([409, "PROFILE_IN_USE"]);
+    // Other changes, such as disabling it, are fine.
+    expect((await save(receipts.config, false)).status).toBe(200);
+    expect((await save(receipts.config, true)).status).toBe(200);
+  });
+
   it("guards lines linked through a custom source key", async () => {
     await collection("orders", [
       field("code", "string", { unique: true }),

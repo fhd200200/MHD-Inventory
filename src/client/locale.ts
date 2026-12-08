@@ -112,6 +112,8 @@ export const AR: Record<string, string> = {
   "This document is posted (or cancelled) and cannot be changed. Cancel it to reverse its stock moves.":
     "المستند ده مرحّل (أو ملغي) ومينفعش يتعدل. ألغي الترحيل علشان تعكس حركاته.",
   Title: "العنوان",
+  "Documents of this collection are posted: the lines field, status field and posted and cancelled values cannot change.":
+    "في مستندات من الجدول ده مترحّلة: حقل السطور وحقل الحالة وقيم المرحّل والملغي مينفعش تتغير.",
   "Stock changed since the preview. Check the new values and post again.":
     "المخزون اتغير بعد المعاينة. راجع القيم الجديدة ورحّل تاني.",
   "Documents of this collection are already posted. Disable the profile instead of deleting it.":

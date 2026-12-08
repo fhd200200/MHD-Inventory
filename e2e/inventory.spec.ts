@@ -164,10 +164,27 @@ test("an administrator sets up receipts for inventory", async ({ page }) => {
   await expect(page.getByText("No document profiles yet.")).toBeVisible();
   await page.getByRole("tab", { name: "Transaction types" }).click();
   await expect(page.locator(".ant-tabs-tabpane-active .ant-table-tbody")).toContainText("RCV-PO");
+  // Adding a type after editing one starts from an empty form.
+  await page
+    .locator(".ant-tabs-tabpane-active tr", { hasText: "RCV-PO" })
+    .getByRole("button", { name: "Edit" })
+    .click();
+  await page
+    .locator(".ant-modal-wrap:visible")
+    .getByRole("button", { name: "Close", exact: true })
+    .last()
+    .click();
+  await page.getByRole("button", { name: "Add transaction type" }).click();
+  await expect(page.locator(".ant-modal-wrap:visible").getByLabel("Code")).toHaveValue("");
+  await page
+    .locator(".ant-modal-wrap:visible")
+    .getByRole("button", { name: "Close", exact: true })
+    .last()
+    .click();
   await page.getByRole("tab", { name: "Document profiles" }).click();
 
   await page.getByTestId("mhd-inv-add-profile").click();
-  const modal = page.locator(".ant-modal").last();
+  const modal = page.locator(".ant-modal-wrap:visible .ant-modal").last();
   await choose(modal, page, "Document collection", "Receipts (e2e_receipts)");
   await modal.getByLabel("Title", { exact: true }).fill("Goods receipts");
   await choose(modal, page, "Transaction type", "RCV-PO");
@@ -188,6 +205,15 @@ test("an administrator sets up receipts for inventory", async ({ page }) => {
     "Goods receipts",
   );
   await docShot(page, "profiles");
+  // The switch saves the profile as it is, disabled then enabled again.
+  const enabled = page
+    .locator(".ant-tabs-tabpane-active tr", { hasText: "Goods receipts" })
+    .getByRole("switch");
+  await enabled.click();
+  await expect(page.getByText("Saved.").first()).toBeVisible();
+  await expect(enabled).not.toBeChecked();
+  await enabled.click();
+  await expect(enabled).toBeChecked();
 
   // Where item and warehouse names come from, for the stock lists.
   await page.getByRole("tab", { name: "Stock settings" }).click();
@@ -195,7 +221,7 @@ test("an administrator sets up receipts for inventory", async ({ page }) => {
   await choose(panel, page, "Items collection", "Items (e2e_items)");
   await choose(panel, page, "Warehouses collection", "Warehouses (e2e_warehouses)");
   await panel.getByRole("button", { name: "Save" }).first().click();
-  await expect(page.getByText("Saved")).toBeVisible();
+  await expect(page.getByText("Saved.").first()).toBeVisible();
   await docShot(page, "stock-settings");
 });
 
