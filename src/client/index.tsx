@@ -5,6 +5,8 @@ import { Direction } from "./Direction";
 import { registerWorkflow } from "./workflow";
 import { NS, registerLocale } from "./locale";
 import {
+  AvailableStockColumnModel,
+  AvailableStockSubTableColumnModel,
   CancelPostingActionModel,
   DocumentStockMovesBlockModel,
   PostDocumentActionModel,
@@ -24,6 +26,8 @@ export default class MhdInventoryClient extends Plugin {
       StockBalancesBlockModel,
       DocumentStockMovesBlockModel,
       StockReconciliationBlockModel,
+      AvailableStockColumnModel,
+      AvailableStockSubTableColumnModel,
     });
     // Workflows: the "Inventory event" trigger and the "Post document" node.
     void registerWorkflow(this.app as never, api);

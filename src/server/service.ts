@@ -2,11 +2,31 @@ import { createHash } from "node:crypto";
 import type { Database, Filter, Model, Transaction } from "@nocobase/database";
 import { z } from "zod";
 import { type Actor, requireVisibleRecord } from "./access";
-import { ACTIONS, checkDate, InventoryError, type Action } from "./engine";
+import {
+  ACTIONS,
+  checkDate,
+  dimKeyOf,
+  InventoryError,
+  keyString,
+  normalizeDimensions,
+  parse as parseAmount,
+  QTY_SCALE,
+  type Action,
+  type LineInput,
+  type StockKey,
+} from "./engine";
 import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
-import { loadDocument, perLine, profileConfig, validateProfile, type Profile } from "./profiles";
+import {
+  documentFromValues,
+  inLineUnit,
+  loadDocument,
+  perLine,
+  profileConfig,
+  validateProfile,
+  type Profile,
+} from "./profiles";
 import {
   reconcileInput,
   Reconciler,
@@ -29,6 +49,48 @@ const docInput = z
     planKey: z.string().max(128).nullish(),
   })
   .strict();
+
+const availableInput = z
+  .object({
+    collection: z.string().min(1),
+    /** A saved document: its saved lines. */
+    filterByTk: z.union([z.string().min(1), z.number()]).optional(),
+    /** A form's values, with the lines field. */
+    values: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict()
+  .refine((v) => (v.filterByTk === undefined) !== (v.values === undefined), {
+    message: "Give either filterByTk or values.",
+  });
+
+/** The balance a line takes stock from, or null when it is not filled in enough. */
+function stockKeyOf(line: LineInput): StockKey | null {
+  const present = (v: unknown) =>
+    (typeof v === "string" || typeof v === "number") && String(v).trim() !== "";
+  if (!present(line.item) || !present(line.warehouse)) return null;
+  try {
+    return {
+      item: String(line.item),
+      warehouse: String(line.warehouse),
+      dimKey: dimKeyOf(normalizeDimensions(line.dimensions)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** How much stock a line takes out, in base units (0 for receipts and unfinished lines). */
+function outgoing(action: Action, line: LineInput): bigint {
+  let qty: bigint;
+  try {
+    qty = parseAmount(line.qty, QTY_SCALE);
+  } catch {
+    return 0n;
+  }
+  if (action === "issue" || action === "transfer") return qty > 0n ? qty : 0n;
+  if (action === "adjust") return qty < 0n ? -qty : 0n;
+  return 0n;
+}
 
 /** A short fingerprint of a plan as the user sees it: date, moves, costs, values, stock after. */
 export function planKeyOf(moves: MoveResult[], postingDate: string): string {
@@ -391,6 +453,96 @@ export class InventoryService {
         canCancel: can("cancel"),
       },
     };
+  }
+
+  /**
+   * The stock each line of a draft can take, for the "Available" column: the balance of
+   * its item in its warehouse (and dimensions), and whether the whole document needs
+   * more of it than that (lines of the same item are added up, as a Post does). Reads
+   * a saved document (`filterByTk`) or a form's values, saved or not. A posted or
+   * cancelled document has nothing to check.
+   */
+  async available(actor: Actor, values: unknown) {
+    const input = parse(availableInput, values);
+    const transaction = await this.db.sequelize.transaction();
+    try {
+      const { profile, action } = await this.profile(input.collection, transaction, {
+        any: true,
+      });
+      let doc: ReturnType<typeof documentFromValues>;
+      if (input.filterByTk !== undefined) {
+        await requireVisibleRecord(
+          actor,
+          this.db,
+          profile.collectionName,
+          input.filterByTk,
+          transaction,
+        );
+        doc = await loadDocument(this.db, profile, input.filterByTk, transaction, {
+          lock: false,
+        });
+      } else {
+        doc = documentFromValues(this.db, profile, input.values ?? {});
+      }
+      const { draft } = profile.config.statuses;
+      const open = doc.status === undefined || doc.status === null || doc.status === "";
+      if (!open && String(doc.status) !== draft) return { open: false, lines: [] };
+
+      const lines = doc.lines.map(({ factor, input: line }, index) => ({
+        index,
+        lineId: line.lineId || null,
+        factor,
+        key: stockKeyOf(line),
+        out: outgoing(action, line),
+      }));
+      const keys = lines.flatMap((l) => (l.key ? [l.key] : []));
+      const stock = new Map<string, bigint>();
+      if (keys.length) {
+        const rows = await this.db.getModel("mhdInvBalances").findAll({
+          attributes: ["item", "warehouse", "dimKey", "qty"],
+          where: {
+            item: [...new Set(keys.map((k) => k.item))],
+            warehouse: [...new Set(keys.map((k) => k.warehouse))],
+          },
+          transaction,
+        });
+        for (const row of rows) {
+          const b = plain(row);
+          stock.set(
+            keyString({
+              item: String(b.item),
+              warehouse: String(b.warehouse),
+              dimKey: String(b.dimKey ?? ""),
+            }),
+            parseAmount(String(b.qty), QTY_SCALE),
+          );
+        }
+      }
+      const needed = new Map<string, bigint>();
+      for (const l of lines) {
+        if (l.key) needed.set(keyString(l.key), (needed.get(keyString(l.key)) ?? 0n) + l.out);
+      }
+      const rules = await loadRules(this.db, transaction);
+      return {
+        open: true,
+        lines: lines.map((l) => {
+          if (!l.key) return { index: l.index, lineId: l.lineId, available: null, short: false };
+          const k = keyString(l.key);
+          const onHand = stock.get(k) ?? 0n;
+          const total = needed.get(k) ?? 0n;
+          return {
+            index: l.index,
+            lineId: l.lineId,
+            /** In the line's unit, like its quantity. */
+            available: inLineUnit(onHand, l.factor),
+            needed: inLineUnit(total, l.factor),
+            short: l.out > 0n && total > onHand && !rules.warehouse(l.key.warehouse).allowNegative,
+          };
+        }),
+      };
+    } finally {
+      await transaction.rollback();
+    }
   }
 
   /** Stock balances with item and warehouse labels, newest change first. */

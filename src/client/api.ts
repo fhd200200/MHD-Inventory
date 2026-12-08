@@ -232,6 +232,23 @@ export function toApiError(error: unknown): ApiError {
 }
 
 /** The plugin's `mhdInventory` actions. */
+/** The stock one line of a draft can take (see `available` in docs/api.md). */
+export interface LineAvailability {
+  index: number;
+  lineId: string | null;
+  /** In the line's unit; null when the line has no item or warehouse yet. */
+  available: string | null;
+  /** What the whole document takes of this item here, in the line's unit. */
+  needed?: string | null;
+  short: boolean;
+}
+
+export interface Availability {
+  /** False for a posted or cancelled document: nothing to check. */
+  open: boolean;
+  lines: LineAvailability[];
+}
+
 export class InventoryApi {
   constructor(private readonly client: RequestClient) {}
 
@@ -295,6 +312,11 @@ export class InventoryApi {
       enabled,
     });
   };
+  available = (query: {
+    collection: string;
+    filterByTk?: string | number;
+    values?: Record<string, unknown>;
+  }) => this.call<Availability>("available", query);
   reconcile = (query: { asOf?: string; all?: boolean }) =>
     this.call<Reconciliation>("reconcile", query);
   getReconciliation = () => this.call<ReconciliationSettings>("getReconciliation");

@@ -672,3 +672,199 @@ test("an administrator brings in opening stock from Excel", async ({ page, reque
     }),
   ).toBe("OPENING_NOT_FIRST");
 });
+
+/** Opens a page fresh (hidden blocks of the page before are gone), with the editor on or off. */
+async function openPage(page: Page, url: string, title: string, editor: boolean) {
+  await page.goto(url);
+  await expect(page.locator("header").getByText(title, { exact: true })).toBeVisible();
+  await page.waitForTimeout(1500);
+  const addBlock = page.getByRole("button", { name: "Add block" }).first();
+  if ((await addBlock.isVisible()) !== editor) await toggleEditor(page);
+}
+
+test("the storekeeper sees the stock available while typing an issue", async ({
+  page,
+  request,
+}) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  // Pickers show names.
+  for (const name of ["e2e_items", "e2e_warehouses"]) {
+    await admin(`collections:update?filterByTk=${name}`, { titleField: "name" });
+  }
+  await admin("e2e_warehouses:create", { name: "Yard" });
+  await admin("collections:create", {
+    name: "e2e_issues",
+    title: "Issues",
+    fields: [
+      { name: "code", type: "string", interface: "input", uiSchema: ui("Code") },
+      {
+        name: "status",
+        type: "string",
+        interface: "input",
+        defaultValue: "draft",
+        uiSchema: ui("Status"),
+      },
+      m2o("warehouse", "Warehouse", "e2e_warehouses"),
+    ],
+  });
+  await admin("collections:create", {
+    name: "e2e_issue_lines",
+    title: "Issue lines",
+    fields: [m2o("item", "Item", "e2e_items"), decimal("quantity", "Quantity", 4)],
+  });
+  await admin("collections/e2e_issues/fields:create", {
+    name: "lines",
+    type: "hasMany",
+    target: "e2e_issue_lines",
+    foreignKey: "issue_id",
+    interface: "o2m",
+    uiSchema: { title: "Lines", "x-component": "AssociationField" },
+  });
+  await admin("mhdInventory:saveProfile", {
+    collectionName: "e2e_issues",
+    title: "Issues",
+    transactionType: "ISS-PRJ",
+    config: {
+      linesField: "lines",
+      statusField: "status",
+      statuses: { draft: "draft", posted: "posted", cancelled: "cancelled" },
+      line: { item: "item", warehouse: "doc.warehouse", qty: "quantity" },
+    },
+  });
+
+  // The administrator builds the page: a form with the lines as a sub-table, and the
+  // "Available stock" column among the lines' columns.
+  await login(page, ADMIN.account, ADMIN.password);
+  await toggleEditor(page);
+  const issuesUrl = await createPage(page, "Issues");
+  await openPage(page, issuesUrl, "Issues", true);
+  await page.getByRole("button", { name: "Add block" }).first().hover();
+  await page.waitForTimeout(1500);
+  await page.locator(".ant-dropdown-menu-submenu-title", { hasText: "Table" }).last().hover();
+  await page.waitForTimeout(1500);
+  await page.getByRole("menuitem", { name: "Issues", exact: true }).last().click();
+  await page.mouse.move(5, 880);
+  await addFrom(page, page.getByRole("button", { name: "Fields" }).first(), /^Code$/);
+  await addFrom(page, page.getByRole("button", { name: "Actions" }).first(), /^Add new$/);
+  await page.locator("th", { hasText: "Actions" }).first().hover();
+  await addFrom(page, page.locator("span[aria-label=plus]").last(), /^View$/);
+
+  await page.getByRole("button", { name: "Add new" }).first().click();
+  let drawer = page.locator(".ant-drawer").last();
+  await drawer.getByRole("button", { name: "Add block" }).last().hover();
+  await page.waitForTimeout(1200);
+  await page.getByRole("menuitem", { name: "Form (Add new)" }).last().hover();
+  await page.waitForTimeout(1200);
+  await page.getByRole("menuitem", { name: "Current collection" }).last().click();
+  await page.mouse.move(5, 880);
+  await page.waitForTimeout(1500);
+  const formFields = drawer.getByRole("button", { name: "Fields" }).last();
+  for (const f of [/^Code$/, /^Warehouse$/, /^Lines$/]) {
+    await formFields.hover();
+    await page.getByRole("menuitem", { name: f }).first().click();
+    await page.mouse.move(5, 880);
+    await page.waitForTimeout(800);
+  }
+  await addFrom(page, drawer.getByRole("button", { name: "Actions" }).last(), /^Submit$/);
+  // Lines as a sub-table.
+  await drawer.locator(".ant-form-item", { hasText: "Lines" }).first().hover();
+  await page.locator("[aria-label=flows-settings]:visible").last().hover();
+  await page.getByRole("menuitem", { name: /Field component/ }).click();
+  await page
+    .locator(".ant-select-item-option", { hasText: "Subtable (Inline editing)" })
+    .last()
+    .click();
+  await page.mouse.move(5, 880);
+  await page.waitForTimeout(1500);
+  const lines = () => drawer.locator(".ant-form-item", { hasText: "Lines" }).first();
+  const columns = lines().getByRole("button", { name: "Fields" }).first();
+  for (const c of [/^Item$/, /^Quantity$/, /^Available stock$/]) await addFrom(page, columns, c);
+
+  // The storekeeper's view: the column follows the lines and the warehouse as they are typed.
+  await openPage(page, issuesUrl, "Issues", false);
+  await page.getByRole("button", { name: "Add new" }).first().click();
+  drawer = page.locator(".ant-drawer").last();
+  await drawer
+    .locator(".ant-form-item", { hasText: "Code" })
+    .first()
+    .locator("input")
+    .fill("ISS-1");
+  const warehouse = async (name: string) => {
+    await drawer
+      .locator(".ant-form-item", { hasText: "Warehouse" })
+      .last()
+      .locator(".ant-select")
+      .click();
+    await page
+      .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: name })
+      .first()
+      .click();
+  };
+  await warehouse("Site store");
+  for (const [item, qty] of [
+    ["Rebar 16", "30"],
+    ["Cement", "150"],
+    ["Rebar 16", "15"],
+  ] as const) {
+    await lines().getByRole("button", { name: "Add new" }).click();
+    await page.waitForTimeout(500);
+    const line = lines().locator(".ant-table-tbody tr.ant-table-row").last();
+    await line.locator(".ant-select").first().click();
+    await page
+      .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: item })
+      .first()
+      .click();
+    await line.locator(".ant-input-number input").first().fill(qty);
+  }
+  // A quantity reaches the form when its box loses focus.
+  await drawer.locator(".ant-form-item", { hasText: "Code" }).first().locator("label").click();
+  // The opening put 40 t of rebar and 200 bags of cement in the Site store: the two rebar
+  // lines take 45 together, so both are red.
+  const short = lines().getByTestId("mhd-inv-available-short");
+  await expect(short).toHaveText(["40", "40"]);
+  await expect(lines().getByTestId("mhd-inv-available")).toHaveText(["200"]);
+  await short.first().hover();
+  await expect(page.locator(".ant-tooltip:visible")).toContainText(
+    "The document needs 45; 40 available.",
+  );
+  await docShot(page, "available-form");
+  await warehouse("Yard");
+  await expect(short).toHaveText(["0", "0", "0"]);
+  await warehouse("Site store");
+  await expect(short).toHaveText(["40", "40"]);
+  await drawer.getByRole("button", { name: "Submit" }).first().click();
+  await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
+
+  // A table of the saved lines in the document's popup has the column too.
+  await openPage(page, issuesUrl, "Issues", true);
+  await row(page, "ISS-1").getByRole("button", { name: "View" }).click();
+  drawer = page.locator(".ant-drawer").last();
+  await drawer.getByRole("button", { name: "Add block" }).last().hover();
+  await page.waitForTimeout(1200);
+  await page
+    .locator(".ant-dropdown-menu-submenu-title", { hasText: /^Table$/ })
+    .last()
+    .hover();
+  await page.waitForTimeout(1200);
+  await page
+    .locator(".ant-dropdown-menu-submenu-title", { hasText: "Associated records" })
+    .last()
+    .hover();
+  await page.waitForTimeout(1200);
+  await page
+    .getByRole("menuitem", { name: /^Lines/ })
+    .last()
+    .click();
+  await page.mouse.move(5, 880);
+  await page.waitForTimeout(1500);
+  const lineColumns = drawer.getByRole("button", { name: "Fields" }).last();
+  for (const c of [/^Item$/, /^Quantity$/, /^Available stock$/]) {
+    await addFrom(page, lineColumns, c);
+  }
+  await expect(drawer.getByTestId("mhd-inv-available-short")).toHaveText(["40", "40"]);
+  await expect(drawer.getByTestId("mhd-inv-available")).toHaveText(["200"]);
+  await openPage(page, issuesUrl, "Issues", false);
+  await row(page, "ISS-1").getByRole("button", { name: "View" }).click();
+  await expect(page.getByTestId("mhd-inv-available-short")).toHaveText(["40", "40"]);
+  await docShot(page, "available-lines");
+});

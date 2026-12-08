@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- "Available stock" column for a document's lines: in a sub-table of the document's form it shows, while the lines are typed, the stock of each line's item in its warehouse (and dimensions), in the line's unit; red, with what the document needs, when the document takes more than there is (lines of the same item are added up, as a Post does). It works in a table of a document's saved lines too. Action `available` (permission `pm.mhd-inventory.view`).
+
 ## [0.1.0-alpha.1] - 2026-12-08
 
 ### Added

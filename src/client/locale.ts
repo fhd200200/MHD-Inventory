@@ -202,6 +202,10 @@ export const AR: Record<string, string> = {
   Matches: "مطابق",
   Differs: "مختلف",
   "Not posted": "مش مترحّل",
+  Available: "المتاح",
+  "Available stock": "الرصيد المتاح",
+  "The document needs {{needed}}; {{available}} available.":
+    "المستند محتاج {{needed}}، والمتاح {{available}}.",
   Difference: "الفرق",
   "Document key": "رقم المستند",
   "Stock value": "قيمة المخزن",

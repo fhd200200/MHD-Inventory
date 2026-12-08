@@ -129,6 +129,34 @@ joins the workflow's transaction. Refusals end the node as failed, with the erro
 (`postingId`, `kind`, `transactionType`, `moves`…). The posting raises its own Inventory
 event; a workflow that already ran in the chain is not started again.
 
+## Available stock of a document's lines
+
+`available` (permission `pm.mhd-inventory.view`): input `collection` (a profile's
+document collection) and either `filterByTk` (a saved document: its saved lines; the
+user must be able to view it) or `values` (a form's values, saved or not, with the
+lines field as an array; a many-to-one field may be the chosen record, `{ id, ... }`).
+At most 1000 lines are read from `values`.
+
+The lines are read through the profile's mapping, as a Post reads them. For each line,
+in order:
+
+| Field       | Meaning                                                                                      |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| `index`     | Position of the line (0 first)                                                               |
+| `lineId`    | The line's key once saved, else `null`                                                       |
+| `available` | Stock of its item in its warehouse (and dimensions), in the line's unit; `null` without both |
+| `needed`    | What the whole document takes of that item there, in the line's unit (lines are added up)    |
+| `short`     | The document takes more than the stock, in a warehouse that does not allow negative stock    |
+
+Receipts take nothing, so they are never short; a negative adjustment takes its
+quantity. A posted or cancelled document returns `{ open: false, lines: [] }`: its moves
+are in the ledger. "Available" is the stock on hand; there are no reservations yet.
+
+In the UI, the **Available stock** column shows it: in a sub-table of lines in a
+document's form (while the lines are typed, before saving), and in a table of a
+document's lines (its association block, such as in the document's popup). The number
+is red when the line is short, with what the document needs in a tooltip.
+
 ## Opening balances
 
 Stock from before the system is posted with a document whose transaction type is an

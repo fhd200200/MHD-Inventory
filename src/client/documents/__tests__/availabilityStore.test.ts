@@ -1,0 +1,90 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Availability, InventoryApi } from "../../api";
+import { AvailabilityStore, type AvailabilityQuery } from "../availabilityStore";
+
+const result = (available: string): Availability => ({
+  open: true,
+  lines: [{ index: 0, lineId: null, available, needed: "1", short: false }],
+});
+
+function setup() {
+  let query: AvailabilityQuery | null = { collection: "issues", values: { lines: [] } };
+  const calls: AvailabilityQuery[] = [];
+  const answers: Array<(r: Availability) => void> = [];
+  const api = {
+    available: (q: AvailabilityQuery) => {
+      calls.push(q);
+      return new Promise<Availability>((resolve) => answers.push(resolve));
+    },
+  } as unknown as InventoryApi;
+  const store = new AvailabilityStore(api, () => ({ query }));
+  return {
+    store,
+    calls,
+    answers,
+    setQuery: (q: AvailabilityQuery | null) => {
+      query = q;
+    },
+  };
+}
+
+describe("AvailabilityStore", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("asks once typing pauses, and not again while nothing changes", async () => {
+    const { store, calls, setQuery } = setup();
+    const unsubscribe = store.subscribe(() => {});
+    setQuery({ collection: "issues", values: { lines: [{ quantity: 1 }] } });
+    store.check();
+    setQuery({ collection: "issues", values: { lines: [{ quantity: 12 }] } });
+    store.check();
+    await vi.advanceTimersByTimeAsync(299);
+    expect(calls).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toEqual([{ collection: "issues", values: { lines: [{ quantity: 12 }] } }]);
+    // The watch keeps looking, but the form is the same.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toHaveLength(1);
+    unsubscribe();
+  });
+
+  it("keeps the newest answer when an older one arrives late", async () => {
+    const { store, answers, setQuery } = setup();
+    const unsubscribe = store.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(300);
+    setQuery({ collection: "issues", values: { lines: [{ quantity: 2 }] } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(answers).toHaveLength(2);
+    answers[1]!(result("8"));
+    await vi.advanceTimersByTimeAsync(0);
+    answers[0]!(result("40"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.get()?.lines[0]?.available).toBe("8");
+    unsubscribe();
+  });
+
+  it("forgets the answer without a document, and asks again on reload", async () => {
+    const { store, calls, answers, setQuery } = setup();
+    const unsubscribe = store.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(300);
+    answers[0]!(result("40"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.get()).not.toBeNull();
+    store.reload();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(calls).toHaveLength(2);
+    setQuery(null);
+    store.check();
+    expect(store.get()).toBeNull();
+    unsubscribe();
+  });
+
+  it("stops watching when no cell is shown", async () => {
+    const { store, calls, setQuery } = setup();
+    store.subscribe(() => {})();
+    setQuery({ collection: "issues", values: { lines: [{ quantity: 3 }] } });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toHaveLength(0);
+  });
+});

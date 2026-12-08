@@ -30,7 +30,7 @@ const CONFIGURE_ACTIONS = [
 ];
 
 /** Reading stock: granted by `pm.mhd-inventory.view` and the other inventory permissions. */
-const READ_STOCK = ["balances", "moves", "reconcile"];
+const READ_STOCK = ["balances", "moves", "reconcile", "available"];
 /** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
 const SNIPPET = "pm.mhd-inventory";
 
@@ -116,6 +116,7 @@ export default class MhdInventoryServer extends Plugin {
         preview: run((a, v) => s.preview(a, v)),
         profileInfo: run((a, v) => s.profileInfo(a, v)),
         balances: run((_a, v) => s.balances(v)),
+        available: run((a, v) => s.available(a, v)),
         moves: run((_a, v) => s.moves(v)),
         metadata: run(() => s.metadata()),
         listProfiles: run(() => s.listProfiles()),

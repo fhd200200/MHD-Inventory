@@ -74,6 +74,7 @@ interface FieldInfo {
   type: string;
   foreignKey?: string;
   target?: string;
+  targetKey?: string;
 }
 
 function fieldOf(db: Database, collectionName: string, name: string): FieldInfo | null {
@@ -159,12 +160,75 @@ export interface LoadedDocument {
   lines: Array<{ record: Model; factor: string | number | null; input: LineInput }>;
 }
 
-/** Reads a document and its lines under a row lock on the document. */
+/** A saved record, or the values of a form that may not be saved yet. */
+type Source = Model | Record<string, unknown>;
+
+const isModel = (source: Source): source is Model => typeof (source as Model).get === "function";
+
+/**
+ * Turns a document and its lines into engine lines through the profile's mapping.
+ * A many-to-one field gives the key it points to: a saved record's foreign key, or in
+ * form values the chosen record (`{ id, ... }`), which is newer than the foreign key.
+ */
+function lineMapper(db: Database, profile: Profile, lineCollection: string) {
+  const { collectionName, config } = profile;
+  const value = (doc: Source, row: Source, reference: string): unknown => {
+    const onDoc = reference.startsWith("doc.");
+    const name = onDoc ? reference.slice(4) : reference;
+    const owner = onDoc ? collectionName : lineCollection;
+    const source = onDoc ? doc : row;
+    const field = fieldOf(db, owner, name);
+    if (isModel(source)) {
+      return field?.type === "belongsTo" && field.foreignKey
+        ? source.get(field.foreignKey)
+        : source.get(name);
+    }
+    if (field?.type !== "belongsTo" || !field.foreignKey) return source[name];
+    const chosen = source[name];
+    if (chosen && typeof chosen === "object") {
+      return (chosen as Record<string, unknown>)[field.targetKey ?? "id"];
+    }
+    if (chosen === null) return null;
+    return source[field.foreignKey] ?? chosen;
+  };
+  const pick = (doc: Source, row: Source, map: Record<string, string>) =>
+    Object.fromEntries(Object.entries(map).map(([name, ref]) => [name, value(doc, row, ref)]));
+  const { line } = config;
+  return (doc: Source, row: Source, lineId: string) => ({
+    /** Base units in one line unit (null: 1). */
+    factor: line.factor ? numeric(value(doc, row, line.factor)) : null,
+    input: {
+      lineId,
+      item: value(doc, row, line.item) as string,
+      warehouse: value(doc, row, line.warehouse) as string,
+      toWarehouse: line.toWarehouse ? (value(doc, row, line.toWarehouse) as string) : null,
+      qty: scaled(value(doc, row, line.qty), line.factor ? value(doc, row, line.factor) : null),
+      unitCost: line.unitCost
+        ? perBase(value(doc, row, line.unitCost), line.factor ? value(doc, row, line.factor) : null)
+        : null,
+      dimensions: pick(doc, row, config.dimensions),
+      attributes: pick(doc, row, config.attributes),
+    } as LineInput,
+  });
+}
+
+/** The collection that holds a profile's lines. */
+function lineCollectionOf(db: Database, profile: Profile): FieldInfo & { target: string } {
+  return fieldOf(db, profile.collectionName, profile.config.linesField) as FieldInfo & {
+    target: string;
+  };
+}
+
+/**
+ * Reads a document and its lines; under a row lock on the document unless `lock` is
+ * false (a read that changes nothing).
+ */
 export async function loadDocument(
   db: Database,
   profile: Profile,
   key: string | number,
   transaction: Transaction,
+  options: { lock?: boolean } = {},
 ): Promise<LoadedDocument> {
   const { collectionName, config } = profile;
   const collection = db.getCollection(collectionName);
@@ -172,11 +236,11 @@ export async function loadDocument(
   const record = await collection.model.findOne({
     where: { [pk]: key },
     transaction,
-    lock: transaction.LOCK.UPDATE,
+    ...(options.lock === false ? {} : { lock: transaction.LOCK.UPDATE }),
   });
   if (!record) throw new InventoryError("NOT_FOUND", "The document does not exist.", 404);
-  const lines = fieldOf(db, collectionName, config.linesField) as FieldInfo;
-  const lineCollection = lines.target as string;
+  const lines = lineCollectionOf(db, profile);
+  const lineCollection = lines.target;
   const lineModel = db.getCollection(lineCollection).model;
   const sourceKey = (lines as { sourceKey?: string }).sourceKey ?? pk;
   const rows = await lineModel.findAll({
@@ -184,20 +248,7 @@ export async function loadDocument(
     order: [[lineModel.primaryKeyAttribute, "ASC"]],
     transaction,
   });
-
-  const value = (row: Model, reference: string): unknown => {
-    const onDoc = reference.startsWith("doc.");
-    const name = onDoc ? reference.slice(4) : reference;
-    const owner = onDoc ? collectionName : lineCollection;
-    const source = onDoc ? record : row;
-    const field = fieldOf(db, owner, name);
-    return field?.type === "belongsTo" && field.foreignKey
-      ? source.get(field.foreignKey)
-      : source.get(name);
-  };
-  const pick = (row: Model, map: Record<string, string>) =>
-    Object.fromEntries(Object.entries(map).map(([name, ref]) => [name, value(row, ref)]));
-  const { line } = config;
+  const map = lineMapper(db, profile, lineCollection);
 
   return {
     record,
@@ -208,22 +259,49 @@ export async function loadDocument(
     lineCollection,
     lines: rows.map((row) => ({
       record: row,
-      /** Base units in one line unit (null: 1). */
-      factor: line.factor ? numeric(value(row, line.factor)) : null,
-      input: {
-        lineId: String(row.get(lineModel.primaryKeyAttribute)),
-        item: value(row, line.item) as string,
-        warehouse: value(row, line.warehouse) as string,
-        toWarehouse: line.toWarehouse ? (value(row, line.toWarehouse) as string) : null,
-        qty: scaled(value(row, line.qty), line.factor ? value(row, line.factor) : null),
-        unitCost: line.unitCost
-          ? perBase(value(row, line.unitCost), line.factor ? value(row, line.factor) : null)
-          : null,
-        dimensions: pick(row, config.dimensions),
-        attributes: pick(row, config.attributes),
-      } as LineInput,
+      ...map(record, row, String(row.get(lineModel.primaryKeyAttribute))),
     })),
   };
+}
+
+/** The most lines read from form values. */
+export const MAX_FORM_LINES = 1000;
+
+/**
+ * A document as a form holds it, saved or not: its status and its lines, mapped as a
+ * Post would map them. A line's id is its key once saved, else "".
+ */
+export function documentFromValues(
+  db: Database,
+  profile: Profile,
+  values: Record<string, unknown>,
+): { status: unknown; lines: Array<{ factor: string | number | null; input: LineInput }> } {
+  const lineCollection = lineCollectionOf(db, profile).target;
+  const pk = db.getCollection(lineCollection).model.primaryKeyAttribute;
+  const raw = values[profile.config.linesField];
+  const rows = (Array.isArray(raw) ? raw : []).slice(0, MAX_FORM_LINES);
+  const map = lineMapper(db, profile, lineCollection);
+  return {
+    status: values[profile.config.statusField],
+    lines: rows.map((row) => {
+      const line = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
+      const id = line[pk];
+      return map(values, line, id === null || id === undefined ? "" : String(id));
+    }),
+  };
+}
+
+/** A quantity in base units, in the line's unit (null if the factor is not a number). */
+export function inLineUnit(qty: bigint, factor: string | number | null): string | null {
+  if (isOne(factor)) return format(qty, QTY_SCALE);
+  try {
+    return format(
+      mulDiv({ value: qty, scale: QTY_SCALE }, ONE, exact(factor as string | number), QTY_SCALE),
+      QTY_SCALE,
+    );
+  } catch {
+    return null;
+  }
 }
 
 /** Date fields a profile may read; a Unix timestamp has no calendar day by itself. */
