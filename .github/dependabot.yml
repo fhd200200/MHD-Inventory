@@ -1,0 +1,35 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # The plugin runs on NocoBase's own React, antd and NocoBase packages, so their
+      # major versions follow NocoBase (2.2.x uses React 18 and antd 5), not Dependabot.
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react*"
+        update-types: ["version-update:semver-major"]
+      # antd is pinned to the exact version NocoBase ships (2.2.53: 5.24.2): the plugin
+      # uses the host's antd at runtime, so it moves only when NocoBase moves.
+      - dependency-name: "antd"
+      - dependency-name: "@nocobase/*"
+        update-types: ["version-update:semver-major"]
+      # Node types follow the Node version CI and NocoBase run on (22), not the newest Node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # A new TypeScript major waits until typescript-eslint supports it.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+    groups:
+      # Minor and patch updates together; each major update gets its own pull request.
+      dev-dependencies:
+        dependency-type: development
+        update-types: ["minor", "patch"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

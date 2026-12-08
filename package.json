@@ -1,0 +1,94 @@
+{
+  "name": "@mhd/plugin-inventory",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "displayName": "MHD Inventory",
+  "displayName.ar-EG": "مخازن MHD",
+  "description": "Stock ledger, balances with moving-average cost, and Post/Cancel for any document collection, for NocoBase 2.x.",
+  "license": "UNLICENSED",
+  "main": "./dist/server/index.js",
+  "types": "./dist/server/index.d.ts",
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "client.js",
+    "client-v2.js",
+    "server.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "test:integration": "vitest run -c vitest.integration.config.mts",
+    "test:mysql": "DB_DIALECT=mysql DB_PORT=3306 vitest run -c vitest.integration.config.mts",
+    "test:e2e": "playwright test",
+    "package": "node scripts/package.mjs"
+  },
+  "nocobase": {
+    "supportedVersions": [
+      "2.x"
+    ],
+    "minVersion": "2.2.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@nocobase/acl": "^2.2.53",
+    "@nocobase/actions": "^2.2.53",
+    "@nocobase/client": "^2.2.53",
+    "@nocobase/client-v2": "^2.2.53",
+    "@nocobase/database": "^2.2.53",
+    "@nocobase/flow-engine": "^2.2.53",
+    "@nocobase/plugin-acl": "^2.2.53",
+    "@nocobase/plugin-auth": "^2.2.53",
+    "@nocobase/plugin-data-source-main": "^2.2.53",
+    "@nocobase/plugin-data-source-manager": "^2.2.53",
+    "@nocobase/plugin-error-handler": "^2.2.53",
+    "@nocobase/plugin-field-sort": "^2.2.53",
+    "@nocobase/plugin-notification-manager": "^2.2.53",
+    "@nocobase/plugin-system-settings": "^2.2.53",
+    "@nocobase/plugin-ui-schema-storage": "^2.2.53",
+    "@nocobase/plugin-users": "^2.2.53",
+    "@nocobase/plugin-workflow": "^2.2.53",
+    "@nocobase/server": "^2.2.53",
+    "@nocobase/test": "^2.2.53",
+    "@nocobase/utils": "^2.2.53",
+    "@playwright/test": "1.65.1",
+    "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "antd": "5.24.2",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "fast-check": "^4.1.0",
+    "mysql2": "^3.26.0",
+    "pg": "^8.23.1",
+    "portfinder": "^1.0.38",
+    "prettier": "3.10.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.35.0",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "xlsx": "npm:xlsx@0.18.5"
+  },
+  "peerDependencies": {
+    "@nocobase/acl": ">=2.2.0 <3",
+    "@nocobase/actions": ">=2.2.0 <3",
+    "@nocobase/database": ">=2.2.0 <3",
+    "@nocobase/server": ">=2.2.0 <3"
+  },
+  "description.ar-EG": "سجل حركات المخزن والأرصدة بالمتوسط المرجح، وترحيل وإلغاء لأي مستند، لـ NocoBase 2.x."
+}
