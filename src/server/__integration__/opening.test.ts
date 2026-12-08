@@ -218,4 +218,26 @@ describe("Opening balance", () => {
     expect((await post("openings", right)).error).toBeUndefined();
     expect(await balance(CEMENT, SITE)).toMatchObject({ qty: "100.0000", value: "5000.00" });
   });
+
+  it("sees an opening another user posted while its own transaction was open", async () => {
+    const { ledger } = app.pm.get("@mhd/plugin-inventory") as MhdInventoryServer;
+    const opening = (sourceId: string) => ({
+      sourceCollection: "race_openings",
+      sourceId,
+      transactionType: "OPEN",
+      postingDate: "2026-12-01",
+      lines: [{ lineId: "1", item: "race", warehouse: "w9", qty: "1", unitCost: "5" }],
+    });
+    const transaction = await app.db.sequelize.transaction();
+    try {
+      // Its first read: under MySQL's REPEATABLE READ this fixes the snapshot.
+      await app.db.getModel("mhdInvTransactionTypes").findOne({ transaction });
+      await ledger.post(opening("1"));
+      await expect(ledger.postIn(transaction, opening("2"))).rejects.toMatchObject({
+        code: "OPENING_NOT_FIRST",
+      });
+    } finally {
+      await transaction.rollback();
+    }
+  });
 });

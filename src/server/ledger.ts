@@ -130,7 +130,7 @@ export class Ledger {
     const balances = await this.lock(keysOf(request), transaction);
     const plan = planPosting(request, lookup(balances), await this.rules(transaction));
     // After the locks: no other posting on these items can slip in before the check.
-    if (type.opening) await this.checkOpening(input.lines, postingDate, transaction);
+    if (type.opening) await this.checkOpening(input.lines, postingDate, transaction, true);
     const moves = await this.write(
       plan,
       posting,
@@ -223,7 +223,9 @@ export class Ledger {
       const request = { action: type.action, postingDate: input.postingDate, lines: input.lines };
       const balances = await this.read(keysOf(request), transaction);
       const plan = planPosting(request, lookup(balances), await this.rules(transaction));
-      if (type.opening) await this.checkOpening(input.lines, input.postingDate, transaction);
+      if (type.opening) {
+        await this.checkOpening(input.lines, input.postingDate, transaction, false);
+      }
       return {
         postingId: "",
         kind: "post",
@@ -279,8 +281,19 @@ export class Ledger {
    * above zero (a zero would spoil the average cost after it), and it is the first move
    * of its item in the warehouse, so it cannot be entered twice. Moves of a cancelled
    * posting do not count, so a wrong opening can be cancelled and posted again.
+   *
+   * `current` reads the latest committed rows (a shared-lock read): under MySQL's
+   * REPEATABLE READ a plain read sees the snapshot taken at the transaction's first
+   * read, and would miss an opening another user posted while this one waited for
+   * the balance lock. Preview locks nothing, so it reads plainly.
    */
-  private async checkOpening(lines: LineInput[], postingDate: string, transaction: Transaction) {
+  private async checkOpening(
+    lines: LineInput[],
+    postingDate: string,
+    transaction: Transaction,
+    current: boolean,
+  ) {
+    const lock = current ? { lock: transaction.LOCK.SHARE } : {};
     const keys = lines.map((line, index) => {
       const label = `Line ${index + 1}`;
       if (costOf(line.unitCost) <= 0n) {
@@ -303,6 +316,7 @@ export class Ledger {
         attributes: ["postingId", "item", "warehouse", "dimKey"],
         where: { item: items, warehouse: warehouses, reversalOfId: null },
         transaction,
+        ...lock,
       })
     )
       .map(get)
@@ -315,6 +329,7 @@ export class Ledger {
           attributes: ["cancelsId"],
           where: { kind: "cancel", cancelsId: ids },
           transaction,
+          ...lock,
         })
       ).map((r) => String(get(r).cancelsId)),
     );
