@@ -164,6 +164,7 @@ describe("profiles", () => {
       { config: config({ line: { item: "item", warehouse: "doc.warehouse", qty: "quantity" } }) },
       { config: config(), transactionType: "NOPE" },
       { config: config({ statusField: "missing" }) },
+      { config: config({ statuses: { draft: "draft", posted: "draft", cancelled: "cancelled" } }) },
       { collectionName: "mhdInvMoves", config: config() },
       { config: { ...config(), extra: 1 } },
     ];
@@ -512,10 +513,21 @@ describe("review fixes", () => {
 
     const fresh = await preview();
     expect(fresh.moves).toMatchObject([{ value: "-40.00" }]);
-    const ok = await call(keeper, "post", {
+
+    // The same moves on another posting date are not what the user confirmed either.
+    const issues = app.db.getRepository("issues");
+    await issues.update({ filterByTk: issueId, values: { doc_date: "2026-12-12" } });
+    const moved = await call(keeper, "post", {
       collection: "issues",
       filterByTk: issueId,
       planKey: fresh.planKey,
+    });
+    expect([moved.status, moved.error?.code]).toEqual([409, "PLAN_CHANGED"]);
+
+    const ok = await call(keeper, "post", {
+      collection: "issues",
+      filterByTk: issueId,
+      planKey: (await preview()).planKey,
     });
     expect(ok.status, JSON.stringify(ok.error)).toBe(200);
   });
@@ -629,5 +641,53 @@ describe("review fixes", () => {
         (error: { code?: string }) => error.code,
       );
     expect(refused).toBe("DOCUMENT_POSTED");
+  });
+
+  it("guards the lines of every profile that shares a line collection", async () => {
+    await collection("returns", [field("status", "string"), m2o("warehouse", "warehouses")]);
+    await app.db.getRepository("collections.fields", "returns").create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: "receipts_lines",
+        foreignKey: "return_id",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    const saved = await call(root, "saveProfile", {
+      collectionName: "returns",
+      title: "Site return",
+      transactionType: "RCV-SITE",
+      config: {
+        ...config({ postingDateField: null }),
+        line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const ret = await app.db
+      .getRepository("returns")
+      .create({ values: { status: "draft", warehouse_id: 2 } });
+    const retLine = await app.db.getRepository("receipts_lines").create({
+      values: { item_id: 1, return_id: ret.get("id"), quantity: "1", unit_cost: "3" },
+    });
+    expect(
+      (await call(keeper, "post", { collection: "returns", filterByTk: ret.get("id") as number }))
+        .status,
+    ).toBe(200);
+
+    const lines = app.db.getRepository("receipts_lines");
+    const update = (id: unknown) =>
+      lines.update({ filterByTk: id as number, values: { quantity: "7" } }).then(
+        () => null,
+        (error: { code?: string }) => error.code,
+      );
+    // A line of the posted return, and a line of a posted receipt: both still guarded.
+    expect(await update(retLine.get("id"))).toBe("DOCUMENT_POSTED");
+    const postedReceipt = await app.db
+      .getRepository("receipts")
+      .findOne({ filter: { status: "posted" } });
+    const receiptLine = await lines.findOne({ filter: { doc_id: postedReceipt!.get("id") } });
+    expect(await update(receiptLine!.get("id"))).toBe("DOCUMENT_POSTED");
   });
 });

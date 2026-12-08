@@ -114,8 +114,8 @@ export const AR: Record<string, string> = {
   Title: "العنوان",
   "Documents of this collection are posted: the lines field, status field and posted and cancelled values cannot change.":
     "في مستندات من الجدول ده مترحّلة: حقل السطور وحقل الحالة وقيم المرحّل والملغي مينفعش تتغير.",
-  "Stock changed since the preview. Check the new values and post again.":
-    "المخزون اتغير بعد المعاينة. راجع القيم الجديدة ورحّل تاني.",
+  "The document or the stock changed since the preview. Check the new values and post again.":
+    "المستند أو المخزون اتغير بعد المعاينة. راجع القيم الجديدة ورحّل تاني.",
   "Documents of this collection are already posted. Disable the profile instead of deleting it.":
     "في مستندات من الجدول ده مترحّلة بالفعل. اقفل الملف (Disable) بدل ما تمسحه.",
   "Total value": "إجمالي القيمة",

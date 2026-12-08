@@ -27,7 +27,10 @@ export const profileConfig = z
     statusField: z.string().min(1),
     statuses: z
       .object({ draft: z.string().min(1), posted: z.string().min(1), cancelled: z.string().min(1) })
-      .strict(),
+      .strict()
+      .refine((s) => new Set([s.draft, s.posted, s.cancelled]).size === 3, {
+        message: "The draft, posted and cancelled values must differ.",
+      }),
     /** Document field with the posting date; without one, the day of posting. */
     postingDateField: z.string().min(1).nullish(),
     /** Document field with the date on the paper document. */

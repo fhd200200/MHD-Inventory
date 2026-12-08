@@ -61,7 +61,9 @@ export function PostDialog(props: {
           type="warning"
           showIcon
           data-testid="mhd-inv-plan-changed"
-          message={t("Stock changed since the preview. Check the new values and post again.")}
+          message={t(
+            "The document or the stock changed since the preview. Check the new values and post again.",
+          )}
           style={{ marginBottom: 12 }}
         />
       )}

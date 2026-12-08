@@ -22,8 +22,8 @@ const docInput = z
   })
   .strict();
 
-/** A short fingerprint of a plan as the user sees it: moves, costs, values, stock after. */
-export function planKeyOf(moves: MoveResult[]): string {
+/** A short fingerprint of a plan as the user sees it: date, moves, costs, values, stock after. */
+export function planKeyOf(moves: MoveResult[], postingDate: string): string {
   const parts = moves.map((m) => [
     m.lineId,
     m.item,
@@ -35,7 +35,10 @@ export function planKeyOf(moves: MoveResult[]): string {
     m.qtyAfter,
     m.valueAfter,
   ]);
-  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+  return createHash("sha256")
+    .update(JSON.stringify([postingDate, parts]))
+    .digest("hex")
+    .slice(0, 32);
 }
 
 const profileInput = z
@@ -122,19 +125,20 @@ export class InventoryService {
         );
       }
       await this.checkCondition(profile, doc.key, transaction);
+      const postingDate = input.postingDate ?? doc.postingDate ?? today();
       const result = await this.ledger.postIn(transaction, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
         transactionType: profile.transactionType,
-        postingDate: input.postingDate ?? doc.postingDate ?? today(),
+        postingDate,
         documentDate: doc.documentDate,
         lines: doc.lines.map((l) => l.input),
         userId: actor.userId,
       });
-      if (input.planKey && input.planKey !== planKeyOf(result.moves)) {
+      if (input.planKey && input.planKey !== planKeyOf(result.moves, postingDate)) {
         throw new InventoryError(
           "PLAN_CHANGED",
-          "Stock changed since the preview. Check the new values and post again.",
+          "The document or the stock changed since the preview. Check the new values and post again.",
           409,
         );
       }
@@ -206,7 +210,7 @@ export class InventoryService {
       const labels = await this.labels(result.moves as unknown as Row[]);
       return {
         ...result,
-        planKey: planKeyOf(result.moves),
+        planKey: planKeyOf(result.moves, postingDate),
         postingDate,
         moves: result.moves.map((m) => ({
           ...m,

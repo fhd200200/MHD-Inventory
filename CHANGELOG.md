@@ -21,12 +21,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Read actions for the UI: `profileInfo`, `balances`, `moves` (permission `pm.mhd-inventory.view`) and `metadata`.
 - UI: "Post to stock" and "Cancel posting" record actions (the post dialog previews the moves before posting); "Stock balances" and "Stock moves of this document" blocks; a settings page for document profiles, transaction types, the closed period, the item and warehouse collections and negative-stock warehouses. English and Arabic (right-to-left).
 - Post and Cancel record actions show only where they apply: Post on a draft (enabled profile), Cancel on a posted document, each only to roles allowed to do it.
-- `preview` returns a `planKey`; `post` with it is refused (`PLAN_CHANGED`) if what the preview showed changed (moves, costs, values or stock after), and the post dialog then shows the new preview.
+- `preview` returns a `planKey`; `post` with it is refused (`PLAN_CHANGED`) if what the preview showed changed (posting date, moves, costs, values or stock after), and the post dialog then shows the new preview.
 - A profile whose collection has postings cannot be deleted, nor its lines field, status field or posted and cancelled values changed (`PROFILE_IN_USE`); disable it instead, so its posted documents stay read-only.
 - Browser tests (Playwright) on a real NocoBase 2.2.53 with the release archive installed.
 
 ### Fixed
 
+- Two profiles whose lines are in the same collection: only one was guarded. Every profile's lines are guarded now.
+- A profile's draft, posted and cancelled values must differ.
 - The Enabled switch of a profile could not save (it sent the profile's id); adding a transaction type after editing one kept the old code and title; the settings forms shared field ids, so a label could point to another form's field.
 - Cost write-back with a unit factor wrote the cost per base unit to the line; it is now converted to the line's unit (2,300 per t → 2.3 per kg).
 - Dates with the right shape but no such day (2026-02-31) are refused as `INVALID_INPUT`.

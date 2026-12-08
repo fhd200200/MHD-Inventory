@@ -32,7 +32,9 @@ export function errorText(t: TFunction, error: ApiError): string {
         "This document is posted (or cancelled) and cannot be changed. Cancel it to reverse its stock moves.",
       );
     case "PLAN_CHANGED":
-      return t("Stock changed since the preview. Check the new values and post again.");
+      return t(
+        "The document or the stock changed since the preview. Check the new values and post again.",
+      );
     case "PROFILE_IN_USE":
       return error.details?.change
         ? t(

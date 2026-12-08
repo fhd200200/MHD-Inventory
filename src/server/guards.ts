@@ -38,7 +38,8 @@ const TTL_MS = 30_000;
  */
 export class DocumentGuards {
   private documents = new Map<string, DocumentWatch>();
-  private lines = new Map<string, LinesWatch>();
+  /** Per line collection: every profile whose lines are in it. */
+  private lines = new Map<string, LinesWatch[]>();
   private loadedAt = 0;
   private loading: Promise<void> | null = null;
   private readonly listeners: Array<[string, Listener]>;
@@ -85,7 +86,7 @@ export class DocumentGuards {
           ...(transaction ? { transaction } : {}),
         });
         const documents = new Map<string, DocumentWatch>();
-        const lines = new Map<string, LinesWatch>();
+        const lines = new Map<string, LinesWatch[]>();
         for (const row of rows) {
           const name = String(row.get("collectionName"));
           const parsed = profileConfig.safeParse(row.get("config"));
@@ -98,7 +99,9 @@ export class DocumentGuards {
           const field = this.db.getCollection(name).getField(config.linesField)?.options as
             { type?: string; target?: string; foreignKey?: string; sourceKey?: string } | undefined;
           if (field?.type === "hasMany" && field.target && field.foreignKey) {
-            lines.set(field.target, {
+            const watches = lines.get(field.target) ?? [];
+            lines.set(field.target, watches);
+            watches.push({
               document: name,
               foreignKey: field.foreignKey,
               sourceKey: field.sourceKey ?? this.db.getCollection(name).model.primaryKeyAttribute,
@@ -126,8 +129,7 @@ export class DocumentGuards {
     await this.refresh(options.transaction);
     const doc = this.documents.get(name);
     if (doc) return this.checkDocument(name, doc, instance, options, kind);
-    const lines = this.lines.get(name);
-    if (lines) {
+    for (const lines of this.lines.get(name) ?? []) {
       const parents = new Set<unknown>([instance.get(lines.foreignKey)]);
       if (!instance.isNewRecord) parents.add(instance.previous(lines.foreignKey));
       await this.checkParents(lines, [...parents], options.transaction);
@@ -185,8 +187,8 @@ export class DocumentGuards {
     if (name.startsWith("mhdInv")) return;
     await this.refresh(options.transaction);
     const doc = this.documents.get(name);
-    const lines = this.lines.get(name);
-    if (!doc && !lines) return;
+    const watches = this.lines.get(name) ?? [];
+    if (!doc && watches.length === 0) return;
     const rows = await options.model.findAll({
       where: options.where,
       ...(options.transaction
@@ -200,7 +202,7 @@ export class DocumentGuards {
         throw statusError();
       }
     }
-    if (lines) {
+    for (const lines of watches) {
       const keys = rows.map((row) => row.get(lines.foreignKey));
       const moved = options.attributes?.[lines.foreignKey];
       if (moved !== undefined) keys.push(moved);
