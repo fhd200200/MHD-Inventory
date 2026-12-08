@@ -95,6 +95,26 @@ describe("StockLedger", () => {
     expect(rows()).toEqual(["GRN-4"]);
   });
 
+  it("shows that it is loading while new rows are on their way", async () => {
+    const { api, moves } = server();
+    act(() => root.render(<StockLedger api={api} />));
+    const spinning = () => !!container.querySelector(".ant-table-wrapper .ant-spin-spinning");
+    expect(spinning()).toBe(true);
+    await act(async () => moves[0]!.answer({ items: [move("1", "Main")], total: 40 }));
+    expect(spinning()).toBe(false);
+    act(() => {
+      (container.querySelector(".ant-pagination-item-2") as HTMLElement).click();
+    });
+    // Page 1's rows are still there, but not presented as page 2's.
+    expect(rows()).toEqual(["GRN-1"]);
+    // antd turns its spinner on after a zero-delay timer.
+    await act(() => new Promise((done) => setTimeout(done, 0)));
+    expect(spinning()).toBe(true);
+    await act(async () => moves[1]!.answer({ items: [move("2", "Site")], total: 40 }));
+    expect(spinning()).toBe(false);
+    expect(rows()).toEqual(["GRN-2"]);
+  });
+
   it("keeps showing that the filters did not load when the moves did", async () => {
     const { api, moves, filters } = server();
     act(() => root.render(<StockLedger api={api} />));

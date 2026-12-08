@@ -38,6 +38,8 @@ export function StockLedger(props: { api: InventoryApi }) {
   const [error, setError] = useState<ApiError | null>(null);
   const [filtersError, setFiltersError] = useState<ApiError | null>(null);
   const request = useRef(0);
+  // True from each request until its own answer: rows still shown are the last answer's.
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     api.ledgerFilters().then(setOptions, (e: ApiError) => setFiltersError(e));
@@ -46,14 +48,18 @@ export function StockLedger(props: { api: InventoryApi }) {
   useEffect(() => {
     // Answers can come back out of order: only the one for what is shown now counts.
     const mine = ++request.current;
+    setLoading(true);
     api.moves({ ...filters, page, pageSize: PAGE_SIZE }).then(
       (result) => {
         if (mine !== request.current) return;
         setData(result);
         setError(null);
+        setLoading(false);
       },
       (e: ApiError) => {
-        if (mine === request.current) setError(e);
+        if (mine !== request.current) return;
+        setError(e);
+        setLoading(false);
       },
     );
   }, [api, filters, page]);
@@ -105,7 +111,7 @@ export function StockLedger(props: { api: InventoryApi }) {
       <Table<LedgerRow>
         size="small"
         rowKey="id"
-        loading={!data && !error}
+        loading={loading}
         dataSource={data?.items ?? []}
         locale={{ emptyText: t("No moves.") }}
         pagination={{
