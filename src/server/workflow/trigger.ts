@@ -83,7 +83,9 @@ export class InventoryEventTrigger extends Trigger {
       }
       const processor = await plugin.trigger(workflow, event, { transaction, stack } as never);
       const execution = processor ? processor.execution : null;
-      if (!execution || execution.status < EXECUTION_STATUS.STARTED) {
+      // Only a finished, successful run may commit with the posting: a run that waits
+      // (a pending node) would leave the posting without what comes after the wait.
+      if (!execution || execution.status !== EXECUTION_STATUS.RESOLVED) {
         const job = processor?.lastSavedJob as { result?: { message?: unknown } } | undefined;
         const reason = typeof job?.result?.message === "string" ? job.result.message : null;
         throw new InventoryError(

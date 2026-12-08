@@ -282,6 +282,26 @@ describe("Inventory event trigger", () => {
     }
   });
 
+  it("undoes the posting when a synchronous workflow waits instead of finishing", async () => {
+    // A node that leaves its job pending, like a manual task.
+    const plugin = app.pm.get("workflow") as unknown as {
+      registerInstruction: (type: string, instruction: object) => void;
+    };
+    plugin.registerInstruction("test-pending", { run: () => ({ status: 0 }) });
+    const wf = await workflow(
+      { type: "mhd-inventory-event", sync: true, config: { kinds: ["post"] } },
+      [{ type: "test-pending", config: {} }],
+    );
+    try {
+      const receipt = await createDoc("receipts", [{ quantity: "1", unit_cost: "1" }]);
+      const r = await call(keeper, "post", { collection: "receipts", filterByTk: receipt });
+      expect([r.status, r.error?.code]).toEqual([422, "WORKFLOW_FAILED"]);
+      expect(await docStatus("receipts", receipt)).toBe("draft");
+    } finally {
+      await disable(wf);
+    }
+  });
+
   it("undoes the posting when the workflow breaks the cost key (no duplicate cost)", async () => {
     // A second workflow writing the same move key: the unique index refuses it.
     const node = (): Node => ({

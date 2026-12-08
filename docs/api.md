@@ -78,7 +78,7 @@ Runs when a document is posted or its posting is cancelled.
 
 **Synchronous** workflows run inside the posting's transaction, after the moves and
 the status are written. What they write commits with the posting, and if one fails
-(an error, or an End node with a failed status), the whole posting is undone and the
+(an error, an End node with a failed status, or a node left waiting), the whole posting is undone and the
 user gets `WORKFLOW_FAILED` (422) with `details.title`, `details.workflowId`,
 `details.executionId` and `details.reason`. The execution stays in the workflow's
 history. Use this mode for cost entries: stock and cost cannot disagree.
