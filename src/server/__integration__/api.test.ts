@@ -42,7 +42,7 @@ beforeAll(async () => {
       "data-source-main",
       "error-handler",
       "system-settings",
-      [MhdInventoryServer, { name: "mhd-inventory" }],
+      [MhdInventoryServer, { name: "@mhd/plugin-inventory" }],
     ],
   });
   await collection("items", [field("name", "string")]);

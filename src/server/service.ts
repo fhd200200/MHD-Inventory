@@ -153,7 +153,7 @@ export class InventoryService {
   }
 
   /** The moves a Post would write now, with their cost; nothing is written. */
-  async preview(actor: Actor, values: unknown): Promise<PostingResult> {
+  async preview(actor: Actor, values: unknown): Promise<PostingResult & { postingDate: string }> {
     const input = parse(docInput, values);
     const transaction = await this.db.sequelize.transaction();
     try {
@@ -166,13 +166,24 @@ export class InventoryService {
         transaction,
       );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
-      return await this.ledger.preview({
+      const postingDate = input.postingDate ?? doc.postingDate ?? today();
+      const result = await this.ledger.preview({
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
         transactionType: profile.transactionType,
-        postingDate: input.postingDate ?? doc.postingDate ?? today(),
+        postingDate,
         lines: doc.lines.map((l) => l.input),
       });
+      const labels = await this.labels(result.moves as unknown as Row[]);
+      return {
+        ...result,
+        postingDate,
+        moves: result.moves.map((m) => ({
+          ...m,
+          itemLabel: labels.items.get(m.item) ?? m.item,
+          warehouseLabel: labels.warehouses.get(m.warehouse) ?? m.warehouse,
+        })),
+      };
     } finally {
       await transaction.rollback();
     }

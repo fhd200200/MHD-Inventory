@@ -17,3 +17,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Document profiles (`mhdInvDocumentProfiles`): any collection with lines can post. A profile names the lines field, status field and values, posting and document date fields, line mappings (item, warehouse, receiving warehouse, quantity, unit factor, unit cost; fields of the line or of the document), stock dimensions, move attributes, cost write-back fields and an optional condition (a NocoBase filter, such as an approval status). Profiles are checked against the collections when saved.
 - API `mhdInventory`: `post`, `cancel` and `preview` documents (permissions `pm.mhd-inventory.post` and `pm.mhd-inventory.cancel`, plus view access to the document); configuration actions for profiles, transaction types, settings (closed period) and per-warehouse negative stock (permission `pm.mhd-inventory.configure`). See `docs/api.md`.
 - Posting a document is one transaction: the document row is locked, its status checked, moves written, line costs written back and the status set through the repository, so "after record updated" workflows run.
+- Posted and cancelled documents are read-only: changing or deleting them (or their lines), or setting a posting status by hand, is refused (`DOCUMENT_POSTED`, `STATUS_PROTECTED`).
+- Read actions for the UI: `profileInfo`, `balances`, `moves` (permission `pm.mhd-inventory.view`) and `metadata`.
+- UI: "Post to stock" and "Cancel posting" record actions (the post dialog previews the moves before posting); "Stock balances" and "Stock moves of this document" blocks; a settings page for document profiles, transaction types, the closed period, the item and warehouse collections and negative-stock warehouses. English and Arabic (right-to-left).
+- Browser tests (Playwright) on a real NocoBase 2.2.53 with the release archive installed.
+
+### Fixed
+
+- The permission snippets were named after the plugin's package name in a real app (`pm.@mhd/plugin-inventory.post`); they are now always `pm.mhd-inventory.*`. The integration tests now load the plugin under its package name.

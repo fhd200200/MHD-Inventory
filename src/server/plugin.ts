@@ -26,6 +26,8 @@ const CONFIGURE_ACTIONS = [
 
 /** Reading stock: granted by `pm.mhd-inventory.view` and the other inventory permissions. */
 const READ_STOCK = ["balances", "moves"];
+/** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
+const SNIPPET = "pm.mhd-inventory";
 
 /**
  * MHD Inventory server plugin: the stock ledger and balances, the Post/Cancel engine
@@ -106,18 +108,18 @@ export default class MhdInventoryServer extends Plugin {
     // Each action is allowed only to roles with the matching permission (root has all).
     const actions = (names: string[]) => names.map((n) => `${RESOURCE}:${n}`);
     this.app.acl.registerSnippet({
-      name: `pm.${this.name}.configure`,
+      name: `${SNIPPET}.configure`,
       actions: actions([...CONFIGURE_ACTIONS, ...READ_STOCK]),
     });
     this.app.acl.registerSnippet({
-      name: `pm.${this.name}.post`,
+      name: `${SNIPPET}.post`,
       actions: actions(["post", "preview", ...READ_STOCK]),
     });
     this.app.acl.registerSnippet({
-      name: `pm.${this.name}.cancel`,
+      name: `${SNIPPET}.cancel`,
       actions: actions(["cancel", "preview", ...READ_STOCK]),
     });
-    this.app.acl.registerSnippet({ name: `pm.${this.name}.view`, actions: actions(READ_STOCK) });
+    this.app.acl.registerSnippet({ name: `${SNIPPET}.view`, actions: actions(READ_STOCK) });
     // Whether a collection has a profile, and whether the user may post: for the buttons.
     this.app.acl.allow(RESOURCE, ["profileInfo"], "loggedIn");
   }

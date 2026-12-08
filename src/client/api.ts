@@ -1,0 +1,227 @@
+/** The parts of NocoBase's APIClient this plugin uses (same in the main and v2 clients). */
+export interface RequestClient {
+  request(config: {
+    url: string;
+    method?: string;
+    data?: unknown;
+    skipNotify?: boolean;
+  }): Promise<{ data?: { data?: unknown } }>;
+}
+
+export interface ApiError {
+  status: number;
+  code?: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+export interface Move {
+  id: string;
+  lineId: string;
+  item: string;
+  warehouse: string;
+  itemLabel?: string;
+  warehouseLabel?: string;
+  dimensions: Record<string, string>;
+  attributes: Record<string, string>;
+  qty: string;
+  unitCost: string;
+  value: string;
+  variance: string;
+  qtyAfter: string;
+  valueAfter: string;
+}
+
+export interface PostingResult {
+  postingId: string;
+  kind: "post" | "cancel";
+  transactionType: string;
+  action: string;
+  postingDate?: string;
+  moves: Move[];
+}
+
+export interface ProfileInfo {
+  collectionName: string;
+  title: string;
+  enabled: boolean;
+  statusField: string;
+  statuses: { draft: string; posted: string; cancelled: string };
+  canPost: boolean;
+  canCancel: boolean;
+}
+
+export interface BalanceRow {
+  id: number;
+  item: string;
+  warehouse: string;
+  itemLabel: string;
+  warehouseLabel: string;
+  dimensions: Record<string, string>;
+  qty: string;
+  value: string;
+  unitCost: string;
+  lastPostingDate: string | null;
+}
+
+export interface LedgerRow extends BalanceRow {
+  postingId: string;
+  transactionType: string;
+  action: string;
+  attributes: Record<string, string>;
+  variance: string;
+  qtyAfter: string;
+  valueAfter: string;
+  postingDate: string;
+  documentDate: string | null;
+  sourceCollection: string;
+  sourceId: string;
+  reversalOfId: string | null;
+}
+
+export interface ProfileConfig {
+  linesField: string;
+  statusField: string;
+  statuses: { draft: string; posted: string; cancelled: string };
+  postingDateField?: string | null;
+  documentDateField?: string | null;
+  condition?: Record<string, unknown> | null;
+  line: {
+    item: string;
+    warehouse: string;
+    toWarehouse?: string | null;
+    qty: string;
+    factor?: string | null;
+    unitCost?: string | null;
+  };
+  dimensions: Record<string, string>;
+  attributes: Record<string, string>;
+  writeBack?: { unitCost?: string | null; value?: string | null } | null;
+}
+
+export interface ProfileRow {
+  id?: number;
+  collectionName: string;
+  title: string;
+  transactionType: string;
+  config: ProfileConfig;
+  enabled: boolean;
+}
+
+export interface TransactionType {
+  id?: number;
+  code: string;
+  title: string;
+  action: "receive" | "issue" | "transfer" | "adjust";
+  affectsCost: boolean;
+  enabled: boolean;
+  builtIn?: boolean;
+}
+
+export interface Settings {
+  lockedThrough: string | null;
+  itemsCollection: string | null;
+  warehousesCollection: string | null;
+}
+
+export interface WarehouseRule {
+  warehouse: string;
+  allowNegative: boolean;
+}
+
+export interface MetaField {
+  name: string;
+  title: string;
+  type: string;
+  interface: string | null;
+  target: string | null;
+}
+
+export interface MetaCollection {
+  name: string;
+  title: string;
+  fields: MetaField[];
+}
+
+export interface Metadata {
+  collections: MetaCollection[];
+  transactionTypes: TransactionType[];
+}
+
+export function toApiError(error: unknown): ApiError {
+  const response = (error as { response?: { status?: number; data?: { errors?: ApiError[] } } })
+    ?.response;
+  if (!response) {
+    return { status: 0, message: error instanceof Error ? error.message : String(error) };
+  }
+  const first = response.data?.errors?.[0];
+  return {
+    status: response.status ?? 0,
+    ...(first?.code ? { code: first.code } : {}),
+    message: first?.message ?? `HTTP ${response.status ?? "?"}`,
+    ...(first?.details ? { details: first.details } : {}),
+  };
+}
+
+/** The plugin's `mhdInventory` actions. */
+export class InventoryApi {
+  constructor(private readonly client: RequestClient) {}
+
+  async call<T>(action: string, values: unknown = {}): Promise<T> {
+    try {
+      const res = await this.client.request({
+        url: `mhdInventory:${action}`,
+        method: "post",
+        data: values,
+        skipNotify: true,
+      });
+      return res.data?.data as T;
+    } catch (error) {
+      throw toApiError(error);
+    }
+  }
+
+  profileInfo = async (collection: string) =>
+    (await this.call<{ profile: ProfileInfo | null }>("profileInfo", { collection })).profile;
+  preview = (collection: string, filterByTk: string | number) =>
+    this.call<PostingResult>("preview", { collection, filterByTk });
+  post = (collection: string, filterByTk: string | number) =>
+    this.call<PostingResult>("post", { collection, filterByTk });
+  cancel = (collection: string, filterByTk: string | number, postingDate: string, reason: string) =>
+    this.call<PostingResult>("cancel", {
+      collection,
+      filterByTk,
+      postingDate,
+      ...(reason.trim() ? { reason: reason.trim() } : {}),
+    });
+  balances = (query: {
+    item?: string;
+    warehouse?: string;
+    nonZero?: boolean;
+    page: number;
+    pageSize: number;
+  }) => this.call<{ items: BalanceRow[]; total: number }>("balances", query);
+  moves = (query: {
+    sourceCollection?: string;
+    sourceId?: string | number;
+    item?: string;
+    warehouse?: string;
+    page: number;
+    pageSize: number;
+  }) => this.call<{ items: LedgerRow[]; total: number }>("moves", query);
+
+  metadata = () => this.call<Metadata>("metadata");
+  listProfiles = () => this.call<ProfileRow[]>("listProfiles");
+  saveProfile = (values: ProfileRow) => this.call<ProfileRow>("saveProfile", values);
+  deleteProfile = (collectionName: string) => this.call("deleteProfile", { collectionName });
+  listTypes = () => this.call<TransactionType[]>("listTypes");
+  saveType = (values: TransactionType) => {
+    const { code, title, action, affectsCost, enabled } = values;
+    return this.call<TransactionType>("saveType", { code, title, action, affectsCost, enabled });
+  };
+  getSettings = () => this.call<Settings>("getSettings");
+  saveSettings = (values: Settings) => this.call<Settings>("saveSettings", values);
+  listWarehouseRules = () => this.call<WarehouseRule[]>("listWarehouseRules");
+  saveWarehouseRule = (values: WarehouseRule) =>
+    this.call<WarehouseRule>("saveWarehouseRule", values);
+}

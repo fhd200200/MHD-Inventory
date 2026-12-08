@@ -16,7 +16,7 @@ beforeAll(async () => {
       "data-source-main",
       "error-handler",
       "system-settings",
-      [MhdInventoryServer, { name: "mhd-inventory" }],
+      [MhdInventoryServer, { name: "@mhd/plugin-inventory" }],
     ],
   });
 });
@@ -27,7 +27,7 @@ afterAll(async () => {
 
 describe("plugin", () => {
   it("loads into NocoBase", () => {
-    expect(app.pm.get("mhd-inventory")).toBeInstanceOf(MhdInventoryServer);
+    expect(app.pm.get("@mhd/plugin-inventory")).toBeInstanceOf(MhdInventoryServer);
   });
 
   it("registers the configure permission", () => {

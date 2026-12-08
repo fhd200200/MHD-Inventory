@@ -21,10 +21,10 @@ beforeAll(async () => {
       "data-source-main",
       "error-handler",
       "system-settings",
-      [MhdInventoryServer, { name: "mhd-inventory" }],
+      [MhdInventoryServer, { name: "@mhd/plugin-inventory" }],
     ],
   });
-  ledger = (app.pm.get("mhd-inventory") as MhdInventoryServer).ledger;
+  ledger = (app.pm.get("@mhd/plugin-inventory") as MhdInventoryServer).ledger;
 });
 
 afterAll(async () => {

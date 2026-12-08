@@ -1,0 +1,401 @@
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  DatePicker,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tabs,
+  Tag,
+} from "antd";
+import dayjs from "dayjs";
+import React, { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type {
+  ApiError,
+  InventoryApi,
+  Metadata,
+  ProfileRow,
+  Settings,
+  TransactionType,
+  WarehouseRule,
+} from "../api";
+import { errorText } from "../documents/errorText";
+import { NS } from "../locale";
+import { ProfileEditor } from "./ProfileEditor";
+
+const ACTIONS = ["receive", "issue", "transfer", "adjust"] as const;
+
+/** Plugin settings: document profiles, transaction types, stock settings. */
+export function SettingsPage({ api }: { api: InventoryApi }) {
+  const { t } = useTranslation(NS);
+  return (
+    <Card>
+      <Tabs
+        items={[
+          { key: "profiles", label: t("Document profiles"), children: <ProfilesTab api={api} /> },
+          { key: "types", label: t("Transaction types"), children: <TypesTab api={api} /> },
+          { key: "settings", label: t("Stock settings"), children: <StockSettingsTab api={api} /> },
+        ]}
+      />
+    </Card>
+  );
+}
+
+/** Runs an action, shows success or the translated error, then reloads. */
+function useAct(reload: () => Promise<void>) {
+  const { t } = useTranslation(NS);
+  const { message } = App.useApp();
+  return async (fn: () => Promise<unknown>, done = "Saved.") => {
+    try {
+      await fn();
+      message.success(t(done));
+      await reload();
+      return true;
+    } catch (e) {
+      message.error(errorText(t, e as ApiError));
+      return false;
+    }
+  };
+}
+
+function ProfilesTab({ api }: { api: InventoryApi }) {
+  const { t } = useTranslation(NS);
+  const [rows, setRows] = useState<ProfileRow[] | null>(null);
+  const [metadata, setMetadata] = useState<Metadata | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [editing, setEditing] = useState<ProfileRow | "new" | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [list, meta] = await Promise.all([api.listProfiles(), api.metadata()]);
+      setRows(list);
+      setMetadata(meta);
+      setError(null);
+    } catch (e) {
+      setError(e as ApiError);
+    }
+  }, [api]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const act = useAct(load);
+  const titleOf = (name: string) =>
+    metadata?.collections.find((c) => c.name === name)?.title ?? name;
+
+  return (
+    <>
+      {error && (
+        <Alert type="error" showIcon message={errorText(t, error)} style={{ marginBottom: 12 }} />
+      )}
+      <Space style={{ marginBottom: 12 }}>
+        <Button
+          type="primary"
+          disabled={!metadata}
+          onClick={() => setEditing("new")}
+          data-testid="mhd-inv-add-profile"
+        >
+          {t("Add document profile")}
+        </Button>
+      </Space>
+      <Table<ProfileRow>
+        rowKey="collectionName"
+        loading={rows === null && !error}
+        dataSource={rows ?? []}
+        pagination={false}
+        locale={{ emptyText: t("No document profiles yet.") }}
+        columns={[
+          { title: t("Title"), dataIndex: "title" },
+          { title: t("Document collection"), dataIndex: "collectionName", render: titleOf },
+          {
+            title: t("Transaction type"),
+            dataIndex: "transactionType",
+            render: (v: string) => <Tag>{v}</Tag>,
+          },
+          {
+            title: t("Enabled"),
+            dataIndex: "enabled",
+            render: (enabled: boolean, row) => (
+              <Switch
+                size="small"
+                checked={enabled}
+                onChange={(v) => act(() => api.saveProfile({ ...row, enabled: v }))}
+              />
+            ),
+          },
+          {
+            title: t("Actions"),
+            key: "actions",
+            render: (_, row) => (
+              <Space>
+                <Button type="link" onClick={() => setEditing(row)}>
+                  {t("Edit")}
+                </Button>
+                <Popconfirm
+                  title={t("Delete this profile?")}
+                  description={t(
+                    "Posted documents stay posted and read-only; new ones cannot be posted.",
+                  )}
+                  onConfirm={() => act(() => api.deleteProfile(row.collectionName), "Deleted.")}
+                >
+                  <Button type="link" danger>
+                    {t("Delete")}
+                  </Button>
+                </Popconfirm>
+              </Space>
+            ),
+          },
+        ]}
+      />
+      {editing && metadata && (
+        <ProfileEditor
+          api={api}
+          metadata={metadata}
+          profile={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            void act(async () => undefined);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function TypesTab({ api }: { api: InventoryApi }) {
+  const { t } = useTranslation(NS);
+  const [rows, setRows] = useState<TransactionType[] | null>(null);
+  const [editing, setEditing] = useState<TransactionType | "new" | null>(null);
+  const [form] = Form.useForm<TransactionType>();
+  const load = useCallback(async () => setRows(await api.listTypes()), [api]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const act = useAct(load);
+
+  const open = (row: TransactionType | "new") => {
+    form.setFieldsValue(
+      row === "new" ? { action: "issue", affectsCost: true, enabled: true } : row,
+    );
+    setEditing(row);
+  };
+
+  return (
+    <>
+      <Space style={{ marginBottom: 12 }}>
+        <Button type="primary" onClick={() => open("new")}>
+          {t("Add transaction type")}
+        </Button>
+      </Space>
+      <Table<TransactionType>
+        rowKey="code"
+        loading={rows === null}
+        dataSource={rows ?? []}
+        pagination={false}
+        columns={[
+          { title: t("Code"), dataIndex: "code" },
+          { title: t("Title"), dataIndex: "title" },
+          { title: t("Action"), dataIndex: "action", render: (v: string) => <Tag>{t(v)}</Tag> },
+          {
+            title: t("Feeds cost control"),
+            dataIndex: "affectsCost",
+            render: (v: boolean) => (v ? t("Yes") : t("No")),
+          },
+          {
+            title: t("Enabled"),
+            dataIndex: "enabled",
+            render: (v: boolean, row) => (
+              <Switch
+                size="small"
+                checked={v}
+                onChange={(enabled) => act(() => api.saveType({ ...row, enabled }))}
+              />
+            ),
+          },
+          {
+            title: t("Actions"),
+            key: "actions",
+            render: (_, row) => (
+              <Button type="link" onClick={() => open(row)}>
+                {t("Edit")}
+              </Button>
+            ),
+          },
+        ]}
+      />
+      <Modal
+        open={!!editing}
+        title={editing === "new" ? t("Add transaction type") : t("Edit transaction type")}
+        onCancel={() => setEditing(null)}
+        okText={t("Save")}
+        cancelText={t("Close")}
+        onOk={async () => {
+          const values = await form.validateFields();
+          if (await act(() => api.saveType(values))) setEditing(null);
+        }}
+      >
+        <Form form={form} layout="vertical">
+          <Form.Item
+            name="code"
+            label={t("Code")}
+            rules={[
+              {
+                required: true,
+                pattern: /^[A-Z0-9][A-Z0-9_-]{0,29}$/,
+                message: t("Capitals, digits, - or _"),
+              },
+            ]}
+          >
+            <Input disabled={editing !== "new"} />
+          </Form.Item>
+          <Form.Item name="title" label={t("Title")} rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="action" label={t("Action")} rules={[{ required: true }]}>
+            <Select
+              disabled={!!editing && editing !== "new" && editing.builtIn}
+              options={ACTIONS.map((a) => ({ value: a, label: t(a) }))}
+            />
+          </Form.Item>
+          <Form.Item name="affectsCost" label={t("Feeds cost control")} valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <Form.Item name="enabled" label={t("Enabled")} valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </>
+  );
+}
+
+function StockSettingsTab({ api }: { api: InventoryApi }) {
+  const { t } = useTranslation(NS);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [rules, setRules] = useState<WarehouseRule[]>([]);
+  const [metadata, setMetadata] = useState<Metadata | null>(null);
+  const [newRule, setNewRule] = useState("");
+  const [form] = Form.useForm<{
+    lockedThrough?: dayjs.Dayjs | null;
+    itemsCollection?: string;
+    warehousesCollection?: string;
+  }>();
+
+  const load = useCallback(async () => {
+    const [s, r, m] = await Promise.all([
+      api.getSettings(),
+      api.listWarehouseRules(),
+      api.metadata(),
+    ]);
+    setSettings(s);
+    setRules(r);
+    setMetadata(m);
+    form.setFieldsValue({
+      lockedThrough: s.lockedThrough ? dayjs(s.lockedThrough) : null,
+      itemsCollection: s.itemsCollection ?? undefined,
+      warehousesCollection: s.warehousesCollection ?? undefined,
+    });
+  }, [api, form]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const act = useAct(load);
+  const collections = (metadata?.collections ?? []).map((c) => ({
+    value: c.name,
+    label: `${c.title} (${c.name})`,
+  }));
+
+  return (
+    <>
+      <Form
+        form={form}
+        layout="vertical"
+        style={{ maxWidth: 520 }}
+        onFinish={(v) =>
+          act(() =>
+            api.saveSettings({
+              lockedThrough: v.lockedThrough ? v.lockedThrough.format("YYYY-MM-DD") : null,
+              itemsCollection: v.itemsCollection ?? null,
+              warehousesCollection: v.warehousesCollection ?? null,
+            }),
+          )
+        }
+      >
+        <Form.Item
+          name="lockedThrough"
+          label={t("Stock period closed through")}
+          tooltip={t("Postings dated on or before this day are refused.")}
+        >
+          <DatePicker allowClear />
+        </Form.Item>
+        <Form.Item
+          name="itemsCollection"
+          label={t("Items collection")}
+          tooltip={t("For item names in stock lists.")}
+        >
+          <Select options={collections} allowClear showSearch />
+        </Form.Item>
+        <Form.Item name="warehousesCollection" label={t("Warehouses collection")}>
+          <Select options={collections} allowClear showSearch />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" disabled={!settings}>
+          {t("Save")}
+        </Button>
+      </Form>
+
+      <Card size="small" title={t("Negative stock")} style={{ marginTop: 24, maxWidth: 520 }}>
+        <Table<WarehouseRule>
+          size="small"
+          rowKey="warehouse"
+          dataSource={rules}
+          pagination={false}
+          locale={{ emptyText: t("No warehouse allows negative stock.") }}
+          columns={[
+            { title: t("Warehouse (key)"), dataIndex: "warehouse" },
+            {
+              title: t("Allow negative stock"),
+              dataIndex: "allowNegative",
+              render: (v: boolean, row) => (
+                <Switch
+                  size="small"
+                  checked={v}
+                  onChange={(allowNegative) =>
+                    act(() => api.saveWarehouseRule({ ...row, allowNegative }))
+                  }
+                />
+              ),
+            },
+          ]}
+        />
+        <Space style={{ marginTop: 12 }}>
+          <Input
+            placeholder={t("Warehouse key")}
+            value={newRule}
+            onChange={(e) => setNewRule(e.target.value)}
+          />
+          <Button
+            disabled={!newRule.trim()}
+            onClick={async () => {
+              if (
+                await act(() =>
+                  api.saveWarehouseRule({ warehouse: newRule.trim(), allowNegative: true }),
+                )
+              )
+                setNewRule("");
+            }}
+          >
+            {t("Allow negative stock")}
+          </Button>
+        </Space>
+      </Card>
+    </>
+  );
+}

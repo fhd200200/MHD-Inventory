@@ -1,0 +1,61 @@
+name: Browser tests
+
+# A full NocoBase install takes several minutes, so this runs on demand and when the
+# browser tests themselves change, not on every pull request.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "e2e/**"
+      - "playwright.config.ts"
+      - "scripts/e2e-app.sh"
+      - ".github/workflows/e2e.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: Playwright (NocoBase 2.2.53)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nocobase
+          POSTGRES_PASSWORD: nocobase
+          POSTGRES_DB: mhd_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nocobase -d mhd_e2e" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Install and start NocoBase with the plugin
+        run: scripts/e2e-app.sh "$RUNNER_TEMP/nbapp"
+      - name: Run the browser tests
+        run: npm run test:e2e
+        env:
+          E2E_SCREENSHOTS: "1"
+      - name: NocoBase log
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/nbapp/e2e-app.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-results
+          path: |
+            playwright-report/
+            test-results/
+            docs/screenshots/
+          if-no-files-found: ignore

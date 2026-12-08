@@ -1,0 +1,37 @@
+import type { TFunction } from "i18next";
+import type { ApiError } from "../api";
+
+/** A translated message for the server's error codes; the server's text otherwise. */
+export function errorText(t: TFunction, error: ApiError): string {
+  const d = (error.details ?? {}) as Record<string, string>;
+  switch (error.code) {
+    case "INSUFFICIENT_STOCK":
+      return t(
+        "Not enough stock of item {{item}} in warehouse {{warehouse}}: {{available}} available, {{needed}} needed.",
+        d,
+      );
+    case "BACKDATED":
+      return t(
+        "Item {{item}} has moves dated {{lastPostingDate}} in this warehouse; post on or after that date.",
+        d,
+      );
+    case "PERIOD_CLOSED":
+      return t("The stock period is closed through {{lockedThrough}}.", d);
+    case "CONDITION_NOT_MET":
+      return t(
+        "The document does not meet the condition for posting (for example, it is not approved yet).",
+      );
+    case "WRONG_STATUS":
+      return t("The document's status does not allow this action. Refresh the page.");
+    case "NO_PROFILE":
+      return t("This collection is not set up for inventory posting.");
+    case "FORBIDDEN":
+      return t("The document does not exist or is outside your access.");
+    case "DOCUMENT_POSTED":
+      return t(
+        "This document is posted (or cancelled) and cannot be changed. Cancel it to reverse its stock moves.",
+      );
+    default:
+      return error.status === 403 ? t("You do not have permission to do this.") : error.message;
+  }
+}
