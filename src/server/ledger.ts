@@ -68,6 +68,8 @@ export interface PostingResult {
   transactionType: string;
   action: Action;
   affectsCost: boolean;
+  /** A cancel: the posting it reverses. */
+  cancelsPostingId?: string;
   moves: MoveResult[];
 }
 
@@ -198,7 +200,13 @@ export class Ledger {
       { postingDate, documentDate: null, ...source },
       transaction,
     );
-    return { postingId: posting, kind: "cancel", ...typeResult(type), moves: written };
+    return {
+      postingId: posting,
+      kind: "cancel",
+      ...typeResult(type),
+      cancelsPostingId: String(post.id),
+      moves: written,
+    };
   }
 
   /**

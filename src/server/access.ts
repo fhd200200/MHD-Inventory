@@ -1,4 +1,4 @@
-import { createUserProvider, parseJsonTemplate } from "@nocobase/acl";
+import { createUserProvider, parseJsonTemplate, type ACL } from "@nocobase/acl";
 import type { Context } from "@nocobase/actions";
 import type { Database, Filter, Transaction } from "@nocobase/database";
 import { InventoryError } from "./engine";
@@ -53,4 +53,28 @@ export async function requireVisibleRecord(
     transaction,
   });
   if (!found) throw forbidden();
+}
+
+/**
+ * A user acting outside a request (a workflow node), with all of their roles: what
+ * they may do is what they could do by switching to any role they have.
+ */
+export async function actorForUser(
+  db: Database,
+  acl: ACL,
+  userId: string | number,
+  transaction?: Transaction,
+): Promise<Actor> {
+  const user = await db
+    .getRepository("users")
+    .findOne({ filterByTk: userId, appends: ["roles"], transaction });
+  if (!user) throw new InventoryError("FORBIDDEN", `User ${userId} does not exist.`, 403);
+  const roles = (user.get("roles") as Array<{ get: (k: string) => unknown }> | undefined) ?? [];
+  const roleNames = roles.map((r) => String(r.get("name")));
+  const ctx = {
+    state: { currentUser: user, currentRoles: roleNames },
+    can: (options: { resource: string; action: string }) =>
+      acl.can({ roles: roleNames, ...options }) ?? null,
+  };
+  return { userId: String(user.get("id")), roleNames, ctx: ctx as unknown as Context };
 }

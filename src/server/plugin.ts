@@ -7,6 +7,9 @@ import { Ledger } from "./ledger";
 import { BUILT_IN_TYPES, COLLECTIONS, INTERNAL_PREFIX, RESOURCE } from "./schema";
 import { InventoryService, loadRules } from "./service";
 
+type GuardFn = (error: unknown) => boolean;
+type RenderFn = (error: unknown, ctx: Context) => void;
+
 /** Generic actions that only read. */
 const READ_ACTIONS = new Set(["list", "get", "query"]);
 
@@ -51,6 +54,13 @@ export default class MhdInventoryServer extends Plugin {
       // Other nodes of a cluster reload too.
       void this.sendSyncMessage({ type: "profilesChanged" }).catch(() => undefined);
     };
+    // Workflows: the "Inventory event" trigger and the "Post document" node. Loaded
+    // only with the workflow plugin, which is optional.
+    const workflow = this.app.pm.get("workflow") as unknown;
+    if (workflow) {
+      const { registerWorkflow } = await import("./workflow");
+      registerWorkflow(workflow as Parameters<typeof registerWorkflow>[0], this.service);
+    }
     this.app.on("afterStart", () => this.guards.start());
     this.app.on("beforeStop", () => this.guards.stop());
 
@@ -69,13 +79,26 @@ export default class MhdInventoryServer extends Plugin {
     };
     this.app.resourceManager.use(guard as never, { tag: "mhd-inventory-guard", before: "acl" });
 
+    // Inventory errors reach the client with their code and details (the default
+    // handler keeps only the message and code).
+    const errors = this.app.pm.get("error-handler") as
+      { errorHandler?: { register: (guard: GuardFn, render: RenderFn) => void } } | undefined;
+    const rendered = !!errors?.errorHandler;
+    errors?.errorHandler?.register(
+      (error) => error instanceof InventoryError,
+      (error, ctx) => {
+        const e = error as InventoryError;
+        ctx.status = e.status;
+        ctx.body = { errors: [{ message: e.message, code: e.code, details: e.details }] };
+      },
+    );
     const run =
       (fn: (actor: Actor, values: unknown) => Promise<unknown>) =>
       async (ctx: Context, next: Next) => {
         try {
           ctx.body = await fn(actorOf(ctx), ctx.action.params.values ?? {});
         } catch (error) {
-          if (error instanceof InventoryError) {
+          if (error instanceof InventoryError && !rendered) {
             ctx.throw(error.status, error.message, { code: error.code, details: error.details });
           }
           throw error;

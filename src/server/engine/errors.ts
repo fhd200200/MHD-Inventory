@@ -29,4 +29,5 @@ export type InventoryErrorCode =
   | "DOCUMENT_POSTED"
   | "STATUS_PROTECTED"
   | "PLAN_CHANGED"
-  | "PROFILE_IN_USE";
+  | "PROFILE_IN_USE"
+  | "WORKFLOW_FAILED";
