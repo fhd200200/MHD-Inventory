@@ -92,10 +92,16 @@ export interface Option {
 }
 
 /** What "Create inventory pages" made, by page: the menu route, or null if missing. */
-export type InventoryPages = Record<
-  "group" | "balances" | "ledger" | "reconciliation",
-  string | null
->;
+type PageName = "balances" | "ledger" | "reconciliation";
+export type InventoryPages = Record<"group" | PageName, string | null> & {
+  /** The grid of each page made whose block is not saved yet. */
+  pending?: Partial<Record<PageName, string>>;
+};
+
+/** What to record of the pages just made. */
+export type PagesChange = Partial<Record<"group" | PageName, string | null>> & {
+  pending?: Partial<Record<PageName, string | null>>;
+};
 
 export interface ProfileConfig {
   linesField: string;
@@ -316,7 +322,7 @@ export class InventoryApi {
   ledgerFilters = () =>
     this.call<{ items: Option[]; warehouses: Option[]; types: Option[] }>("ledgerFilters");
   getPages = () => this.call<InventoryPages>("getPages");
-  savePages = (pages: Partial<InventoryPages>) => this.call<InventoryPages>("savePages", pages);
+  savePages = (pages: PagesChange) => this.call<InventoryPages>("savePages", pages);
 
   /** Any other NocoBase action, such as the menu and page builder (`flowSurfaces`). */
   async request<T>(url: string, data: unknown): Promise<T> {

@@ -983,38 +983,63 @@ export class InventoryService {
 
   /**
    * The menu routes that "Create inventory pages" made and that still exist, by page:
-   * a page the administrator deleted reads as null, and is made again.
+   * a page the administrator deleted reads as null, and is made again. `pending` holds
+   * the grid of each page that exists but whose block is not saved yet, so a run that
+   * stopped there adds the block to that page rather than making another one.
    */
-  async getPages(): Promise<Record<PageKey, string | null>> {
+  async getPages(): Promise<Record<PageKey, string | null> & { pending: Record<string, string> }> {
     const row = await this.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
     const saved = ((row?.get("pages") as Row | null) ?? {}) as Row;
+    const waiting = ((saved.pending as Row | undefined) ?? {}) as Row;
     const routes = this.db.hasCollection("desktopRoutes")
       ? this.db.getRepository("desktopRoutes")
       : null;
-    const pages = {} as Record<PageKey, string | null>;
+    const pages = { pending: {} } as Record<PageKey, string | null> & {
+      pending: Record<string, string>;
+    };
     for (const key of PAGE_KEYS) {
       const id = saved[key];
       const kept =
         (typeof id === "string" || typeof id === "number") &&
         (!routes || !!(await routes.findOne({ filterByTk: id as never })));
       pages[key] = kept ? String(id) : null;
+      if (kept && typeof waiting[key] === "string") pages.pending[key] = waiting[key];
     }
     return pages;
   }
 
-  /** Records the routes of pages just made; only the pages given change. */
+  /**
+   * Records the routes of pages just made, and the grids still waiting for their block
+   * (`pending`, null once the block is saved). Only the pages given change.
+   */
   async savePages(values: unknown) {
     const route = z.union([z.string().min(1), z.number()]).nullish();
+    const grids = z
+      .object(Object.fromEntries(PAGE_KEYS.map((k) => [k, z.string().min(1).nullish()])))
+      .strict();
     const input = parse(
-      z.object(Object.fromEntries(PAGE_KEYS.map((k) => [k, route]))).strict(),
+      z
+        .object({
+          ...Object.fromEntries(PAGE_KEYS.map((k) => [k, route])),
+          pending: grids.optional(),
+        })
+        .strict(),
       values,
-    ) as Partial<Record<PageKey, string | number | null>>;
+    ) as Partial<Record<PageKey, string | number | null>> & {
+      pending?: Partial<Record<PageKey, string | null>>;
+    };
     const repo = this.db.getRepository("mhdInvSettings");
     const row = await repo.findOne({ filterByTk: 1 });
     const pages = { ...(((row?.get("pages") as Row | null) ?? {}) as Row) };
-    for (const [key, id] of Object.entries(input)) {
+    const before = (pages.pending as Row | undefined) ?? {};
+    const pending: Row = {};
+    for (const key of PAGE_KEYS) {
+      const id = input[key];
       if (id !== undefined) pages[key] = id === null ? null : String(id);
+      const grid = input.pending?.[key] === undefined ? before[key] : input.pending[key];
+      if (typeof grid === "string") pending[key] = grid;
     }
+    pages.pending = pending;
     if (row) await repo.update({ filterByTk: 1, values: { pages } });
     else await repo.create({ values: { id: 1, pages } });
     return this.getPages();

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { ApiError, InventoryApi, InventoryPages } from "../api";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
-import { createInventoryPages, DEFAULT_PAGES } from "./pages";
+import { createInventoryPages, DEFAULT_PAGES, type DefaultPageKey } from "./pages";
 
 /**
  * "Create inventory pages": an "Inventory" menu with a page for the stock balances, the
@@ -51,7 +51,10 @@ export function PagesTab({ api }: { api: InventoryApi }) {
     }
   };
 
-  const missing = !pages || !pages.group || DEFAULT_PAGES.some((p) => !pages[p.key]);
+  // A page whose block is not saved yet is not made yet.
+  const made = (key: "group" | DefaultPageKey) =>
+    !!pages?.[key] && (key === "group" || !pages.pending?.[key]);
+  const missing = !made("group") || DEFAULT_PAGES.some((p) => !made(p.key));
   return (
     <Space direction="vertical" style={{ width: "100%" }} data-testid="mhd-inv-pages">
       <Typography.Paragraph>
@@ -68,7 +71,7 @@ export function PagesTab({ api }: { api: InventoryApi }) {
         renderItem={(page) => (
           <List.Item>
             <span>{t(page.title)}</span>
-            {pages?.[page.key] ? <Tag color="green">{t("Made")}</Tag> : <Tag>{t("Not made")}</Tag>}
+            {made(page.key) ? <Tag color="green">{t("Made")}</Tag> : <Tag>{t("Not made")}</Tag>}
           </List.Item>
         )}
       />

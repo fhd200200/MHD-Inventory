@@ -781,10 +781,10 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   }
   await addFrom(page, drawer.getByRole("button", { name: "Actions" }).last(), /^Submit$/);
   // The settings menu follows the pointer, and the form moves while a field re-renders:
-  // try again from a closed menu until the choice is made.
+  // try again until the choice is made.
   const subTable = async (label: string) => {
     await expect(async () => {
-      await page.keyboard.press("Escape");
+      // Escape would close the drawer: moving away closes the menu.
       await page.mouse.move(5, 880);
       await drawer.locator(".ant-form-item", { hasText: label }).first().hover();
       await page.locator("[aria-label=flows-settings]:visible").last().hover();

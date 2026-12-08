@@ -233,6 +233,7 @@ describe("The pages that Create inventory pages made", () => {
       balances: null,
       ledger: null,
       reconciliation: null,
+      pending: {},
     });
     await call(root, "savePages", { group: 7, balances: "8" });
     expect((await call(root, "savePages", { ledger: "9" })).data).toEqual({
@@ -240,6 +241,7 @@ describe("The pages that Create inventory pages made", () => {
       balances: "8",
       ledger: "9",
       reconciliation: null,
+      pending: {},
     });
     // Not part of the settings the settings tab edits.
     expect((await call(root, "getSettings")).data).not.toHaveProperty("pages");
@@ -265,6 +267,24 @@ describe("The pages that Create inventory pages made", () => {
       balances: null,
       ledger: null,
       reconciliation: null,
+      pending: {},
     });
+  });
+
+  it("remembers a page whose block is not saved yet, until it is", async () => {
+    const routes = app.db.getRepository("desktopRoutes");
+    const ledger = await routes.create({ values: { title: "Stock ledger" } });
+    const id = String(ledger.get("id"));
+    const waiting = await call(root, "savePages", { ledger: id, pending: { ledger: "grid1" } });
+    expect(waiting.data).toMatchObject({ ledger: id, pending: { ledger: "grid1" } });
+    const done = await call(root, "savePages", { pending: { ledger: null } });
+    expect(done.data).toMatchObject({ ledger: id, pending: {} });
+    // A deleted page is not waiting for anything: it is made again.
+    await call(root, "savePages", { pending: { ledger: "grid2" } });
+    await routes.destroy({ filterByTk: id as never });
+    expect((await call(root, "getPages")).data).toMatchObject({ ledger: null, pending: {} });
+    expect((await call(root, "savePages", { pending: { menu: "x" } })).error?.code).toBe(
+      "INVALID_INPUT",
+    );
   });
 });

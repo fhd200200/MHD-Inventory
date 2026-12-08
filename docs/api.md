@@ -194,7 +194,10 @@ to them like any page. It needs the configure permission and the right to edit t
 
 Only missing pages are made. The plugin keeps the menu route of each page it made
 (`getPages` and `savePages`, permission `pm.mhd-inventory.configure`); a page still
-there is left as it is, with any change made to it, and a deleted one is made again.
+there is left as it is, with any change made to it, and a deleted one is made again. A
+page is recorded as soon as it is made, with its grid marked as waiting for its block
+(`pending`) until the block is saved: a run that stopped in between adds the block to
+that page the next time, rather than making a second page.
 
 ## Opening balances
 
