@@ -146,6 +146,8 @@ export interface CostRow {
   costValue: string;
   costCount: number;
   difference: string;
+  /** False for cost entries of a document that was never posted. */
+  posted: boolean;
   ok: boolean;
 }
 
@@ -372,19 +374,16 @@ export class Reconciler {
         ).map((r) => String(r.sourceCollection))
       : [];
 
-    // Documents of those collections posted under a type that is not compared: their
-    // cost entries are left out too (a profile's type may have changed over time).
-    const postings = this.db.getModel("mhdInvPostings");
-    const skipped = new Set(
+    // Every posted document of those collections. A cost entry of a document that is not
+    // among the stock documents above is left out when the document was posted (under a
+    // type not compared, as after a profile's type changed, or after the date: a timing
+    // difference). Never posted, it stays: cost without stock is a difference.
+    const posted = new Set(
       collections.length
         ? (
-            (await postings.findAll({
+            (await this.db.getModel("mhdInvPostings").findAll({
               attributes: ["sourceCollection", "sourceId"],
-              where: {
-                kind: "post",
-                sourceCollection: collections,
-                transactionType: { [Op.notIn]: types },
-              },
+              where: { kind: "post", sourceCollection: collections },
               raw: true,
             })) as unknown as Row[]
           ).map((r) => JSON.stringify([String(r.sourceCollection), String(r.sourceId)]))
@@ -413,7 +412,8 @@ export class Reconciler {
             const id = row.get(idColumn);
             if (id === null || id === undefined || id === "") continue;
             const collection = String(row.get(source.documentCollectionField));
-            if (skipped.has(JSON.stringify([collection, String(id)]))) continue;
+            const key = JSON.stringify([collection, String(id)]);
+            if (!docs.has(key) && posted.has(key)) continue;
             const d = docOf(collection, String(id));
             d.cost += num(row.get(source.amountField), VALUE_SCALE);
             d.entries++;
@@ -439,6 +439,7 @@ export class Reconciler {
         costValue: format(d.cost, VALUE_SCALE),
         costCount: d.entries,
         difference: format(d.cost - d.stock, VALUE_SCALE),
+        posted: d.moves > 0,
         ok,
       });
     }

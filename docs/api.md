@@ -144,7 +144,9 @@ the date).
 
 **Stock against cost** (`cost`): per stock document of the compared transaction types,
 the value of its moves up to the date must equal the total of its cost entries. A
-cancelled document matches when its cost entries were reversed too. `status` is
+cancelled document matches when its cost entries were reversed too. Cost entries of a
+document that was never posted are a difference (`posted: false`); those of a document
+posted after the date, or under a type that is not compared, are left out. `status` is
 `notConfigured` until a cost source is saved, and `forbidden` when the user may not view
 the cost collection. Under a data scope on the cost collection only the visible entries
 count, and `scoped` is true.

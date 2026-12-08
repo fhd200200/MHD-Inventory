@@ -69,7 +69,7 @@ export function reportCsv(t: T, report: Reconciliation): string {
         r.costCount,
         r.costValue,
         r.difference,
-        r.ok ? t("Matches") : t("Differs"),
+        r.ok ? t("Matches") : r.posted ? t("Differs") : t("Not posted"),
       ]),
     );
   }
@@ -187,7 +187,15 @@ export function ReconciliationReport({ api }: { api: InventoryApi }) {
       ),
     },
     { title: t("Cost entries"), dataIndex: "costCount", align: "end" as const },
-    result(t),
+    {
+      ...result(t),
+      render: (ok: boolean, r: CostCheckRow) =>
+        ok ? (
+          <Tag color="success">{t("Matches")}</Tag>
+        ) : (
+          <Tag color="error">{r.posted ? t("Differs") : t("Not posted")}</Tag>
+        ),
+    },
   ];
 
   const cost = report?.cost;

@@ -400,4 +400,45 @@ describe("Reconciliation report", () => {
       await save("ISS-PRJ");
     }
   });
+
+  it("shows cost of a document never posted, and not of one posted after the date", async () => {
+    // A draft with a cost entry: cost without stock.
+    const draft = await app.db.getRepository("issues").create({
+      values: { status: "draft", warehouse_id: 1, doc_date: "2026-12-10" },
+    });
+    const draftId = String(draft.get("id"));
+    const entry = await cost({
+      source_collection: "issues",
+      source_id: draftId,
+      entry_type: "actual",
+      entry_date: "2026-12-10",
+      amount: "75",
+    });
+    let r = await report(root, { asOf: "2026-12-31" });
+    expect(r.cost.rows).toEqual([
+      expect.objectContaining({
+        sourceId: draftId,
+        transactionType: null,
+        stockValue: "0.00",
+        costValue: "75.00",
+        posted: false,
+        ok: false,
+      }),
+    ]);
+    await entry.destroy();
+
+    // Posted on the 20th, its cost entry dated the 12th: on the 15th, a timing difference.
+    const later = await posted("issues", "2026-12-20", "1");
+    await cost({
+      source_collection: "issues",
+      source_id: String(later),
+      entry_type: "actual",
+      entry_date: "2026-12-12",
+      amount: "50",
+    });
+    r = await report(root, { asOf: "2026-12-15" });
+    expect(r.cost.differences).toBe(0);
+    r = await report(root, { asOf: "2026-12-31" });
+    expect(r.cost.differences).toBe(0);
+  });
 });

@@ -201,6 +201,7 @@ export const AR: Record<string, string> = {
   Result: "النتيجة",
   Matches: "مطابق",
   Differs: "مختلف",
+  "Not posted": "مش مترحّل",
   Difference: "الفرق",
   "Document key": "رقم المستند",
   "Stock value": "قيمة المخزن",

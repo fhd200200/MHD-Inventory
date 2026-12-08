@@ -193,6 +193,8 @@ export interface CostCheckRow {
   costValue: string;
   costCount: number;
   difference: string;
+  /** False for cost entries of a document that was never posted. */
+  posted: boolean;
   ok: boolean;
 }
 
