@@ -780,14 +780,20 @@ test("the storekeeper sees the stock available while typing an issue", async ({
     await page.waitForTimeout(800);
   }
   await addFrom(page, drawer.getByRole("button", { name: "Actions" }).last(), /^Submit$/);
+  // The settings menu follows the pointer, and the form moves while a field re-renders:
+  // try again from a closed menu until the choice is made.
   const subTable = async (label: string) => {
-    await drawer.locator(".ant-form-item", { hasText: label }).first().hover();
-    await page.locator("[aria-label=flows-settings]:visible").last().hover();
-    await page.getByRole("menuitem", { name: /Field component/ }).click();
-    await page
-      .locator(".ant-select-item-option", { hasText: "Subtable (Inline editing)" })
-      .last()
-      .click();
+    await expect(async () => {
+      await page.keyboard.press("Escape");
+      await page.mouse.move(5, 880);
+      await drawer.locator(".ant-form-item", { hasText: label }).first().hover();
+      await page.locator("[aria-label=flows-settings]:visible").last().hover();
+      await page.getByRole("menuitem", { name: /Field component/ }).click({ timeout: 3000 });
+      await page
+        .locator(".ant-select-item-option", { hasText: "Subtable (Inline editing)" })
+        .last()
+        .click({ timeout: 3000 });
+    }).toPass({ timeout: 45_000 });
     await page.mouse.move(5, 880);
     await page.waitForTimeout(1500);
   };
