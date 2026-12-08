@@ -1,7 +1,7 @@
 import { ActionModel, ActionSceneEnum, BlockModel } from "@nocobase/client-v2";
 import { tExpr, type FlowModelContext } from "@nocobase/flow-engine";
 import React from "react";
-import { InventoryApi, type RequestClient } from "./api";
+import { InventoryApi, type ProfileInfo, type RequestClient } from "./api";
 import { CancelDialog } from "./documents/CancelDialog";
 import { PostDialog } from "./documents/PostDialog";
 import { Direction } from "./Direction";
@@ -66,6 +66,46 @@ function openDialog(
   });
 }
 
+/** Profile info per collection, shared by all rows; kept briefly. */
+const profiles = new Map<string, { at: number; info: Promise<ProfileInfo | null> }>();
+const PROFILE_TTL = 30_000;
+
+function profileOf(api: InventoryApi, collection: string): Promise<ProfileInfo | null> {
+  const hit = profiles.get(collection);
+  if (hit && Date.now() - hit.at < PROFILE_TTL) return hit.info;
+  const info = api.profileInfo(collection).catch(() => null);
+  profiles.set(collection, { at: Date.now(), info });
+  return info;
+}
+
+/**
+ * Shows a record action only where it applies: Post on a draft of an enabled profile,
+ * Cancel on a posted document, and each only to roles allowed to do it (as SAP and Odoo
+ * show actions by document status). The server checks all of this again.
+ */
+async function applyVisibility(ctx: Ctx, kind: "post" | "cancel") {
+  const collection = ctx.blockModel?.collection;
+  const record = ctx.record;
+  const model = ctx.model as unknown as { setHidden?: (hidden: boolean) => void };
+  if (!collection || !record) return;
+  const info = await profileOf(
+    new InventoryApi(ctx.api as unknown as RequestClient),
+    collection.name,
+  );
+  const status = record[info?.statusField ?? ""];
+  const visible =
+    !!info &&
+    (kind === "post"
+      ? info.enabled && info.canPost && status === info.statuses.draft
+      : info.canCancel && status === info.statuses.posted);
+  model.setHidden?.(!visible);
+}
+
+/** Flow steps that apply the visibility; run before render and after paging. */
+const visibilitySteps = (kind: "post" | "cancel") => ({
+  visibility: { handler: (ctx: unknown) => applyVisibility(ctx as Ctx, kind) },
+});
+
 /** Fired after a Post or Cancel, so stock blocks on the page reload. */
 export const CHANGED_EVENT = "mhd-inventory:changed";
 
@@ -79,6 +119,13 @@ export class PostDocumentActionModel extends ActionModel {
   };
 }
 PostDocumentActionModel.define({ label: tExpr("Post to stock", { ns: NS }) });
+PostDocumentActionModel.registerFlow({ key: "mhdInvVisibility", steps: visibilitySteps("post") });
+// Rows are reused across pages and refreshes: check again for the new record.
+PostDocumentActionModel.registerFlow({
+  key: "mhdInvVisibilityRefresh",
+  on: "paginationChange",
+  steps: visibilitySteps("post"),
+});
 PostDocumentActionModel.registerFlow({
   key: "mhdInvPost",
   on: "click",
@@ -101,6 +148,16 @@ export class CancelPostingActionModel extends ActionModel {
   };
 }
 CancelPostingActionModel.define({ label: tExpr("Cancel posting", { ns: NS }) });
+CancelPostingActionModel.registerFlow({
+  key: "mhdInvVisibility",
+  steps: visibilitySteps("cancel"),
+});
+// Rows are reused across pages and refreshes: check again for the new record.
+CancelPostingActionModel.registerFlow({
+  key: "mhdInvVisibilityRefresh",
+  on: "paginationChange",
+  steps: visibilitySteps("cancel"),
+});
 CancelPostingActionModel.registerFlow({
   key: "mhdInvCancel",
   on: "click",

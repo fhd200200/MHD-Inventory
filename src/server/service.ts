@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import type { Database, Filter, Model, Transaction } from "@nocobase/database";
 import { z } from "zod";
 import { type Actor, requireVisibleRecord } from "./access";
 import { ACTIONS, checkDate, InventoryError, type Action } from "./engine";
-import type { Ledger, PostingResult } from "./ledger";
+import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
 import { loadDocument, profileConfig, validateProfile, type Profile } from "./profiles";
 
@@ -16,8 +17,24 @@ const docInput = z
     /** Overrides the profile's posting date field (cancel: the reversal date). */
     postingDate: z.string().nullish(),
     reason: z.string().max(2000).nullish(),
+    /** Post: the `planKey` of the preview the user confirmed; refused if the moves differ. */
+    planKey: z.string().max(128).nullish(),
   })
   .strict();
+
+/** A short fingerprint of what a posting moves: lines, keys, quantities, costs, values. */
+export function planKeyOf(moves: MoveResult[]): string {
+  const parts = moves.map((m) => [
+    m.lineId,
+    m.item,
+    m.warehouse,
+    m.dimensions,
+    m.qty,
+    m.unitCost,
+    m.value,
+  ]);
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+}
 
 const profileInput = z
   .object({
@@ -112,6 +129,13 @@ export class InventoryService {
         lines: doc.lines.map((l) => l.input),
         userId: actor.userId,
       });
+      if (input.planKey && input.planKey !== planKeyOf(result.moves)) {
+        throw new InventoryError(
+          "PLAN_CHANGED",
+          "Stock changed since the preview. Check the new values and post again.",
+          409,
+        );
+      }
       await this.writeBack(profile, action, doc, result, transaction);
       await this.setStatus(profile, doc.key, config.statuses.posted, actor, transaction);
       return result;
@@ -153,7 +177,10 @@ export class InventoryService {
   }
 
   /** The moves a Post would write now, with their cost; nothing is written. */
-  async preview(actor: Actor, values: unknown): Promise<PostingResult & { postingDate: string }> {
+  async preview(
+    actor: Actor,
+    values: unknown,
+  ): Promise<PostingResult & { postingDate: string; planKey: string }> {
     const input = parse(docInput, values);
     const transaction = await this.db.sequelize.transaction();
     try {
@@ -177,6 +204,7 @@ export class InventoryService {
       const labels = await this.labels(result.moves as unknown as Row[]);
       return {
         ...result,
+        planKey: planKeyOf(result.moves),
         postingDate,
         moves: result.moves.map((m) => ({
           ...m,
@@ -489,6 +517,18 @@ export class InventoryService {
       z.object({ collectionName: z.string().min(1) }).strict(),
       values,
     );
+    // Posted documents of the collection stay read-only only while its profile exists.
+    const postings = await this.db
+      .getRepository("mhdInvPostings")
+      .count({ filter: { sourceCollection: collectionName } });
+    if (postings > 0) {
+      throw new InventoryError(
+        "PROFILE_IN_USE",
+        `${collectionName} has postings; disable its profile instead of deleting it.`,
+        409,
+        { postings },
+      );
+    }
     const count = await this.db
       .getRepository("mhdInvDocumentProfiles")
       .destroy({ filter: { collectionName } });

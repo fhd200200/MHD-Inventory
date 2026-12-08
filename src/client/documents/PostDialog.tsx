@@ -19,9 +19,13 @@ export function PostDialog(props: {
   const [preview, setPreview] = useState<PostingResult | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Set when stock changed after the preview: the new preview is shown instead. */
+  const [changed, setChanged] = useState(false);
+  const [round, setRound] = useState(0);
 
   useEffect(() => {
     let live = true;
+    setPreview(null);
     api
       .preview(collection, filterByTk)
       .then((p) => live && setPreview(p))
@@ -29,15 +33,21 @@ export function PostDialog(props: {
     return () => {
       live = false;
     };
-  }, [api, collection, filterByTk]);
+  }, [api, collection, filterByTk, round]);
 
   const post = async () => {
     setBusy(true);
     setError(null);
+    setChanged(false);
     try {
-      props.onDone(await api.post(collection, filterByTk));
+      props.onDone(await api.post(collection, filterByTk, preview?.planKey));
     } catch (e) {
-      setError(e as ApiError);
+      if ((e as ApiError).code === "PLAN_CHANGED") {
+        setChanged(true);
+        setRound((r) => r + 1);
+      } else {
+        setError(e as ApiError);
+      }
     } finally {
       setBusy(false);
     }
@@ -46,6 +56,15 @@ export function PostDialog(props: {
   const total = sumMoney((preview?.moves ?? []).map((m) => m.value));
   return (
     <div data-testid="mhd-inv-post-dialog">
+      {changed && (
+        <Alert
+          type="warning"
+          showIcon
+          data-testid="mhd-inv-plan-changed"
+          message={t("Stock changed since the preview. Check the new values and post again.")}
+          style={{ marginBottom: 12 }}
+        />
+      )}
       {!preview && !error && <Spin />}
       {preview && (
         <>

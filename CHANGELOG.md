@@ -17,12 +17,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Document profiles (`mhdInvDocumentProfiles`): any collection with lines can post. A profile names the lines field, status field and values, posting and document date fields, line mappings (item, warehouse, receiving warehouse, quantity, unit factor, unit cost; fields of the line or of the document), stock dimensions, move attributes, cost write-back fields and an optional condition (a NocoBase filter, such as an approval status). Profiles are checked against the collections when saved.
 - API `mhdInventory`: `post`, `cancel` and `preview` documents (permissions `pm.mhd-inventory.post` and `pm.mhd-inventory.cancel`, plus view access to the document); configuration actions for profiles, transaction types, settings (closed period) and per-warehouse negative stock (permission `pm.mhd-inventory.configure`). See `docs/api.md`.
 - Posting a document is one transaction: the document row is locked, its status checked, moves written, line costs written back and the status set through the repository, so "after record updated" workflows run.
-- A deadlock is retried up to six times, after a short random wait (MySQL under many posts at once needed more than three).
 - Posted and cancelled documents are read-only: changing or deleting them (or their lines), or setting a posting status by hand, is refused (`DOCUMENT_POSTED`, `STATUS_PROTECTED`).
 - Read actions for the UI: `profileInfo`, `balances`, `moves` (permission `pm.mhd-inventory.view`) and `metadata`.
 - UI: "Post to stock" and "Cancel posting" record actions (the post dialog previews the moves before posting); "Stock balances" and "Stock moves of this document" blocks; a settings page for document profiles, transaction types, the closed period, the item and warehouse collections and negative-stock warehouses. English and Arabic (right-to-left).
+- Post and Cancel record actions show only where they apply: Post on a draft (enabled profile), Cancel on a posted document, each only to roles allowed to do it.
+- `preview` returns a `planKey`; `post` with it is refused (`PLAN_CHANGED`) if the stock changed since the preview, and the post dialog then shows the new preview.
+- A profile whose collection has postings cannot be deleted (`PROFILE_IN_USE`); disable it instead, so its posted documents stay read-only.
 - Browser tests (Playwright) on a real NocoBase 2.2.53 with the release archive installed.
 
 ### Fixed
 
+- Lines linked to their document through a custom source key were not guarded once the document was posted.
+- MySQL deadlocks when many posts hit the same balance at once: creating a missing balance with `INSERT IGNORE` took a shared lock on an existing one, and two posts holding it deadlocked when each asked for the exclusive lock. Existing balances are now locked directly; only the first post to a new key inserts. A deadlock is retried up to five times after a short random wait.
 - The permission snippets were named after the plugin's package name in a real app (`pm.@mhd/plugin-inventory.post`); they are now always `pm.mhd-inventory.*`. The integration tests now load the plugin under its package name.

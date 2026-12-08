@@ -38,6 +38,8 @@ export interface PostingResult {
   transactionType: string;
   action: string;
   postingDate?: string;
+  /** Preview only: pass it to `post` so a changed plan is refused, not posted. */
+  planKey?: string;
   moves: Move[];
 }
 
@@ -185,8 +187,8 @@ export class InventoryApi {
     (await this.call<{ profile: ProfileInfo | null }>("profileInfo", { collection })).profile;
   preview = (collection: string, filterByTk: string | number) =>
     this.call<PostingResult>("preview", { collection, filterByTk });
-  post = (collection: string, filterByTk: string | number) =>
-    this.call<PostingResult>("post", { collection, filterByTk });
+  post = (collection: string, filterByTk: string | number, planKey?: string) =>
+    this.call<PostingResult>("post", { collection, filterByTk, planKey });
   cancel = (collection: string, filterByTk: string | number, postingDate: string, reason: string) =>
     this.call<PostingResult>("cancel", {
       collection,

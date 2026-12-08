@@ -78,7 +78,7 @@ export const STRICT_RULES: Rules = {
 };
 
 const EMPTY: Balance = { qty: 0n, value: 0n, unitCost: 0n, lastPostingDate: null };
-const ATTEMPTS = 6;
+const ATTEMPTS = 5;
 
 type Row = Record<string, unknown>;
 const get = (row: unknown): Row => (row as { get: (o: object) => Row }).get({ plain: true });
@@ -290,21 +290,26 @@ export class Ledger {
     return balances;
   }
 
-  /** Creates missing balances, then locks every one, in key order. */
+  /**
+   * Locks every balance, in key order, creating the ones that do not exist yet.
+   *
+   * An existing balance is locked with `SELECT ... FOR UPDATE` straight away. Inserting
+   * first (`INSERT IGNORE`) would take a shared lock on it in MySQL, and two posts that
+   * both hold the shared lock deadlock when each asks for the exclusive one. Only the
+   * first post to a new key inserts; a race there is rare and the transaction retries.
+   */
   private async lock(keys: StockKey[], transaction: Transaction): Promise<Map<string, Balance>> {
     const model = this.db.getModel("mhdInvBalances");
     const sorted = [...new Map(keys.map((k) => [keyString(k), k])).values()].sort(compareKeys);
-    await model.bulkCreate(
-      sorted.map((k) => ({ item: k.item, warehouse: k.warehouse, dimKey: k.dimKey })),
-      { ignoreDuplicates: true, transaction },
-    );
     const balances = new Map<string, Balance>();
     for (const key of sorted) {
-      const row = await model.findOne({
-        where: { item: key.item, warehouse: key.warehouse, dimKey: key.dimKey },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
+      const where = { item: key.item, warehouse: key.warehouse, dimKey: key.dimKey };
+      const find = () => model.findOne({ where, transaction, lock: transaction.LOCK.UPDATE });
+      let row = await find();
+      if (!row) {
+        await model.bulkCreate([where], { ignoreDuplicates: true, transaction });
+        row = await find();
+      }
       if (!row) throw new Error(`Balance row missing after insert: ${keyString(key)}`);
       balances.set(keyString(key), balanceOf(get(row)));
     }

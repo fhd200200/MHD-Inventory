@@ -22,6 +22,8 @@ interface DocumentWatch {
 interface LinesWatch {
   document: string;
   foreignKey: string;
+  /** The document field the lines' foreign key holds (its primary key unless set). */
+  sourceKey: string;
 }
 
 type Listener = (...args: never[]) => Promise<void>;
@@ -94,9 +96,13 @@ export class DocumentGuards {
             locked: new Set([config.statuses.posted, config.statuses.cancelled]),
           });
           const field = this.db.getCollection(name).getField(config.linesField)?.options as
-            { type?: string; target?: string; foreignKey?: string } | undefined;
+            { type?: string; target?: string; foreignKey?: string; sourceKey?: string } | undefined;
           if (field?.type === "hasMany" && field.target && field.foreignKey) {
-            lines.set(field.target, { document: name, foreignKey: field.foreignKey });
+            lines.set(field.target, {
+              document: name,
+              foreignKey: field.foreignKey,
+              sourceKey: field.sourceKey ?? this.db.getCollection(name).model.primaryKeyAttribute,
+            });
           }
         }
         this.documents = documents;
@@ -164,10 +170,10 @@ export class DocumentGuards {
     const doc = this.documents.get(lines.document);
     if (!doc) return;
     const model = this.db.getCollection(lines.document).model;
-    const pk = model.primaryKeyAttribute;
+    const key = lines.sourceKey;
     const rows = await model.findAll({
-      where: { [pk]: { [Op.in]: wanted } },
-      attributes: [pk, doc.statusField],
+      where: { [key]: { [Op.in]: wanted } },
+      attributes: [key, doc.statusField],
       ...(transaction ? { transaction, lock: transaction.LOCK.SHARE } : {}),
     });
     if (rows.some((row) => doc.locked.has(String(row.get(doc.statusField))))) throw lockedError();

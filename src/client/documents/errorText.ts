@@ -31,6 +31,12 @@ export function errorText(t: TFunction, error: ApiError): string {
       return t(
         "This document is posted (or cancelled) and cannot be changed. Cancel it to reverse its stock moves.",
       );
+    case "PLAN_CHANGED":
+      return t("Stock changed since the preview. Check the new values and post again.");
+    case "PROFILE_IN_USE":
+      return t(
+        "Documents of this collection are already posted. Disable the profile instead of deleting it.",
+      );
     default:
       return error.status === 403 ? t("You do not have permission to do this.") : error.message;
   }

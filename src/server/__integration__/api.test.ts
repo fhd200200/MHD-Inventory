@@ -470,3 +470,112 @@ describe("reading", () => {
     );
   });
 });
+
+describe("review fixes", () => {
+  it("refuses a post whose preview is out of date", async () => {
+    const gravel = (await app.db.getRepository("items").create({ values: { name: "Gravel" } })).get(
+      "id",
+    ) as number;
+    const receipt = (unitCost: string) =>
+      createDoc("receipts", { warehouse_id: 2, doc_date: "2026-12-10" }, [
+        { item_id: gravel, quantity: "10", unit_cost: unitCost },
+      ]);
+    const first = await receipt("5");
+    expect((await call(keeper, "post", { collection: "receipts", filterByTk: first })).status).toBe(
+      200,
+    );
+    const issueId = await createDoc(
+      "issues",
+      { warehouse_id: 2, project_id: 1, doc_date: "2026-12-11", approval_status: "approved" },
+      [{ item_id: gravel, quantity: "4" }],
+    );
+    const preview = async () =>
+      (await call(keeper, "preview", { collection: "issues", filterByTk: issueId })).data as {
+        planKey: string;
+        moves: Array<{ value: string }>;
+      };
+    const seen = await preview();
+    expect(seen.moves).toMatchObject([{ value: "-20.00" }]);
+
+    // Another receipt at a higher cost changes the average before the user confirms.
+    const second = await receipt("15");
+    expect(
+      (await call(keeper, "post", { collection: "receipts", filterByTk: second })).status,
+    ).toBe(200);
+    const stale = await call(keeper, "post", {
+      collection: "issues",
+      filterByTk: issueId,
+      planKey: seen.planKey,
+    });
+    expect([stale.status, stale.error?.code]).toEqual([409, "PLAN_CHANGED"]);
+    expect(await balance(gravel, 2)).toMatchObject({ qty: "20.0000", value: "200.00" });
+
+    const fresh = await preview();
+    expect(fresh.moves).toMatchObject([{ value: "-40.00" }]);
+    const ok = await call(keeper, "post", {
+      collection: "issues",
+      filterByTk: issueId,
+      planKey: fresh.planKey,
+    });
+    expect(ok.status, JSON.stringify(ok.error)).toBe(200);
+  });
+
+  it("keeps a profile with postings: disable it instead", async () => {
+    const res = await call(root, "deleteProfile", { collectionName: "receipts" });
+    expect([res.status, res.error?.code]).toEqual([409, "PROFILE_IN_USE"]);
+  });
+
+  it("guards lines linked through a custom source key", async () => {
+    await collection("orders", [
+      field("code", "string", { unique: true }),
+      field("status", "string"),
+      m2o("warehouse", "warehouses"),
+    ]);
+    await collection("orders_lines", [
+      m2o("item", "items"),
+      field("order_code", "string"),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    await app.db.getRepository("collections.fields", "orders").create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: "orders_lines",
+        foreignKey: "order_code",
+        sourceKey: "code",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    const saved = await call(root, "saveProfile", {
+      collectionName: "orders",
+      title: "Order receipt",
+      transactionType: "RCV-PO",
+      config: {
+        ...config({ postingDateField: null }),
+        line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const order = await app.db
+      .getRepository("orders")
+      .create({ values: { code: "PO-7", status: "draft", warehouse_id: 2 } });
+    const line = await app.db
+      .getRepository("orders_lines")
+      .create({ values: { item_id: 1, order_code: "PO-7", quantity: "1", unit_cost: "3" } });
+    const posted = await call(keeper, "post", {
+      collection: "orders",
+      filterByTk: order.get("id") as number,
+    });
+    expect(posted.status, JSON.stringify(posted.error)).toBe(200);
+    const refused = await app.db
+      .getRepository("orders_lines")
+      .update({ filterByTk: line.get("id") as number, values: { quantity: "5" } })
+      .then(
+        () => null,
+        (error: { code?: string }) => error.code,
+      );
+    expect(refused).toBe("DOCUMENT_POSTED");
+  });
+});

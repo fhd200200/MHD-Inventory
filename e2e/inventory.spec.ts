@@ -240,6 +240,9 @@ test("an administrator adds the inventory actions and blocks to pages", async ({
 test("the storekeeper posts a receipt and sees the stock", async ({ browser }) => {
   const { page, close } = await asKeeper(browser);
   await page.goto(receiptsUrl);
+  // A draft shows Post only.
+  await expect(row(page, "RCV-1").getByRole("button", { name: "Post", exact: true })).toBeVisible();
+  await expect(row(page, "RCV-1").getByRole("button", { name: "Cancel posting" })).toHaveCount(0);
   await row(page, "RCV-1").getByRole("button", { name: "Post", exact: true }).click();
   const dialog = page.getByTestId("mhd-inv-post-dialog");
   await expect(dialog).toContainText("Rebar 16");
@@ -250,6 +253,11 @@ test("the storekeeper posts a receipt and sees the stock", async ({ browser }) =
   await page.getByTestId("mhd-inv-confirm-post").click();
   await expect(page.getByText("Posted.")).toBeVisible();
   await expect(row(page, "RCV-1")).toContainText("Posted");
+  // A posted document shows Cancel posting only.
+  await expect(row(page, "RCV-1").getByRole("button", { name: "Cancel posting" })).toBeVisible();
+  await expect(row(page, "RCV-1").getByRole("button", { name: "Post", exact: true })).toHaveCount(
+    0,
+  );
 
   await row(page, "RCV-1").getByRole("button", { name: "View" }).click();
   await expect(page.getByTestId("mhd-inv-ledger")).toContainText("Rebar 16");
@@ -284,6 +292,11 @@ test("the storekeeper cancels the posting, in Arabic", async ({ browser }) => {
   await page.getByTestId("mhd-inv-confirm-cancel").click();
   await expect(page.getByText("اتلغى الترحيل.")).toBeVisible();
   await expect(row(page, "RCV-1")).toContainText("Cancelled");
+  // A cancelled document shows neither.
+  await expect(row(page, "RCV-1").getByRole("button", { name: "ترحيل", exact: true })).toHaveCount(
+    0,
+  );
+  await expect(row(page, "RCV-1").getByRole("button", { name: "إلغاء الترحيل" })).toHaveCount(0);
 
   await page.goto(stockUrl);
   await expect(page.getByTestId("mhd-inv-balances")).toContainText("مفيش مخزون لسه.");
