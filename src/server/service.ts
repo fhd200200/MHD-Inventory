@@ -3,6 +3,7 @@ import type { Database, Filter, Model, Transaction } from "@nocobase/database";
 import { z } from "zod";
 import { type Actor, requireVisibleRecord } from "./access";
 import { ACTIONS, checkDate, InventoryError, type Action } from "./engine";
+import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
 import { loadDocument, perLine, profileConfig, validateProfile, type Profile } from "./profiles";
@@ -90,10 +91,22 @@ const today = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
+/** A Post or Cancel inside a transaction that is already open (a workflow's). */
+export interface RunOptions {
+  transaction?: Transaction;
+  /** Executions of the workflows that led here, passed on to the event. */
+  stack?: Array<string | number>;
+}
+
 /** Posting documents through their profiles, and the plugin's settings. */
 export class InventoryService {
   /** Called after a profile is saved or deleted (the lock guards reload). */
   onProfilesChanged: () => void = () => undefined;
+  /**
+   * Raises the "Inventory event" of a Post or Cancel, inside its transaction: a
+   * synchronous workflow that fails there undoes the whole posting.
+   */
+  emit: EventSink = async () => undefined;
 
   constructor(
     private readonly db: Database,
@@ -103,9 +116,9 @@ export class InventoryService {
   // ---- Documents -------------------------------------------------------------
 
   /** Posts a document: checks, ledger moves, write-back and status, in one transaction. */
-  post(actor: Actor, values: unknown): Promise<PostingResult> {
+  post(actor: Actor, values: unknown, options: RunOptions = {}): Promise<PostingResult> {
     const input = parse(docInput, values);
-    return this.ledger.run(async (transaction) => {
+    return this.within(options, async (transaction) => {
       const { profile, action } = await this.profile(input.collection, transaction);
       await requireVisibleRecord(
         actor,
@@ -144,14 +157,23 @@ export class InventoryService {
       }
       await this.writeBack(profile, action, doc, result, transaction);
       await this.setStatus(profile, doc.key, config.statuses.posted, actor, transaction);
+      const event = eventOf(result, {
+        sourceCollection: profile.collectionName,
+        sourceId: doc.key,
+        postingDate,
+        documentDate: doc.documentDate ?? null,
+        reason: null,
+        userId: actor.userId,
+      });
+      await this.emit(event, { transaction, stack: options.stack });
       return result;
     });
   }
 
   /** Cancels a posted document with reversing moves. */
-  cancel(actor: Actor, values: unknown): Promise<PostingResult> {
+  cancel(actor: Actor, values: unknown, options: RunOptions = {}): Promise<PostingResult> {
     const input = parse(docInput, values);
-    return this.ledger.run(async (transaction) => {
+    return this.within(options, async (transaction) => {
       const { profile } = await this.profile(input.collection, transaction, { any: true });
       await requireVisibleRecord(
         actor,
@@ -170,14 +192,25 @@ export class InventoryService {
           { status: doc.status },
         );
       }
+      const postingDate = input.postingDate ?? today();
+      const reason = input.reason ?? null;
       const result = await this.ledger.cancelIn(transaction, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
-        postingDate: input.postingDate ?? today(),
-        reason: input.reason ?? null,
+        postingDate,
+        reason,
         userId: actor.userId,
       });
       await this.setStatus(profile, doc.key, config.statuses.cancelled, actor, transaction);
+      const event = eventOf(result, {
+        sourceCollection: profile.collectionName,
+        sourceId: doc.key,
+        postingDate,
+        documentDate: null,
+        reason,
+        userId: actor.userId,
+      });
+      await this.emit(event, { transaction, stack: options.stack });
       return result;
     });
   }
@@ -221,6 +254,15 @@ export class InventoryService {
     } finally {
       await transaction.rollback();
     }
+  }
+
+  /**
+   * Runs a Post or Cancel in its own transaction (retried on deadlocks), or inside
+   * the caller's under a savepoint, so a refusal leaves the caller's usable.
+   */
+  private within<T>(options: RunOptions, work: (t: Transaction) => Promise<T>): Promise<T> {
+    if (!options.transaction) return this.ledger.run(work);
+    return this.db.sequelize.transaction({ transaction: options.transaction }, work);
   }
 
   private async profile(

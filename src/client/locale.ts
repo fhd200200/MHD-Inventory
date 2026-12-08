@@ -133,6 +133,41 @@ export const AR: Record<string, string> = {
   "Write the value to": "اكتب القيمة في",
   Yes: "نعم",
   "You do not have permission to do this.": "معندكش صلاحية تعمل ده.",
+  "Inventory event": "حدث مخزني",
+  "Runs when a document is posted or its posting is cancelled, with the stock moves and their cost.":
+    "بيشتغل لما مستند يترحّل أو ترحيله يتلغي، ومعاه حركات المخزن وتكلفتها.",
+  "Synchronous: the workflow runs inside the posting; if it fails, nothing is posted. Use it for cost entries. Asynchronous: it runs after the posting is saved.":
+    "متزامن: الـ workflow بيشتغل جوه الترحيل، ولو فشل مفيش حاجة بتترحّل. استخدمه لقيود التكلفة. غير متزامن: بيشتغل بعد ما الترحيل يتحفظ.",
+  "Trigger on": "يشتغل عند",
+  "Choose at least one event.": "اختار حدث واحد على الأقل.",
+  "Document posted": "ترحيل مستند",
+  "Posting cancelled": "إلغاء ترحيل",
+  Documents: "المستندات",
+  "Leave empty for all documents.": "سيبه فاضي لكل المستندات.",
+  "Leave empty for all types.": "سيبه فاضي لكل الأنواع.",
+  "Only transaction types that affect cost": "أنواع الحركات اللي بتأثر على التكلفة بس",
+  "Inventory: Post document": "المخزن: ترحيل مستند",
+  "Posts a document, or cancels its posting, as a given user. In a synchronous workflow it is part of the same transaction.":
+    "بيرحّل مستند أو يلغي ترحيله باسم مستخدم معيّن. في الـ workflow المتزامن بيبقى جزء من نفس العملية.",
+  "Document ID": "رقم المستند",
+  "Act as user": "باسم المستخدم",
+  "The node posts as this user, and only if their roles allow it. Usually the user who started the workflow.":
+    "العقدة بترحّل باسم المستخدم ده، ولو أدواره بتسمح بس. غالبًا المستخدم اللي شغّل الـ workflow.",
+  "User ID": "رقم المستخدم",
+  "Leave empty for the document's date (cancel: today).":
+    "سيبه فاضي لتاريخ المستند (الإلغاء: النهارده).",
+  "Cancel reason": "سبب الإلغاء",
+  "Event (post or cancel)": "الحدث (ترحيل أو إلغاء)",
+  "Posting ID": "رقم الترحيل",
+  "Cancelled posting ID": "رقم الترحيل الملغي",
+  "Affects cost": "بيأثر على التكلفة",
+  "Document date": "تاريخ المستند",
+  Moves: "الحركات",
+  "Move ID": "رقم الحركة",
+  "Line ID": "رقم السطر",
+  Variance: "الفرق",
+  'The workflow "{{title}}" failed, so nothing was posted.':
+    'الـ workflow "{{title}}" فشل، فمفيش حاجة اترحّلت.',
 };
 
 export function registerLocale(i18n: {
