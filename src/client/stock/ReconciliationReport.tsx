@@ -6,6 +6,7 @@ import type { ApiError, CostCheckRow, InventoryApi, Reconciliation, StockCheckRo
 import { amount, money } from "../documents/MovesTable";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
+import { toCsv } from "./csv";
 import { LedgerTable } from "./LedgerTable";
 
 type T = (key: string, options?: Record<string, unknown>) => string;
@@ -14,13 +15,6 @@ const dims = (d: Record<string, string>) =>
   Object.entries(d ?? {})
     .map(([k, v]) => `${k}: ${v}`)
     .join(", ");
-
-/** One CSV cell; a leading = + - @ is quoted as text so a spreadsheet does not run it. */
-function cell(value: unknown): string {
-  let text = value === null || value === undefined ? "" : String(value);
-  if (/^[=+@]/.test(text) || (/^-/.test(text) && !/^-\d+(\.\d+)?$/.test(text))) text = `'${text}`;
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
 
 /** The report as a CSV file that Excel opens (UTF-8 with a byte order mark, for Arabic). */
 export function reportCsv(t: T, report: Reconciliation): string {
@@ -79,7 +73,7 @@ export function reportCsv(t: T, report: Reconciliation): string {
       ]),
     );
   }
-  return `\uFEFF${lines.map((l) => l.map(cell).join(",")).join("\r\n")}\r\n`;
+  return toCsv(lines);
 }
 
 function download(name: string, text: string) {
