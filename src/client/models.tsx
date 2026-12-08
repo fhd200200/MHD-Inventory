@@ -315,12 +315,6 @@ async function documentOfLinesBlock(ctx: FlowModelContext): Promise<string | nul
   return info ? collection : null;
 }
 
-/** Keeps every "Available" column fresh after a Post or Cancel anywhere on the page. */
-function onChanged(store: AvailabilityStore) {
-  window.addEventListener(CHANGED_EVENT, () => store.reload());
-  return store;
-}
-
 /**
  * Column for a table of a document's lines (an association block, such as the lines
  * in a document's popup): the stock each saved line can take, from the saved document.
@@ -330,8 +324,9 @@ export class AvailableStockColumnModel extends TableCustomColumnModel {
 
   private storeOf(): AvailabilityStore {
     const self = this as unknown as ColumnModel;
-    this.store ??= onChanged(
-      new AvailabilityStore(new InventoryApi(self.context.api as unknown as RequestClient), () => {
+    this.store ??= new AvailabilityStore(
+      new InventoryApi(self.context.api as unknown as RequestClient),
+      () => {
         const resource = self.context.blockModel?.resource;
         const name = resource?.getResourceName?.() ?? "";
         const sourceId = resource?.getSourceId?.();
@@ -341,7 +336,9 @@ export class AvailableStockColumnModel extends TableCustomColumnModel {
             : null;
         // The lines on the page: a line added, changed or removed asks again.
         return { query, stamp: resource?.getData?.() };
-      }),
+      },
+      // Fresh after a Post or Cancel anywhere on the page, while the column is shown.
+      CHANGED_EVENT,
     );
     return this.store;
   }
@@ -381,13 +378,16 @@ export class AvailableStockSubTableColumnModel extends SubTableColumnModel {
 
   private storeOf(): AvailabilityStore {
     const self = this as unknown as ColumnModel;
-    this.store ??= onChanged(
-      new AvailabilityStore(new InventoryApi(self.context.api as unknown as RequestClient), () => {
+    this.store ??= new AvailabilityStore(
+      new InventoryApi(self.context.api as unknown as RequestClient),
+      () => {
         const block = self.context.blockModel;
         const collection = block?.collection?.name;
         const values = block?.form?.getFieldsValue?.(true);
         return { query: collection && values ? { collection, values } : null };
-      }),
+      },
+      // Fresh after a Post or Cancel anywhere on the page, while the column is shown.
+      CHANGED_EVENT,
     );
     return this.store;
   }

@@ -26,7 +26,7 @@ export function AvailableCell(props: {
   if (!line.short) return <span data-testid="mhd-inv-available">{available}</span>;
   return (
     <Tooltip
-      title={t("The document needs {{needed}}; {{available}} available.", {
+      title={t("This line needs {{needed}}; {{available}} available.", {
         needed: amount(line.needed ?? ""),
         available,
       })}

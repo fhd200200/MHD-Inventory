@@ -204,8 +204,8 @@ export const AR: Record<string, string> = {
   "Not posted": "مش مترحّل",
   Available: "المتاح",
   "Available stock": "الرصيد المتاح",
-  "The document needs {{needed}}; {{available}} available.":
-    "المستند محتاج {{needed}}، والمتاح {{available}}.",
+  "This line needs {{needed}}; {{available}} available.":
+    "السطر ده محتاج {{needed}}، والمتاح {{available}}.",
   Difference: "الفرق",
   "Document key": "رقم المستند",
   "Stock value": "قيمة المخزن",

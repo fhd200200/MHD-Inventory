@@ -818,20 +818,22 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   }
   // A quantity reaches the form when its box loses focus.
   await drawer.locator(".ant-form-item", { hasText: "Code" }).first().locator("label").click();
-  // The opening put 40 t of rebar and 200 bags of cement in the Site store: the two rebar
-  // lines take 45 together, so both are red.
+  // The opening put 40 t of rebar and 200 bags of cement in the Site store. Each line sees
+  // what the lines above it left, as a Post applies them: the first rebar line takes 30 of
+  // 40, and the second needs 15 of the 10 left, so it is red.
   const short = lines().getByTestId("mhd-inv-available-short");
-  await expect(short).toHaveText(["40", "40"]);
-  await expect(lines().getByTestId("mhd-inv-available")).toHaveText(["200"]);
+  const plain = lines().getByTestId("mhd-inv-available");
+  await expect(short).toHaveText(["10"]);
+  await expect(plain).toHaveText(["40", "200"]);
   await short.first().hover();
   await expect(page.locator(".ant-tooltip:visible")).toContainText(
-    "The document needs 45; 40 available.",
+    "This line needs 15; 10 available.",
   );
   await docShot(page, "available-form");
   await warehouse("Yard");
   await expect(short).toHaveText(["0", "0", "0"]);
   await warehouse("Site store");
-  await expect(short).toHaveText(["40", "40"]);
+  await expect(short).toHaveText(["10"]);
   await drawer.getByRole("button", { name: "Submit" }).first().click();
   await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
 
@@ -861,10 +863,10 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   for (const c of [/^Item$/, /^Quantity$/, /^Available stock$/]) {
     await addFrom(page, lineColumns, c);
   }
-  await expect(drawer.getByTestId("mhd-inv-available-short")).toHaveText(["40", "40"]);
-  await expect(drawer.getByTestId("mhd-inv-available")).toHaveText(["200"]);
+  await expect(drawer.getByTestId("mhd-inv-available-short")).toHaveText(["10"]);
+  await expect(drawer.getByTestId("mhd-inv-available")).toHaveText(["40", "200"]);
   await openPage(page, issuesUrl, "Issues", false);
   await row(page, "ISS-1").getByRole("button", { name: "View" }).click();
-  await expect(page.getByTestId("mhd-inv-available-short")).toHaveText(["40", "40"]);
+  await expect(page.getByTestId("mhd-inv-available-short")).toHaveText(["10"]);
   await docShot(page, "available-lines");
 });

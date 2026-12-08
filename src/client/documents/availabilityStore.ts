@@ -37,19 +37,29 @@ export class AvailabilityStore {
     private readonly api: InventoryApi,
     /** The query as things are now, and anything that should trigger a new request. */
     private readonly current: () => { query: AvailabilityQuery | null; stamp?: unknown },
+    /** A window event after which to ask again even if nothing changed (a Post or Cancel). */
+    private readonly reloadOn?: string,
   ) {}
+
+  private onReload = () => this.reload();
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     if (this.listeners.size === 1) {
       this.check();
       this.watch = setInterval(() => this.check(), WATCH_MS);
+      if (this.reloadOn && typeof window !== "undefined") {
+        window.addEventListener(this.reloadOn, this.onReload);
+      }
     }
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) {
         clearInterval(this.watch);
         clearTimeout(this.debounce);
+        if (this.reloadOn && typeof window !== "undefined") {
+          window.removeEventListener(this.reloadOn, this.onReload);
+        }
         this.signature = "";
       }
     };

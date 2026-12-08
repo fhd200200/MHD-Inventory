@@ -7,7 +7,7 @@ const result = (available: string): Availability => ({
   lines: [{ index: 0, lineId: null, available, needed: "1", short: false }],
 });
 
-function setup() {
+function setup(reloadOn?: string) {
   let query: AvailabilityQuery | null = { collection: "issues", values: { lines: [] } };
   const calls: AvailabilityQuery[] = [];
   const answers: Array<(r: Availability) => void> = [];
@@ -17,7 +17,7 @@ function setup() {
       return new Promise<Availability>((resolve) => answers.push(resolve));
     },
   } as unknown as InventoryApi;
-  const store = new AvailabilityStore(api, () => ({ query }));
+  const store = new AvailabilityStore(api, () => ({ query }), reloadOn);
   return {
     store,
     calls,
@@ -98,5 +98,26 @@ describe("AvailabilityStore", () => {
     setQuery({ collection: "issues", values: { lines: [{ quantity: 3 }] } });
     await vi.advanceTimersByTimeAsync(5000);
     expect(calls).toHaveLength(0);
+  });
+
+  it("asks again after a Post or Cancel only while a cell is shown", async () => {
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    try {
+      const { store, calls } = setup("mhd-inventory:changed");
+      const unsubscribe = store.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(300);
+      expect(calls).toHaveLength(1);
+      events.dispatchEvent(new Event("mhd-inventory:changed"));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(calls).toHaveLength(2);
+      unsubscribe();
+      // A column that is gone no longer listens, and is no longer kept in memory by the page.
+      events.dispatchEvent(new Event("mhd-inventory:changed"));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(calls).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

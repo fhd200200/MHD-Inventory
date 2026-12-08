@@ -137,25 +137,28 @@ user must be able to view it) or `values` (a form's values, saved or not, with t
 lines field as an array; a many-to-one field may be the chosen record, `{ id, ... }`).
 At most 1000 lines are read from `values`.
 
-The lines are read through the profile's mapping, as a Post reads them. For each line,
-in order:
+The lines are read through the profile's mapping, as a Post reads them, and taken in
+order, as a Post applies them: each line sees the stock that the lines before it left or
+brought in (a transfer into its warehouse, a receipt, a positive adjustment). For each
+line:
 
-| Field       | Meaning                                                                                      |
-| ----------- | -------------------------------------------------------------------------------------------- |
-| `index`     | Position of the line (0 first)                                                               |
-| `lineId`    | The line's key once saved, else `null`                                                       |
-| `available` | Stock of its item in its warehouse (and dimensions), in the line's unit; `null` without both |
-| `needed`    | What the whole document takes of that item there, in the line's unit (lines are added up)    |
-| `short`     | The document takes more than the stock, in a warehouse that does not allow negative stock    |
+| Field       | Meaning                                                                                                         |
+| ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `index`     | Position of the line (0 first)                                                                                  |
+| `lineId`    | The line's key once saved, else `null`                                                                          |
+| `available` | Stock of its item in its warehouse (and dimensions) left for this line, in the line's unit; `null` without both |
+| `needed`    | What this line takes out, in the line's unit                                                                    |
+| `short`     | The line takes more than is left for it, in a warehouse that does not allow negative stock                      |
 
 Receipts take nothing, so they are never short; a negative adjustment takes its
-quantity. A posted or cancelled document returns `{ open: false, lines: [] }`: its moves
+quantity. In a warehouse without negative stock, a line after a short one sees no less
+than zero. A posted or cancelled document returns `{ open: false, lines: [] }`: its moves
 are in the ledger. "Available" is the stock on hand; there are no reservations yet.
 
 In the UI, the **Available stock** column shows it: in a sub-table of lines in a
 document's form (while the lines are typed, before saving), and in a table of a
 document's lines (its association block, such as in the document's popup). The number
-is red when the line is short, with what the document needs in a tooltip.
+is red when the line is short, with what the line needs in a tooltip.
 
 ## Opening balances
 

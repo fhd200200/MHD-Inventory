@@ -79,17 +79,32 @@ function stockKeyOf(line: LineInput): StockKey | null {
   }
 }
 
-/** How much stock a line takes out, in base units (0 for receipts and unfinished lines). */
-function outgoing(action: Action, line: LineInput): bigint {
+/**
+ * What a line takes out of its balance and puts into it, in base units, and the
+ * balance a transfer puts its quantity into. Unfinished quantities count as nothing.
+ */
+function flowOf(
+  action: Action,
+  line: LineInput,
+): { out: bigint; in: bigint; into: StockKey | null } {
   let qty: bigint;
   try {
     qty = parseAmount(line.qty, QTY_SCALE);
   } catch {
-    return 0n;
+    return { out: 0n, in: 0n, into: null };
   }
-  if (action === "issue" || action === "transfer") return qty > 0n ? qty : 0n;
-  if (action === "adjust") return qty < 0n ? -qty : 0n;
-  return 0n;
+  const plus = qty > 0n ? qty : 0n;
+  const minus = qty < 0n ? -qty : 0n;
+  if (action === "receive") return { out: 0n, in: plus, into: null };
+  if (action === "issue") return { out: plus, in: 0n, into: null };
+  if (action === "adjust") return { out: minus, in: plus, into: null };
+  const from = stockKeyOf(line);
+  const to = line.toWarehouse;
+  const into =
+    from && plus > 0n && (typeof to === "string" || typeof to === "number") && String(to) !== ""
+      ? { ...from, warehouse: String(to) }
+      : null;
+  return { out: plus, in: 0n, into };
 }
 
 /** A short fingerprint of a plan as the user sees it: date, moves, costs, values, stock after. */
@@ -493,10 +508,11 @@ export class InventoryService {
         lineId: line.lineId || null,
         factor,
         key: stockKeyOf(line),
-        out: outgoing(action, line),
+        ...flowOf(action, line),
       }));
-      const keys = lines.flatMap((l) => (l.key ? [l.key] : []));
-      const stock = new Map<string, bigint>();
+      // Every balance the lines touch: where they take from, and where transfers put.
+      const keys = lines.flatMap((l) => [l.key, l.into].filter((k): k is StockKey => !!k));
+      const running = new Map<string, bigint>();
       if (keys.length) {
         const rows = await this.db.getModel("mhdInvBalances").findAll({
           attributes: ["item", "warehouse", "dimKey", "qty"],
@@ -508,7 +524,7 @@ export class InventoryService {
         });
         for (const row of rows) {
           const b = plain(row);
-          stock.set(
+          running.set(
             keyString({
               item: String(b.item),
               warehouse: String(b.warehouse),
@@ -518,25 +534,28 @@ export class InventoryService {
           );
         }
       }
-      const needed = new Map<string, bigint>();
-      for (const l of lines) {
-        if (l.key) needed.set(keyString(l.key), (needed.get(keyString(l.key)) ?? 0n) + l.out);
-      }
       const rules = await loadRules(this.db, transaction);
+      const add = (key: StockKey, qty: bigint) =>
+        running.set(keyString(key), (running.get(keyString(key)) ?? 0n) + qty);
+      // In order, as a Post applies them: a line can take what earlier lines left or
+      // brought (a transfer into the warehouse it takes from).
       return {
         open: true,
         lines: lines.map((l) => {
           if (!l.key) return { index: l.index, lineId: l.lineId, available: null, short: false };
-          const k = keyString(l.key);
-          const onHand = stock.get(k) ?? 0n;
-          const total = needed.get(k) ?? 0n;
+          const negative = rules.warehouse(l.key.warehouse).allowNegative;
+          const before = running.get(keyString(l.key)) ?? 0n;
+          // Without negative stock, below zero only follows a line that is short already.
+          const available = before < 0n && !negative ? 0n : before;
+          add(l.key, l.in - l.out);
+          if (l.into) add(l.into, l.out);
           return {
             index: l.index,
             lineId: l.lineId,
             /** In the line's unit, like its quantity. */
-            available: inLineUnit(onHand, l.factor),
-            needed: inLineUnit(total, l.factor),
-            short: l.out > 0n && total > onHand && !rules.warehouse(l.key.warehouse).allowNegative,
+            available: inLineUnit(available, l.factor),
+            needed: inLineUnit(l.out, l.factor),
+            short: l.out > available && !negative,
           };
         }),
       };

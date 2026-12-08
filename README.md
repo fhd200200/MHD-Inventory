@@ -19,8 +19,8 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    and **Cancel posting**. In the record popup, add the block **Stock moves of this
    document**. On any page, add the block **Stock balances**. In a document's form,
    add the column **Available stock** to its lines (a sub-table): it shows the stock of
-   each line's item in its warehouse while the lines are typed, red when the document
-   takes more than there is. The same column works in a table of a document's lines.
+   each line's item in its warehouse while the lines are typed, after the lines above it,
+   red when a line takes more than is left. The same column works in a table of a document's lines.
 4. Give roles the permissions they need: `pm.mhd-inventory.post`, `.cancel`, `.view`
    or `.configure` (Users & Permissions > a role > System settings / plugin permissions).
 

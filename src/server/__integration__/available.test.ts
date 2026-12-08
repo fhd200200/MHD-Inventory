@@ -56,7 +56,7 @@ beforeAll(async () => {
   await collection("items", [field("name", "string")]);
   await collection("warehouses", [field("name", "string")]);
   await collection("projects", [field("name", "string")]);
-  for (const doc of ["receipts", "issues"]) {
+  for (const doc of ["receipts", "issues", "transfers", "adjustments"]) {
     await collection(doc, [
       field("status", "string"),
       field("doc_date", "dateOnly"),
@@ -66,6 +66,9 @@ beforeAll(async () => {
     await collection(`${doc}_lines`, [
       m2o("item", "items"),
       m2o("doc", doc),
+      // Transfers name both warehouses on the line.
+      m2o("from", "warehouses"),
+      m2o("to", "warehouses"),
       field("quantity", "decimal", { precision: 20, scale: 4 }),
       // Base units (kg) in one line unit: 1000 for a line in tonnes.
       field("factor", "decimal", { precision: 20, scale: 6 }),
@@ -102,7 +105,10 @@ beforeAll(async () => {
   for (const [name, type] of [
     ["receipts", "RCV-PO"],
     ["issues", "ISS-PRJ"],
+    ["transfers", "TRF"],
+    ["adjustments", "ADJ"],
   ] as const) {
+    const transfer = type === "TRF";
     const saved = await call(root, "saveProfile", {
       collectionName: name,
       title: name,
@@ -114,10 +120,11 @@ beforeAll(async () => {
         postingDateField: "doc_date",
         line: {
           item: "item",
-          warehouse: "doc.warehouse",
+          warehouse: transfer ? "from" : "doc.warehouse",
+          ...(transfer ? { toWarehouse: "to" } : {}),
           qty: "quantity",
           factor: "factor",
-          unitCost: "unit_cost",
+          ...(transfer ? {} : { unitCost: "unit_cost" }),
         },
         dimensions: { project: "doc.project" },
       },
@@ -203,7 +210,7 @@ describe("Available stock of a document's lines", () => {
     });
   });
 
-  it("adds up the lines of the same item, as a Post does", async () => {
+  it("gives each line what the lines before it left, as a Post does", async () => {
     const res = await call(viewer, "available", {
       collection: "issues",
       values: form([
@@ -213,8 +220,8 @@ describe("Available stock of a document's lines", () => {
       ]),
     });
     expect((res.data as Result).lines).toEqual([
-      { index: 0, lineId: null, available: "100.0000", needed: "110.0000", short: true },
-      { index: 1, lineId: null, available: "100.0000", needed: "110.0000", short: true },
+      { index: 0, lineId: null, available: "100.0000", needed: "60.0000", short: false },
+      { index: 1, lineId: null, available: "40.0000", needed: "50.0000", short: true },
       { index: 2, lineId: null, available: "5000.0000", needed: "4000.0000", short: false },
     ]);
   });
@@ -267,6 +274,47 @@ describe("Available stock of a document's lines", () => {
     }
   });
 
+  it("counts stock that an earlier line brings in", async () => {
+    const lines = (...more: object[]) => [
+      { item: { id: CEMENT }, from: { id: MAIN }, to: { id: SITE }, quantity: "30" },
+      ...more,
+    ];
+    const res = await call(viewer, "available", {
+      collection: "transfers",
+      values: form(
+        lines(
+          // Back from the site: only there because the first line took it there.
+          { item: { id: CEMENT }, from: { id: SITE }, to: { id: MAIN }, quantity: "20" },
+          { item: { id: CEMENT }, from: { id: SITE }, to: { id: MAIN }, quantity: "20" },
+          // Main has 70 + 20 again.
+          { item: { id: CEMENT }, from: { id: MAIN }, to: { id: SITE }, quantity: "90" },
+        ),
+      ),
+    });
+    expect(res.error).toBeUndefined();
+    expect((res.data as Result).lines).toEqual([
+      { index: 0, lineId: null, available: "100.0000", needed: "30.0000", short: false },
+      { index: 1, lineId: null, available: "30.0000", needed: "20.0000", short: false },
+      { index: 2, lineId: null, available: "10.0000", needed: "20.0000", short: true },
+      { index: 3, lineId: null, available: "110.0000", needed: "90.0000", short: false },
+    ]);
+    // A negative adjustment takes out, a positive one brings in.
+    const adjusted = await call(viewer, "available", {
+      collection: "adjustments",
+      values: form([
+        { item: { id: CEMENT }, quantity: "-120" },
+        { item: { id: CEMENT }, quantity: "50" },
+        { item: { id: CEMENT }, quantity: "-120" },
+      ]),
+    });
+    expect((adjusted.data as Result).lines).toEqual([
+      { index: 0, lineId: null, available: "100.0000", needed: "120.0000", short: true },
+      // The first line took more than there was: nothing is left, not less than nothing.
+      { index: 1, lineId: null, available: "0.0000", needed: "0.0000", short: false },
+      { index: 2, lineId: null, available: "30.0000", needed: "120.0000", short: true },
+    ]);
+  });
+
   it("reads a saved draft by its lines, and nothing once it is posted", async () => {
     const id = await draft("issues", { warehouse: MAIN, project: TOWER }, [
       { item: CEMENT, quantity: "40" },
@@ -280,8 +328,8 @@ describe("Available stock of a document's lines", () => {
     expect(saved.data as Result).toEqual({
       open: true,
       lines: [
-        { index: 0, lineId: lineIds[0], available: "100.0000", needed: "110.0000", short: true },
-        { index: 1, lineId: lineIds[1], available: "100.0000", needed: "110.0000", short: true },
+        { index: 0, lineId: lineIds[0], available: "100.0000", needed: "40.0000", short: false },
+        { index: 1, lineId: lineIds[1], available: "60.0000", needed: "70.0000", short: true },
       ],
     });
     await app.db.getRepository("issues_lines").update({
