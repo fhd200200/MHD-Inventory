@@ -1,5 +1,5 @@
 import type { Database, Filter, Model } from "@nocobase/database";
-import { Op, fn, col } from "sequelize";
+import { Op, Transaction, fn, col } from "sequelize";
 import { z } from "zod";
 import { type Actor, scopeOf } from "./access";
 import { checkDate, format, InventoryError, parse, QTY_SCALE, VALUE_SCALE } from "./engine";
@@ -198,11 +198,19 @@ export class Reconciler {
     today: string,
   ): Promise<Reconciliation> {
     const asOf = input.asOf ? checkDate(input.asOf, "As of") : today;
-    const stock = await this.stock(asOf, input.all);
-    const cost = settings.cost
-      ? await this.cost(actor, settings.cost, asOf, input.all)
-      : ({ status: "notConfigured" } as const);
-    return { asOf, stock, cost };
+    // Every read sees one snapshot of the database: a posting that commits meanwhile
+    // must not show in the balances but not in the moves (or the other way round).
+    // Plain reads take no locks, so postings are not held up.
+    return this.db.sequelize.transaction(
+      { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+      async (transaction) => {
+        const stock = await this.stock(asOf, input.all, transaction);
+        const cost = settings.cost
+          ? await this.cost(actor, settings.cost, asOf, input.all, transaction)
+          : ({ status: "notConfigured" } as const);
+        return { asOf, stock, cost };
+      },
+    );
   }
 
   private moves() {
@@ -212,7 +220,7 @@ export class Reconciler {
   }
 
   /** Sums of moves per stock key, on or before the date or after it. */
-  private async moveSums(after: boolean, asOf: string) {
+  private async moveSums(after: boolean, asOf: string, transaction: Transaction) {
     const { model, f } = this.moves();
     const rows = (await model.findAll({
       attributes: [
@@ -227,6 +235,7 @@ export class Reconciler {
       where: { postingDate: after ? { [Op.gt]: asOf } : { [Op.lte]: asOf } },
       group: [f("item"), f("warehouse"), f("dimKey")],
       raw: true,
+      transaction,
     })) as unknown as Row[];
     const map = new Map<string, Sum & { lastId: string }>();
     for (const r of rows) {
@@ -240,9 +249,13 @@ export class Reconciler {
     return map;
   }
 
-  private async stock(asOf: string, all: boolean): Promise<Reconciliation["stock"]> {
-    const before = await this.moveSums(false, asOf);
-    const after = await this.moveSums(true, asOf);
+  private async stock(
+    asOf: string,
+    all: boolean,
+    transaction: Transaction,
+  ): Promise<Reconciliation["stock"]> {
+    const before = await this.moveSums(false, asOf, transaction);
+    const after = await this.moveSums(true, asOf, transaction);
     const { model } = this.moves();
     // The running balance on the last move of each key up to the date.
     const running = new Map<string, { qty: bigint; value: bigint; dimensions: unknown }>();
@@ -252,6 +265,7 @@ export class Reconciler {
         attributes: ["item", "warehouse", "dimKey", "dimensions", "qtyAfter", "valueAfter"],
         where: { id: lastIds.slice(i, i + IN_CHUNK) },
         raw: true,
+        transaction,
       })) as unknown as Row[];
       for (const r of found) {
         running.set(keyOf(r), {
@@ -264,6 +278,7 @@ export class Reconciler {
     const balances = (await this.db.getModel("mhdInvBalances").findAll({
       attributes: ["item", "warehouse", "dimKey", "dimensions", "qty", "value"],
       raw: true,
+      transaction,
     })) as unknown as Row[];
     const balanceOf = new Map(balances.map((b) => [keyOf(b), b]));
     const keys = new Set([...before.keys(), ...balanceOf.keys()]);
@@ -319,6 +334,7 @@ export class Reconciler {
     source: CostSource,
     asOf: string,
     all: boolean,
+    transaction: Transaction,
   ): Promise<Reconciliation["cost"]> {
     if (!this.db.hasCollection(source.collection)) return { status: "notConfigured" };
     // Cost totals are cost data: shown only to who may read the cost entries.
@@ -341,6 +357,7 @@ export class Reconciler {
           where: { transactionType: types, postingDate: { [Op.lte]: asOf } },
           group: [f("sourceCollection"), f("sourceId"), f("transactionType")],
           raw: true,
+          transaction,
         })) as unknown as Row[])
       : [];
     type Doc = { type: string | null; stock: bigint; moves: number; cost: bigint; entries: number };
@@ -370,6 +387,7 @@ export class Reconciler {
                 "sourceCollection",
             ],
             raw: true,
+            transaction,
           })) as unknown as Row[]
         ).map((r) => String(r.sourceCollection))
       : [];
@@ -385,6 +403,7 @@ export class Reconciler {
               attributes: ["sourceCollection", "sourceId"],
               where: { kind: "post", sourceCollection: collections },
               raw: true,
+              transaction,
             })) as unknown as Row[]
           ).map((r) => JSON.stringify([String(r.sourceCollection), String(r.sourceId)]))
         : [],
@@ -407,6 +426,7 @@ export class Reconciler {
         filter: { $and: parts } as Filter,
         fields: [pk, source.documentCollectionField, idColumn, source.amountField],
         chunkSize: 2000,
+        transaction,
         callback: async (found: Model[]) => {
           for (const row of found) {
             const id = row.get(idColumn);

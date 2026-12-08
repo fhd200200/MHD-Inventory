@@ -441,4 +441,37 @@ describe("Reconciliation report", () => {
     r = await report(root, { asOf: "2026-12-31" });
     expect(r.cost.differences).toBe(0);
   });
+
+  it("reads one snapshot while a posting commits", async () => {
+    const receipt = await app.db.getRepository("receipts").create({
+      values: { status: "draft", warehouse_id: 1, doc_date: "2026-12-21" },
+    });
+    await app.db.getRepository("receipts_lines").create({
+      values: { item_id: 1, quantity: "10", unit_cost: "50", doc_id: receipt.get("id") },
+    });
+    // The receipt is posted, in its own transaction, between the report's reads of the
+    // moves and of the balances.
+    const balances = app.db.getModel("mhdInvBalances");
+    let fired = false;
+    balances.addHook("beforeFind", "mhdInvTestPost", async () => {
+      if (fired) return;
+      fired = true;
+      const res = await call(root, "post", {
+        collection: "receipts",
+        filterByTk: receipt.get("id"),
+      });
+      expect(res.error).toBeUndefined();
+    });
+    try {
+      const r = await report(root, { asOf: "2026-12-31" });
+      expect(fired).toBe(true);
+      expect(r.stock.differences).toBe(0);
+    } finally {
+      balances.removeHook("beforeFind", "mhdInvTestPost");
+    }
+    // The next report sees the receipt, and still everything matches.
+    const next = await report(root, { asOf: "2026-12-31", all: true });
+    expect(next.stock.differences).toBe(0);
+    expect(next.stock.rows[0]).toMatchObject({ movesQty: "84.0000", balanceQty: "84.0000" });
+  });
 });
