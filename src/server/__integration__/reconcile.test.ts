@@ -367,4 +367,37 @@ describe("Reconciliation report", () => {
     const r = await report(auditor, { asOf: "2026-12-31" });
     expect(r.cost).toMatchObject({ status: "done", scoped: true, differences: 2 });
   });
+
+  it("leaves out documents posted under a type that is not compared", async () => {
+    // The issues' profile moves to a type of its own, which is not compared.
+    expect(
+      (await call(root, "saveType", { code: "ISS-OTHER", title: "Other issue", action: "issue" }))
+        .status,
+    ).toBe(200);
+    const profile = (await call(root, "listProfiles")) as { data: Array<Record<string, unknown>> };
+    const issues = profile.data.find((p) => p.collectionName === "issues")!;
+    const save = (transactionType: string) =>
+      call(root, "saveProfile", {
+        collectionName: "issues",
+        title: issues.title,
+        transactionType,
+        config: issues.config,
+        enabled: true,
+      });
+    expect((await save("ISS-OTHER")).status).toBe(200);
+    try {
+      const other = await posted("issues", "2026-12-04", "5");
+      await cost({
+        source_collection: "issues",
+        source_id: String(other),
+        entry_type: "actual",
+        entry_date: "2026-12-04",
+        amount: "250",
+      });
+      const r = await report(root, { asOf: "2026-12-31" });
+      expect(r.cost).toMatchObject({ checked: 2, differences: 0 });
+    } finally {
+      await save("ISS-PRJ");
+    }
+  });
 });

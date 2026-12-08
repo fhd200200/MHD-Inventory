@@ -372,6 +372,25 @@ export class Reconciler {
         ).map((r) => String(r.sourceCollection))
       : [];
 
+    // Documents of those collections posted under a type that is not compared: their
+    // cost entries are left out too (a profile's type may have changed over time).
+    const postings = this.db.getModel("mhdInvPostings");
+    const skipped = new Set(
+      collections.length
+        ? (
+            (await postings.findAll({
+              attributes: ["sourceCollection", "sourceId"],
+              where: {
+                kind: "post",
+                sourceCollection: collections,
+                transactionType: { [Op.notIn]: types },
+              },
+              raw: true,
+            })) as unknown as Row[]
+          ).map((r) => JSON.stringify([String(r.sourceCollection), String(r.sourceId)]))
+        : [],
+    );
+
     // Cost per document, through the repository so the filter and the scope apply.
     if (collections.length) {
       const idColumn = costColumn(this.db, source, source.documentIdField);
@@ -393,7 +412,9 @@ export class Reconciler {
           for (const row of found) {
             const id = row.get(idColumn);
             if (id === null || id === undefined || id === "") continue;
-            const d = docOf(String(row.get(source.documentCollectionField)), String(id));
+            const collection = String(row.get(source.documentCollectionField));
+            if (skipped.has(JSON.stringify([collection, String(id)]))) continue;
+            const d = docOf(collection, String(id));
             d.cost += num(row.get(source.amountField), VALUE_SCALE);
             d.entries++;
           }
