@@ -228,9 +228,13 @@ export class InventoryService {
     transaction: Transaction,
     options: { any?: boolean } = {},
   ) {
-    const row = await this.db
-      .getRepository("mhdInvDocumentProfiles")
-      .findOne({ filter: { collectionName: collection }, transaction });
+    // A shared lock: posts run side by side, while a profile edit (which takes the
+    // exclusive lock) waits for them and sees their postings.
+    const row = await this.db.getModel("mhdInvDocumentProfiles").findOne({
+      where: { collectionName: collection },
+      transaction,
+      lock: transaction.LOCK.SHARE,
+    });
     if (!row || (!options.any && !row.get("enabled"))) {
       throw new InventoryError(
         "NO_PROFILE",
@@ -511,11 +515,24 @@ export class InventoryService {
     }
     validateProfile(this.db, input, type.get("action") as Action);
     const repo = this.db.getRepository("mhdInvDocumentProfiles");
-    const existing = await repo.findOne({ filter: { collectionName: input.collectionName } });
-    if (existing) await this.keepLockSemantics(existing, input.config);
-    const row = existing
-      ? (await repo.update({ filterByTk: existing.get("id") as never, values: input }))[0]
-      : await repo.create({ values: input });
+    const row = await this.db.sequelize.transaction(async (transaction) => {
+      // Waits for posts in progress on this collection, so their postings are counted.
+      const existing = await this.db.getModel("mhdInvDocumentProfiles").findOne({
+        where: { collectionName: input.collectionName },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (existing) await this.keepLockSemantics(existing, input.config, transaction);
+      return existing
+        ? (
+            await repo.update({
+              filterByTk: existing.get("id") as never,
+              values: input,
+              transaction,
+            })
+          )[0]
+        : await repo.create({ values: input, transaction });
+    });
     this.onProfilesChanged();
     return plain(row as never);
   }
@@ -524,7 +541,11 @@ export class InventoryService {
    * Once a collection has postings, the fields that mark its documents as posted stay
    * as they are: the guards read them to keep those documents read-only.
    */
-  private async keepLockSemantics(existing: Model, config: z.infer<typeof profileConfig>) {
+  private async keepLockSemantics(
+    existing: Model,
+    config: z.infer<typeof profileConfig>,
+    transaction: Transaction,
+  ) {
     const before = profileConfig.parse(existing.get("config"));
     const same =
       before.statusField === config.statusField &&
@@ -534,7 +555,7 @@ export class InventoryService {
     if (same) return;
     const postings = await this.db
       .getRepository("mhdInvPostings")
-      .count({ filter: { sourceCollection: String(existing.get("collectionName")) } });
+      .count({ filter: { sourceCollection: String(existing.get("collectionName")) }, transaction });
     if (postings > 0) {
       throw new InventoryError(
         "PROFILE_IN_USE",
@@ -550,22 +571,29 @@ export class InventoryService {
       z.object({ collectionName: z.string().min(1) }).strict(),
       values,
     );
-    // Posted documents of the collection stay read-only only while its profile exists.
-    const postings = await this.db
-      .getRepository("mhdInvPostings")
-      .count({ filter: { sourceCollection: collectionName } });
-    if (postings > 0) {
-      throw new InventoryError(
-        "PROFILE_IN_USE",
-        `${collectionName} has postings; disable its profile instead of deleting it.`,
-        409,
-        { postings },
-      );
-    }
-    const count = await this.db
-      .getRepository("mhdInvDocumentProfiles")
-      .destroy({ filter: { collectionName } });
-    if (!count) throw new InventoryError("NO_PROFILE", `${collectionName} has no profile.`, 404);
+    await this.db.sequelize.transaction(async (transaction) => {
+      // Waits for posts in progress on this collection, so their postings are counted.
+      const existing = await this.db.getModel("mhdInvDocumentProfiles").findOne({
+        where: { collectionName },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!existing)
+        throw new InventoryError("NO_PROFILE", `${collectionName} has no profile.`, 404);
+      // Posted documents of the collection stay read-only only while its profile exists.
+      const postings = await this.db
+        .getRepository("mhdInvPostings")
+        .count({ filter: { sourceCollection: collectionName }, transaction });
+      if (postings > 0) {
+        throw new InventoryError(
+          "PROFILE_IN_USE",
+          `${collectionName} has postings; disable its profile instead of deleting it.`,
+          409,
+          { postings },
+        );
+      }
+      await existing.destroy({ transaction });
+    });
     this.onProfilesChanged();
     return { deleted: collectionName };
   }

@@ -757,4 +757,68 @@ describe("review fixes", () => {
       );
     expect(refused).toBe("DOCUMENT_POSTED");
   });
+
+  it("makes a profile edit wait for a post in progress, then refuses it", async () => {
+    await collection("slips", [field("status", "string"), m2o("warehouse", "warehouses")]);
+    await collection("slips_lines", [
+      m2o("item", "items"),
+      field("slip_id", "bigInt"),
+      field("quantity", "decimal", { precision: 20, scale: 4 }),
+      field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    ]);
+    await app.db.getRepository("collections.fields", "slips").create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: "slips_lines",
+        foreignKey: "slip_id",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    const line = {
+      item: "item",
+      warehouse: "doc.warehouse",
+      qty: "quantity",
+      unitCost: "unit_cost",
+    };
+    const profile = (posted: string) => ({
+      collectionName: "slips",
+      title: "Slips",
+      transactionType: "RCV-PO",
+      config: {
+        ...config({
+          postingDateField: null,
+          statuses: { draft: "draft", posted, cancelled: "cancelled" },
+        }),
+        line,
+      },
+    });
+    expect((await call(root, "saveProfile", profile("posted"))).status).toBe(200);
+
+    // A post in progress: it holds the profile's shared lock and has written its
+    // posting row, but has not committed yet.
+    const transaction = await app.db.sequelize.transaction();
+    await app.db.getModel("mhdInvDocumentProfiles").findOne({
+      where: { collectionName: "slips" },
+      transaction,
+      lock: transaction.LOCK.SHARE,
+    });
+    await app.db.getModel("mhdInvPostings").create(
+      {
+        kind: "post",
+        sourceCollection: "slips",
+        sourceId: "1",
+        transactionType: "RCV-PO",
+        action: "receive",
+        postingDate: "2026-12-14",
+      },
+      { transaction },
+    );
+    const edit = call(root, "saveProfile", profile("done"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await transaction.commit();
+    const res = await edit;
+    expect([res.status, res.error?.code]).toEqual([409, "PROFILE_IN_USE"]);
+  });
 });
