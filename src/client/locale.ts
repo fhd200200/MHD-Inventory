@@ -232,6 +232,13 @@ export const AR: Record<string, string> = {
   "Same sign": "نفس الإشارة",
   "Turn off the cost check?": "توقف مقارنة التكاليف؟",
   "Turn off": "إيقاف",
+  "Opening balance": "رصيد افتتاحي",
+  "Stock from before the system: only as the first move of an item in a warehouse, with a unit cost above zero.":
+    "مخزون من قبل السيستم: بيتعمل بس كأول حركة للصنف في المخزن، وبتكلفة وحدة أكبر من صفر.",
+  "Line {{line}}: the item already has stock moves in this warehouse. An opening balance must be its first move.":
+    "سطر {{line}}: الصنف عليه حركات قبل كده في المخزن ده. الرصيد الافتتاحي لازم يكون أول حركة ليه.",
+  "Line {{line}}: an opening balance needs a unit cost above zero.":
+    "سطر {{line}}: الرصيد الافتتاحي محتاج تكلفة وحدة أكبر من صفر.",
 };
 
 export function registerLocale(i18n: {

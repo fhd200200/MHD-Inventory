@@ -129,6 +129,8 @@ export class Ledger {
     const request = { action: type.action, postingDate, lines: input.lines };
     const balances = await this.lock(keysOf(request), transaction);
     const plan = planPosting(request, lookup(balances), await this.rules(transaction));
+    // After the locks: no other posting on these items can slip in before the check.
+    if (type.opening) await this.checkOpening(input.lines, postingDate, transaction);
     const moves = await this.write(
       plan,
       posting,
@@ -221,6 +223,7 @@ export class Ledger {
       const request = { action: type.action, postingDate: input.postingDate, lines: input.lines };
       const balances = await this.read(keysOf(request), transaction);
       const plan = planPosting(request, lookup(balances), await this.rules(transaction));
+      if (type.opening) await this.checkOpening(input.lines, input.postingDate, transaction);
       return {
         postingId: "",
         kind: "post",
@@ -267,7 +270,63 @@ export class Ledger {
       code: String(type.code),
       action: type.action as Action,
       affectsCost: Boolean(type.affectsCost),
+      opening: Boolean(type.opening),
     };
+  }
+
+  /**
+   * An opening balance brings stock from before the system: every line has a unit cost
+   * above zero (a zero would spoil the average cost after it), and it is the first move
+   * of its item in the warehouse, so it cannot be entered twice. Moves of a cancelled
+   * posting do not count, so a wrong opening can be cancelled and posted again.
+   */
+  private async checkOpening(lines: LineInput[], postingDate: string, transaction: Transaction) {
+    const keys = lines.map((line, index) => {
+      const label = `Line ${index + 1}`;
+      if (costOf(line.unitCost) <= 0n) {
+        throw new InventoryError(
+          "OPENING_COST_MISSING",
+          `${label}: an opening balance needs a unit cost above zero.`,
+          400,
+          { line: index + 1 },
+        );
+      }
+      const [key] = keysOf({ action: "receive", postingDate, lines: [line] });
+      if (!key) throw new InventoryError("INVALID_INPUT", `${label}: item or warehouse missing.`);
+      return key;
+    });
+    const items = [...new Set(keys.map((k) => k.item))];
+    const warehouses = [...new Set(keys.map((k) => k.warehouse))];
+    const wanted = new Set(keys.map(keyString));
+    const moves = (
+      await this.db.getModel("mhdInvMoves").findAll({
+        attributes: ["postingId", "item", "warehouse", "dimKey"],
+        where: { item: items, warehouse: warehouses, reversalOfId: null },
+        transaction,
+      })
+    )
+      .map(get)
+      .filter((m) => wanted.has(keyString(m as unknown as StockKey)));
+    if (!moves.length) return;
+    const ids = [...new Set(moves.map((m) => String(m.postingId)))];
+    const cancelled = new Set(
+      (
+        await this.db.getModel("mhdInvPostings").findAll({
+          attributes: ["cancelsId"],
+          where: { kind: "cancel", cancelsId: ids },
+          transaction,
+        })
+      ).map((r) => String(get(r).cancelsId)),
+    );
+    const active = moves.find((m) => !cancelled.has(String(m.postingId)));
+    if (!active) return;
+    const index = keys.findIndex((k) => keyString(k) === keyString(active as unknown as StockKey));
+    throw new InventoryError(
+      "OPENING_NOT_FIRST",
+      `Line ${index + 1}: the item already has stock moves in this warehouse; an opening balance must come first.`,
+      409,
+      { line: index + 1, item: String(active.item), warehouse: String(active.warehouse) },
+    );
   }
 
   /** Writes the posting row; its unique key refuses a second post or cancel. */
@@ -419,6 +478,16 @@ const typeResult = (type: { code: string; action: Action; affectsCost: boolean }
   action: type.action,
   affectsCost: type.affectsCost,
 });
+
+/** A line's unit cost, or 0 when it is missing or not a number. */
+function costOf(value: unknown): bigint {
+  if (typeof value !== "string" && typeof value !== "number") return 0n;
+  try {
+    return parse(value, COST_SCALE);
+  } catch {
+    return 0n;
+  }
+}
 
 const lookup = (balances: Map<string, Balance>) => (key: StockKey) =>
   balances.get(keyString(key)) ?? EMPTY;

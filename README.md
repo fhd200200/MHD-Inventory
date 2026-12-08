@@ -26,7 +26,11 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    posted. Key each entry by the move's `id` with a unique index, so it is never
    written twice. The **Inventory: Post document** node posts from other workflows
    (for example on approval). See [docs/api.md](docs/api.md#workflows).
-6. To check the numbers, set where the cost entries are in **Reconciliation** settings,
+6. For stock from before the system, make an opening balance document (transaction type
+   **OPEN**), fill its lines from Excel with the **Import** action on its lines, and post
+   it. It must be the first move of each item in the warehouse, with a unit cost. See
+   [docs/api.md](docs/api.md#opening-balances).
+7. To check the numbers, set where the cost entries are in **Reconciliation** settings,
    and add the block **Stock reconciliation** to a page. It shows, up to a date, any
    balance that does not match its moves and any document whose stock value does not
    match its cost entries, with an export for Excel. See

@@ -116,6 +116,8 @@ export interface TransactionType {
   title: string;
   action: "receive" | "issue" | "transfer" | "adjust";
   affectsCost: boolean;
+  /** An opening balance: the first move of an item in a warehouse, with a unit cost. */
+  opening?: boolean;
   enabled: boolean;
   builtIn?: boolean;
 }
@@ -283,7 +285,15 @@ export class InventoryApi {
   listTypes = () => this.call<TransactionType[]>("listTypes");
   saveType = (values: TransactionType) => {
     const { code, title, action, affectsCost, enabled } = values;
-    return this.call<TransactionType>("saveType", { code, title, action, affectsCost, enabled });
+    const opening = action === "receive" && !!values.opening;
+    return this.call<TransactionType>("saveType", {
+      code,
+      title,
+      action,
+      affectsCost,
+      opening,
+      enabled,
+    });
   };
   reconcile = (query: { asOf?: string; all?: boolean }) =>
     this.call<Reconciliation>("reconcile", query);

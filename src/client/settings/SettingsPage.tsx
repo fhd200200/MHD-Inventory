@@ -209,7 +209,7 @@ function TypesTab({ api }: { api: InventoryApi }) {
     // One form serves every type: clear what the last one left.
     form.resetFields();
     form.setFieldsValue(
-      row === "new" ? { action: "issue", affectsCost: true, enabled: true } : row,
+      row === "new" ? { action: "issue", affectsCost: true, opening: false, enabled: true } : row,
     );
     setEditing(row);
   };
@@ -228,7 +228,15 @@ function TypesTab({ api }: { api: InventoryApi }) {
         pagination={false}
         columns={[
           { title: t("Code"), dataIndex: "code" },
-          { title: t("Title"), dataIndex: "title" },
+          {
+            title: t("Title"),
+            dataIndex: "title",
+            render: (v: string, row) => (
+              <>
+                {v} {row.opening && <Tag color="blue">{t("Opening balance")}</Tag>}
+              </>
+            ),
+          },
           { title: t("Action"), dataIndex: "action", render: (v: string) => <Tag>{t(v)}</Tag> },
           {
             title: t("Feeds cost control"),
@@ -293,6 +301,22 @@ function TypesTab({ api }: { api: InventoryApi }) {
           </Form.Item>
           <Form.Item name="affectsCost" label={t("Feeds cost control")} valuePropName="checked">
             <Switch />
+          </Form.Item>
+          <Form.Item noStyle dependencies={["action"]}>
+            {({ getFieldValue }) =>
+              getFieldValue("action") === "receive" ? (
+                <Form.Item
+                  name="opening"
+                  label={t("Opening balance")}
+                  tooltip={t(
+                    "Stock from before the system: only as the first move of an item in a warehouse, with a unit cost above zero.",
+                  )}
+                  valuePropName="checked"
+                >
+                  <Switch />
+                </Form.Item>
+              ) : null
+            }
           </Form.Item>
           <Form.Item name="enabled" label={t("Enabled")} valuePropName="checked">
             <Switch />
