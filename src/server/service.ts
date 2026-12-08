@@ -985,32 +985,51 @@ export class InventoryService {
    * The menu routes that "Create inventory pages" made and that still exist, by page:
    * a page the administrator deleted reads as null, and is made again. `pending` holds
    * the grid of each page that exists but whose block is not saved yet, so a run that
-   * stopped there adds the block to that page rather than making another one.
+   * stopped there adds the block to that page rather than making another one. `planned`
+   * holds the key a page is about to be made with: if it was made but not recorded, it
+   * is found by that key, so a run that stopped there does not make it twice.
    */
-  async getPages(): Promise<Record<PageKey, string | null> & { pending: Record<string, string> }> {
+  async getPages(): Promise<
+    Record<PageKey, string | null> & {
+      pending: Record<string, string>;
+      planned: Record<string, string>;
+    }
+  > {
     const row = await this.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
     const saved = ((row?.get("pages") as Row | null) ?? {}) as Row;
     const waiting = ((saved.pending as Row | undefined) ?? {}) as Row;
+    const planned = ((saved.planned as Row | undefined) ?? {}) as Row;
     const routes = this.db.hasCollection("desktopRoutes")
       ? this.db.getRepository("desktopRoutes")
       : null;
-    const pages = { pending: {} } as Record<PageKey, string | null> & {
+    const pages = { pending: {}, planned: {} } as Record<PageKey, string | null> & {
       pending: Record<string, string>;
+      planned: Record<string, string>;
     };
     for (const key of PAGE_KEYS) {
       const id = saved[key];
-      const kept =
+      let route: string | null =
         (typeof id === "string" || typeof id === "number") &&
-        (!routes || !!(await routes.findOne({ filterByTk: id as never })));
-      pages[key] = kept ? String(id) : null;
-      if (kept && typeof waiting[key] === "string") pages.pending[key] = waiting[key];
+        (!routes || !!(await routes.findOne({ filterByTk: id as never })))
+          ? String(id)
+          : null;
+      const uid = planned[key];
+      if (typeof uid === "string") {
+        // A page made with the planned key but not recorded yet is that page.
+        const made = route ? null : await routes?.findOne({ filter: { schemaUid: uid } });
+        if (made) route = String(made.get("id"));
+        if (route) pages.planned[key] = uid;
+      }
+      pages[key] = route;
+      if (route && typeof waiting[key] === "string") pages.pending[key] = waiting[key];
     }
     return pages;
   }
 
   /**
    * Records the routes of pages just made, and the grids still waiting for their block
-   * (`pending`, null once the block is saved). Only the pages given change.
+   * (`pending`, null once the block is saved), and the key each page is about to be
+   * made with (`planned`, null once it is done). Only the pages given change.
    */
   async savePages(values: unknown) {
     const route = z.union([z.string().min(1), z.number()]).nullish();
@@ -1022,24 +1041,31 @@ export class InventoryService {
         .object({
           ...Object.fromEntries(PAGE_KEYS.map((k) => [k, route])),
           pending: grids.optional(),
+          planned: grids.optional(),
         })
         .strict(),
       values,
     ) as Partial<Record<PageKey, string | number | null>> & {
       pending?: Partial<Record<PageKey, string | null>>;
+      planned?: Partial<Record<PageKey, string | null>>;
     };
     const repo = this.db.getRepository("mhdInvSettings");
     const row = await repo.findOne({ filterByTk: 1 });
     const pages = { ...(((row?.get("pages") as Row | null) ?? {}) as Row) };
-    const before = (pages.pending as Row | undefined) ?? {};
-    const pending: Row = {};
+    const merge = (before: unknown, change: Partial<Record<PageKey, string | null>> = {}) => {
+      const out: Row = {};
+      for (const key of PAGE_KEYS) {
+        const value = change[key] === undefined ? (before as Row | undefined)?.[key] : change[key];
+        if (typeof value === "string") out[key] = value;
+      }
+      return out;
+    };
     for (const key of PAGE_KEYS) {
       const id = input[key];
       if (id !== undefined) pages[key] = id === null ? null : String(id);
-      const grid = input.pending?.[key] === undefined ? before[key] : input.pending[key];
-      if (typeof grid === "string") pending[key] = grid;
     }
-    pages.pending = pending;
+    pages.pending = merge(pages.pending, input.pending);
+    pages.planned = merge(pages.planned, input.planned);
     if (row) await repo.update({ filterByTk: 1, values: { pages } });
     else await repo.create({ values: { id: 1, pages } });
     return this.getPages();

@@ -27,13 +27,25 @@ export type DefaultPageKey = (typeof DEFAULT_PAGES)[number]["key"];
 /** The key of a page's block: fixed by its grid, so saving it again changes nothing. */
 export const blockUid = (gridUid: string) => `${gridUid}-mhdinv`;
 
+/** The key of a page's first tab: fixed by the page, so its grid can be found again. */
+export const tabUid = (pageUid: string) => `${pageUid}-tab`;
+
+/** A new page key, in the form NocoBase gives its own. */
+export const newUid = () =>
+  Array.from(
+    { length: 11 },
+    () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)],
+  ).join("");
+
 /**
  * Makes the inventory menu and its pages with NocoBase's page builder (`flowSurfaces`),
  * as an administrator would by hand: ordinary pages, to change in the UI editor.
  * Only what is missing is made: a page made before and still there is left as it is,
- * edits included; one that was deleted is made again. A page is recorded as soon as it
- * exists, with its grid marked as waiting for its block until the block is saved, so a
- * run that stops halfway goes on from there the next time, without a second page.
+ * edits included; one that was deleted is made again. A page's key is chosen and
+ * recorded before the page is made, and its grid is marked as waiting for its block
+ * until the block is saved, so a run that stops at any step goes on from there the next
+ * time, without a second page. The menu needs no such care: NocoBase gives back the
+ * menu group of the same title under the same parent rather than making another.
  */
 export async function createInventoryPages(
   api: InventoryApi,
@@ -53,18 +65,38 @@ export async function createInventoryPages(
   const created: DefaultPageKey[] = [];
   const kept: DefaultPageKey[] = [];
   for (const page of DEFAULT_PAGES) {
-    let grid = pages[page.key] ? pages.pending?.[page.key] : undefined;
-    if (pages[page.key] && !grid) {
+    const planned = pages.planned?.[page.key];
+    let route = pages[page.key];
+    let grid = route ? pages.pending?.[page.key] : undefined;
+    if (route && !grid && planned) {
+      // Made, but the run stopped before recording its grid: find it by the page's tab.
+      const found = await api.request<{ uid?: string } | null>(
+        "flowModels:findOne",
+        { parentId: tabUid(planned), subKey: "grid" },
+        "get",
+      );
+      grid = found?.uid;
+    }
+    if (route && !grid) {
       kept.push(page.key);
       continue;
     }
     if (!grid) {
+      const uid = newUid();
+      await api.savePages({ planned: { [page.key]: uid } });
       const made = await api.request<{ routeId: string | number; gridUid: string }>(
         "flowSurfaces:createPage",
-        { title: t(page.title), icon: page.icon, parentMenuRouteId: group },
+        {
+          title: t(page.title),
+          icon: page.icon,
+          parentMenuRouteId: group,
+          pageSchemaUid: uid,
+          tabSchemaUid: tabUid(uid),
+        },
       );
+      route = String(made.routeId);
       grid = made.gridUid;
-      await api.savePages({ [page.key]: String(made.routeId), pending: { [page.key]: grid } });
+      await api.savePages({ [page.key]: route, pending: { [page.key]: grid } });
     }
     // The block, saved as the UI editor saves a block added to the page.
     await api.request("flowModels:save", {
@@ -78,7 +110,11 @@ export async function createInventoryPages(
       sortIndex: 1,
       flowRegistry: {},
     });
-    await api.savePages({ pending: { [page.key]: null } });
+    await api.savePages({
+      [page.key]: route,
+      pending: { [page.key]: null },
+      planned: { [page.key]: null },
+    });
     created.push(page.key);
   }
   return { created, kept };

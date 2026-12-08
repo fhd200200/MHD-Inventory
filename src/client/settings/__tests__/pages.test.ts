@@ -10,25 +10,53 @@ function server(saved: Partial<InventoryPages> = {}) {
     ledger: null,
     reconciliation: null,
     pending: {},
+    planned: {},
     ...saved,
   };
   const requests: Array<{ url: string; data: Record<string, unknown> }> = [];
+  // The pages made, by their key: route and the grid of their first tab.
+  const made = new Map<string, { route: string; tab: string; grid: string }>();
   let route = 100;
+  const strings = (map: Record<string, string | null | undefined>) =>
+    Object.fromEntries(
+      Object.entries(map).filter((e): e is [string, string] => typeof e[1] === "string"),
+    );
   const api = {
-    getPages: async () => ({ ...pages }),
+    // As the plugin's server: a page made with its planned key is found by it.
+    getPages: async () => {
+      const found = { ...pages };
+      for (const key of ["balances", "ledger", "reconciliation"] as const) {
+        const uid = pages.planned?.[key];
+        if (!found[key] && uid && made.has(uid)) found[key] = made.get(uid)?.route ?? null;
+      }
+      return found;
+    },
     savePages: async (change: PagesChange) => {
-      const { pending, ...routes } = change;
-      const merged: Record<string, string | null | undefined> = { ...pages.pending, ...pending };
-      const waiting = Object.fromEntries(
-        Object.entries(merged).filter((e): e is [string, string] => typeof e[1] === "string"),
-      );
-      pages = { ...pages, ...routes, pending: waiting };
+      const { pending, planned, ...routes } = change;
+      pages = {
+        ...pages,
+        ...routes,
+        pending: strings({ ...pages.pending, ...pending }),
+        planned: strings({ ...pages.planned, ...planned }),
+      };
       return { ...pages };
     },
     request: async (url: string, data: Record<string, unknown>) => {
       requests.push({ url, data });
       if (url === "flowSurfaces:createMenu") return { routeId: ++route };
-      if (url === "flowSurfaces:createPage") return { routeId: ++route, gridUid: `grid${route}` };
+      if (url === "flowSurfaces:createPage") {
+        const page = {
+          route: String(++route),
+          tab: String(data.tabSchemaUid),
+          grid: `grid${route}`,
+        };
+        made.set(String(data.pageSchemaUid), page);
+        return { routeId: route, gridUid: page.grid };
+      }
+      if (url === "flowModels:findOne") {
+        const page = [...made.values()].find((p) => p.tab === data.parentId);
+        return page && data.subKey === "grid" ? { uid: page.grid } : null;
+      }
       return url;
     },
   } as unknown as InventoryApi;
@@ -41,9 +69,13 @@ function failing(
   fails: (url: string, data: Record<string, unknown>) => boolean,
 ) {
   return Object.assign(Object.create(api) as object, {
-    request: async (url: string, data: Record<string, unknown>) => {
+    request: async (url: string, data: Record<string, unknown>, method?: "get" | "post") => {
       if (fails(url, data)) throw new Error("offline");
-      return api.request(url, data);
+      return api.request(url, data, method);
+    },
+    savePages: async (change: PagesChange) => {
+      if (fails("savePages", change as Record<string, unknown>)) throw new Error("offline");
+      return api.savePages(change);
     },
   }) as InventoryApi;
 }
@@ -63,7 +95,13 @@ describe("createInventoryPages", () => {
     });
     expect(requests[1]).toEqual({
       url: "flowSurfaces:createPage",
-      data: { title: "«Stock balances»", icon: "TableOutlined", parentMenuRouteId: "101" },
+      data: {
+        title: "«Stock balances»",
+        icon: "TableOutlined",
+        parentMenuRouteId: "101",
+        pageSchemaUid: expect.stringMatching(/^[a-z0-9]{11}$/),
+        tabSchemaUid: expect.stringMatching(/^[a-z0-9]{11}-tab$/),
+      },
     });
     expect(requests[2]?.data).toMatchObject({
       uid: "grid102-mhdinv",
@@ -83,6 +121,7 @@ describe("createInventoryPages", () => {
       ledger: "103",
       reconciliation: "104",
       pending: {},
+      planned: {},
     });
   });
 
@@ -142,5 +181,42 @@ describe("createInventoryPages", () => {
       ["flowModels:save", "grid104"],
     ]);
     expect(pages()).toMatchObject({ ledger: "103", pending: {} });
+  });
+
+  it("finds a page made but not recorded, rather than making a second one", async () => {
+    const { api, requests, pages } = server();
+    // The ledger page is made, then recording its route fails.
+    const broken = failing(api, (url, data) => url === "savePages" && "ledger" in data);
+    await expect(createInventoryPages(broken, t)).rejects.toThrow("offline");
+    expect(pages()).toMatchObject({ ledger: null, planned: { ledger: expect.any(String) } });
+    const uid = pages().planned?.ledger;
+    requests.length = 0;
+    expect(await createInventoryPages(api, t)).toEqual({
+      created: ["ledger", "reconciliation"],
+      kept: ["balances"],
+    });
+    expect(requests.map((r) => [r.url, r.data.parentId ?? r.data.title])).toEqual([
+      ["flowModels:findOne", `${uid}-tab`],
+      ["flowModels:save", "grid103"],
+      ["flowSurfaces:createPage", "«Stock reconciliation»"],
+      ["flowModels:save", "grid104"],
+    ]);
+    expect(pages()).toMatchObject({ ledger: "103", pending: {}, planned: {} });
+  });
+
+  it("makes a page with a new key when the planned one was never made", async () => {
+    const { api, requests, pages } = server();
+    const broken = failing(
+      api,
+      (url, data) => url === "flowSurfaces:createPage" && data.title === "«Stock ledger»",
+    );
+    await expect(createInventoryPages(broken, t)).rejects.toThrow("offline");
+    const uid = pages().planned?.ledger;
+    expect(uid).toBeTruthy();
+    requests.length = 0;
+    await createInventoryPages(api, t);
+    const ledger = requests.find((r) => r.data.title === "«Stock ledger»");
+    expect(ledger?.data.pageSchemaUid).not.toBe(uid);
+    expect(pages()).toMatchObject({ ledger: "103", planned: {} });
   });
 });

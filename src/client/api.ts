@@ -4,6 +4,7 @@ export interface RequestClient {
     url: string;
     method?: string;
     data?: unknown;
+    params?: unknown;
     skipNotify?: boolean;
   }): Promise<{ data?: { data?: unknown } }>;
 }
@@ -96,11 +97,14 @@ type PageName = "balances" | "ledger" | "reconciliation";
 export type InventoryPages = Record<"group" | PageName, string | null> & {
   /** The grid of each page made whose block is not saved yet. */
   pending?: Partial<Record<PageName, string>>;
+  /** The key a page was made with, while the run that made it has not finished. */
+  planned?: Partial<Record<PageName, string>>;
 };
 
 /** What to record of the pages just made. */
 export type PagesChange = Partial<Record<"group" | PageName, string | null>> & {
   pending?: Partial<Record<PageName, string | null>>;
+  planned?: Partial<Record<PageName, string | null>>;
 };
 
 export interface ProfileConfig {
@@ -325,9 +329,14 @@ export class InventoryApi {
   savePages = (pages: PagesChange) => this.call<InventoryPages>("savePages", pages);
 
   /** Any other NocoBase action, such as the menu and page builder (`flowSurfaces`). */
-  async request<T>(url: string, data: unknown): Promise<T> {
+  async request<T>(url: string, data: unknown, method: "get" | "post" = "post"): Promise<T> {
     try {
-      const res = await this.client.request({ url, method: "post", data, skipNotify: true });
+      const res = await this.client.request({
+        url,
+        method,
+        ...(method === "get" ? { params: data } : { data }),
+        skipNotify: true,
+      });
       return res.data?.data as T;
     } catch (error) {
       throw toApiError(error);

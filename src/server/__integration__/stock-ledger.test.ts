@@ -234,6 +234,7 @@ describe("The pages that Create inventory pages made", () => {
       ledger: null,
       reconciliation: null,
       pending: {},
+      planned: {},
     });
     await call(root, "savePages", { group: 7, balances: "8" });
     expect((await call(root, "savePages", { ledger: "9" })).data).toEqual({
@@ -242,6 +243,7 @@ describe("The pages that Create inventory pages made", () => {
       ledger: "9",
       reconciliation: null,
       pending: {},
+      planned: {},
     });
     // Not part of the settings the settings tab edits.
     expect((await call(root, "getSettings")).data).not.toHaveProperty("pages");
@@ -252,7 +254,7 @@ describe("The pages that Create inventory pages made", () => {
 
   it("reads a page the administrator deleted as missing, so that it is made again", async () => {
     // The menu routes, as the UI layout plugin keeps them.
-    await collection("desktopRoutes", [field("title", "string")]);
+    await collection("desktopRoutes", [field("title", "string"), field("schemaUid", "string")]);
     const routes = app.db.getRepository("desktopRoutes");
     const group = await routes.create({ values: { title: "Inventory" } });
     const balances = await routes.create({ values: { title: "Stock balances" } });
@@ -268,6 +270,7 @@ describe("The pages that Create inventory pages made", () => {
       ledger: null,
       reconciliation: null,
       pending: {},
+      planned: {},
     });
   });
 
@@ -284,6 +287,32 @@ describe("The pages that Create inventory pages made", () => {
     await routes.destroy({ filterByTk: id as never });
     expect((await call(root, "getPages")).data).toMatchObject({ ledger: null, pending: {} });
     expect((await call(root, "savePages", { pending: { menu: "x" } })).error?.code).toBe(
+      "INVALID_INPUT",
+    );
+  });
+  it("finds a page made with its planned key but not recorded, and keeps the key till done", async () => {
+    const routes = app.db.getRepository("desktopRoutes");
+    await call(root, "savePages", { reconciliation: null, planned: { reconciliation: "pg1" } });
+    // Planned, not made yet: nothing to find, and the key is not offered.
+    expect((await call(root, "getPages")).data).toMatchObject({
+      reconciliation: null,
+      planned: {},
+    });
+    const made = await routes.create({
+      values: { title: "Stock reconciliation", schemaUid: "pg1" },
+    });
+    const id = String(made.get("id"));
+    expect((await call(root, "getPages")).data).toMatchObject({
+      reconciliation: id,
+      planned: { reconciliation: "pg1" },
+    });
+    const done = await call(root, "savePages", {
+      reconciliation: id,
+      pending: { reconciliation: null },
+      planned: { reconciliation: null },
+    });
+    expect(done.data).toMatchObject({ reconciliation: id, pending: {}, planned: {} });
+    expect((await call(root, "savePages", { planned: { menu: "x" } })).error?.code).toBe(
       "INVALID_INPUT",
     );
   });

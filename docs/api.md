@@ -194,10 +194,12 @@ to them like any page. It needs the configure permission and the right to edit t
 
 Only missing pages are made. The plugin keeps the menu route of each page it made
 (`getPages` and `savePages`, permission `pm.mhd-inventory.configure`); a page still
-there is left as it is, with any change made to it, and a deleted one is made again. A
-page is recorded as soon as it is made, with its grid marked as waiting for its block
-(`pending`) until the block is saved: a run that stopped in between adds the block to
-that page the next time, rather than making a second page.
+there is left as it is, with any change made to it, and a deleted one is made again.
+A run that stops at any step goes on from there the next time, without a second page.
+Each page's key is chosen and recorded (`planned`) before the page is made, so a page
+made but not recorded is found by that key; its grid is then marked as waiting for its
+block (`pending`) until the block is saved. The menu group needs neither: NocoBase gives
+back the group of the same title under the same parent rather than making another.
 
 ## Opening balances
 
