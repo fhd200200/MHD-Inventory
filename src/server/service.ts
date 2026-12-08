@@ -5,7 +5,7 @@ import { type Actor, requireVisibleRecord } from "./access";
 import { ACTIONS, checkDate, InventoryError, type Action } from "./engine";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
-import { loadDocument, profileConfig, validateProfile, type Profile } from "./profiles";
+import { loadDocument, perLine, profileConfig, validateProfile, type Profile } from "./profiles";
 
 type Row = Record<string, unknown>;
 const plain = (row: { toJSON: () => unknown }) => row.toJSON() as Row;
@@ -275,7 +275,8 @@ export class InventoryService {
       );
       if (!move) continue;
       const values: Row = {};
-      if (target.unitCost) values[target.unitCost] = move.unitCost;
+      // The move's cost is per base unit; the line's is per its own unit.
+      if (target.unitCost) values[target.unitCost] = perLine(move.unitCost, line.factor);
       if (target.value) values[target.value] = move.value.replace(/^-/, "");
       await repo.update({
         filterByTk: line.input.lineId as never,

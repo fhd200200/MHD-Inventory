@@ -520,6 +520,31 @@ describe("review fixes", () => {
     expect(ok.status, JSON.stringify(ok.error)).toBe(200);
   });
 
+  it("writes the cost back per line unit", async () => {
+    const sand = (await app.db.getRepository("items").create({ values: { name: "Sand" } })).get(
+      "id",
+    ) as number;
+    const receipt = await createDoc("receipts", { warehouse_id: 2, doc_date: "2026-12-12" }, [
+      { item_id: sand, quantity: "10", unit_cost: "100" },
+    ]);
+    expect(
+      (await call(keeper, "post", { collection: "receipts", filterByTk: receipt })).status,
+    ).toBe(200);
+    // 3,000 kg issued, 0.001 t per kg: 3 t at 100 per t, so 0.1 per kg.
+    const issueId = await createDoc(
+      "issues",
+      { warehouse_id: 2, project_id: 1, doc_date: "2026-12-13", approval_status: "approved" },
+      [{ item_id: sand, quantity: "3000", factor: "0.001" }],
+    );
+    const res = await call(keeper, "post", { collection: "issues", filterByTk: issueId });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    const line = await app.db
+      .getRepository("issues_lines")
+      .findOne({ filter: { doc_id: issueId } });
+    expect(Number(line!.get("unit_cost"))).toBe(0.1);
+    expect(Number(line!.get("amount"))).toBe(300);
+  });
+
   it("keeps a profile with postings: disable it instead", async () => {
     const res = await call(root, "deleteProfile", { collectionName: "receipts" });
     expect([res.status, res.error?.code]).toEqual([409, "PROFILE_IN_USE"]);

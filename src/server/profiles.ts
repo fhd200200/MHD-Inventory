@@ -146,7 +146,7 @@ export interface LoadedDocument {
   postingDate: string | null;
   documentDate: string | null;
   lineCollection: string;
-  lines: Array<{ record: Model; input: LineInput }>;
+  lines: Array<{ record: Model; factor: string | number | null; input: LineInput }>;
 }
 
 /** Reads a document and its lines under a row lock on the document. */
@@ -198,6 +198,8 @@ export async function loadDocument(
     lineCollection,
     lines: rows.map((row) => ({
       record: row,
+      /** Base units in one line unit (null: 1). */
+      factor: line.factor ? numeric(value(row, line.factor)) : null,
       input: {
         lineId: String(row.get(lineModel.primaryKeyAttribute)),
         item: value(row, line.item) as string,
@@ -237,6 +239,12 @@ function scaled(qty: unknown, factor: unknown): string | number {
   } catch {
     return NaN;
   }
+}
+
+/** A cost per base unit, turned back into a cost per line unit (for write-back). */
+export function perLine(cost: string, factor: string | number | null): string {
+  if (isOne(factor)) return cost;
+  return format(mulDiv(exact(cost), exact(factor as string | number), ONE, COST_SCALE), COST_SCALE);
 }
 
 /** A cost per line unit, turned into a cost per base unit. */

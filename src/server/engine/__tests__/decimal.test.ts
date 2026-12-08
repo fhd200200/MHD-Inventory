@@ -12,6 +12,11 @@ describe("parse", () => {
     [12.5, 4, 125000n],
     [-2.675, 2, -268n],
     [1e-7, 8, 10n],
+    // Just below half a unit at scale 6: no rounding while expanding the exponent.
+    [4.999999999999999e-7, 6, 0n],
+    [-4.999999999999999e-7, 6, 0n],
+    [1.5e-7, 7, 2n],
+    [2.5e-10, 10, 3n],
     [123456789012345680000, 0, 123456789012345680000n],
   ] as const)("%j at scale %i", (input, scale, expected) => {
     expect(parse(input, scale)).toBe(expected);

@@ -62,11 +62,24 @@ export function parse(input: string | number, scale: number): bigint {
   return sign === "-" ? -value : value;
 }
 
-/** A number without exponent notation. */
+/**
+ * A number without exponent notation, from its shortest exact form ("4.9e-7" →
+ * "0.00000049"): moving the decimal point by hand, so nothing is rounded here.
+ */
 function toPlain(n: number): string {
   const text = String(n);
-  if (!/e/i.test(text)) return text;
-  return n.toFixed(20).replace(/\.?0+$/, "");
+  const match = /^(-?)(\d+)(?:\.(\d+))?e([+-]\d+)$/i.exec(text);
+  if (!match) return text;
+  const [, sign = "", whole = "", fraction = "", exp = "0"] = match;
+  const digits = whole + fraction;
+  const point = whole.length + Number(exp);
+  const plain =
+    point <= 0
+      ? `0.${"0".repeat(-point)}${digits}`
+      : point >= digits.length
+        ? digits + "0".repeat(point - digits.length)
+        : `${digits.slice(0, point)}.${digits.slice(point)}`;
+  return sign + plain;
 }
 
 /** Formats a scaled bigint with exactly `scale` decimals. */

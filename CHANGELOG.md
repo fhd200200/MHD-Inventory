@@ -27,6 +27,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- Cost write-back with a unit factor wrote the cost per base unit to the line; it is now converted to the line's unit (2,300 per t → 2.3 per kg).
+- Dates with the right shape but no such day (2026-02-31) are refused as `INVALID_INPUT`.
+- Numbers in exponent form (4.999999999999999e-7) were rounded while being expanded; they are now expanded exactly before the single rounding.
 - Lines linked to their document through a custom source key were not guarded once the document was posted.
 - MySQL deadlocks when many posts hit the same balance at once: creating a missing balance with `INSERT IGNORE` took a shared lock on an existing one, and two posts holding it deadlocked when each asked for the exclusive lock. Existing balances are now locked directly; only the first post to a new key inserts. A deadlock is retried up to five times after a short random wait.
 - The permission snippets were named after the plugin's package name in a real app (`pm.@mhd/plugin-inventory.post`); they are now always `pm.mhd-inventory.*`. The integration tests now load the plugin under its package name.
