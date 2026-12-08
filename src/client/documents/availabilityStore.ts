@@ -79,12 +79,11 @@ export class AvailabilityStore {
     if (signature === this.signature) return;
     this.signature = signature;
     clearTimeout(this.debounce);
-    // An answer still on its way is for what was there before: drop it.
+    // An answer still on its way, and the one shown, are for what was there before: a cell
+    // shows nothing rather than numbers for another item, warehouse or quantity.
     this.request++;
-    if (!query) {
-      this.set(null);
-      return;
-    }
+    if (this.result !== null) this.set(null);
+    if (!query) return;
     this.debounce = setTimeout(() => void this.load(query), DEBOUNCE_MS);
   }
 

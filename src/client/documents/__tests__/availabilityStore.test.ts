@@ -120,4 +120,22 @@ describe("AvailabilityStore", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("shows nothing for values that changed until their answer comes", async () => {
+    const { store, answers, setQuery } = setup();
+    const unsubscribe = store.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(300);
+    answers[0]!(result("40"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.get()).toEqual(result("40"));
+    // Another warehouse: the 40 was for the old one.
+    setQuery({ collection: "issues", values: { warehouse: { id: 2 }, lines: [] } });
+    store.check();
+    expect(store.get()).toBeNull();
+    await vi.advanceTimersByTimeAsync(300);
+    answers[1]!(result("0"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.get()).toEqual(result("0"));
+    unsubscribe();
+  });
 });
