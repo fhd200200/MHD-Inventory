@@ -143,6 +143,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       // Where the item and warehouse records are (for pickers, labels and checks).
       { name: "itemsCollection", type: "string" },
       { name: "warehousesCollection", type: "string" },
+      // The reconciliation report: where the cost entries of stock documents are.
+      { name: "reconciliation", type: "json" },
     ],
   },
   {

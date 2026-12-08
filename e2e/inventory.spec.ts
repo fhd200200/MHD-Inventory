@@ -369,6 +369,9 @@ test("an administrator builds a cost workflow on the Inventory event", async ({
       // One row per stock move: a second write of the same move is refused.
       { name: "move_id", type: "string", unique: true, interface: "input", uiSchema: ui("Move") },
       { name: "kind", type: "string", interface: "input", uiSchema: ui("Kind") },
+      // The stock document, for the reconciliation report.
+      { name: "doc_collection", type: "string", interface: "input", uiSchema: ui("Document type") },
+      { name: "doc_id", type: "string", interface: "input", uiSchema: ui("Document") },
       decimal("amount", "Amount", 2),
     ],
   });
@@ -420,6 +423,8 @@ test("an administrator builds a cost workflow on the Inventory event", async ({
         values: {
           move_id: "{{$context.moves.0.id}}",
           kind: "{{$context.kind}}",
+          doc_collection: "{{$context.sourceCollection}}",
+          doc_id: "{{$context.sourceId}}",
           amount: "{{$context.totalValue}}",
         },
       },
@@ -464,4 +469,75 @@ test("a failing cost workflow stops the posting", async ({ browser, request }) =
   expect(receipt.status).toBe("draft");
   expect(await admin<unknown[]>("e2e_costs:list")).toHaveLength(1);
   await admin(`workflows:update?filterByTk=${wf.id}`, { enabled: false });
+});
+
+test("an administrator reconciles stock with cost", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  // A receipt posted while the cost workflow was off: stock without its cost entry.
+  const workflows = await admin<Array<{ id: number; title: string }>>("workflows:list");
+  const cost = workflows.find((w) => w.title === "E2E cost");
+  if (!cost) throw new Error("No cost workflow.");
+  await admin(`workflows:update?filterByTk=${cost.id}`, { enabled: false });
+  const rcv4 = await newReceipt(request, "RCV-4");
+  await admin("mhdInventory:post", { collection: "e2e_receipts", filterByTk: rcv4.id });
+
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Reconciliation" }).click();
+  const panel = page.locator(".ant-tabs-tabpane-active");
+  await choose(panel, page, "Cost collection", "Costs (e2e_costs)");
+  await choose(
+    panel,
+    page,
+    "Field with the document's collection",
+    "Document type (doc_collection)",
+  );
+  await choose(panel, page, "Field with the document", "Document (doc_id)");
+  await choose(panel, page, "Amount field", "Amount (amount)");
+  // Receipts write their value to cost as it is.
+  await panel.locator("tr", { hasText: "E2E-RCV" }).locator(".ant-select").click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Same sign" })
+    .click();
+  await docShot(page, "reconciliation-settings");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved.").first()).toBeVisible();
+  const saved = await admin<{ cost: Record<string, unknown> }>("mhdInventory:getReconciliation");
+  expect(saved.cost).toMatchObject({
+    collection: "e2e_costs",
+    documentCollectionField: "doc_collection",
+    documentIdField: "doc_id",
+    amountField: "amount",
+    types: { "E2E-RCV": "same" },
+  });
+
+  await page.goto(stockUrl);
+  await toggleEditor(page);
+  await addFrom(
+    page,
+    page.getByRole("button", { name: "Add block" }).first(),
+    "Stock reconciliation",
+  );
+  const report = page.getByTestId("mhd-inv-reconciliation");
+  await expect(report).toContainText("balances checked: everything matches.");
+  // RCV-1 (posted and cancelled, no cost) and RCV-2 match; RCV-4 has no cost entry.
+  await expect(report).toContainText("3 documents checked: 1 with a difference.");
+  const diff = report.locator(".ant-table-row", { hasText: "Receipts" });
+  await expect(diff).toHaveCount(1);
+  await expect(diff).toContainText(String(rcv4.id));
+  await expect(diff).toContainText("-120.00");
+  await diff.locator(".ant-table-row-expand-icon").click();
+  await expect(report.getByTestId("mhd-inv-ledger")).toContainText("120.00");
+  await toggleEditor(page);
+  await docShot(page, "reconciliation");
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    report.getByRole("button", { name: "Export for Excel" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^stock-reconciliation-\d{4}-\d{2}-\d{2}\.csv$/);
+  const path = await download.path();
+  const text = (await import("node:fs")).readFileSync(path, "utf8");
+  expect(text.charCodeAt(0)).toBe(0xfeff);
+  expect(text).toContain(`Receipts,${rcv4.id},E2E-RCV,120.00,0,0.00,-120.00,Differs`);
 });

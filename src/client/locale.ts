@@ -168,6 +168,70 @@ export const AR: Record<string, string> = {
   Variance: "الفرق",
   'The workflow "{{title}}" failed, so nothing was posted.':
     'الـ workflow "{{title}}" فشل، فمفيش حاجة اترحّلت.',
+  "Stock reconciliation": "مطابقة المخزون",
+  Reconciliation: "المطابقة",
+  "As of": "لحد تاريخ",
+  "Show matching rows": "اعرض المطابق كمان",
+  Refresh: "تحديث",
+  "Export for Excel": "تصدير لـ Excel",
+  "Stock against its moves": "المخزن مع حركاته",
+  "Stock against cost": "المخزن مع التكاليف",
+  "For each item and warehouse, the moves must add up to the balance, and to the running balance on the last move.":
+    "لكل صنف ومخزن، مجموع الحركات لازم يساوي الرصيد، ويساوي الرصيد المكتوب على آخر حركة.",
+  "For each stock document, the value of its moves must equal the total of its cost entries.":
+    "لكل مستند مخزن، قيمة حركاته لازم تساوي مجموع قيوده في التكاليف.",
+  "{{checked}} {{what}} checked: everything matches.": "اتراجع {{checked}} {{what}}: كله مطابق.",
+  "{{checked}} {{what}} checked: {{differences}} with a difference.":
+    "اتراجع {{checked}} {{what}}: فيه {{differences}} مختلف.",
+  balances: "رصيد",
+  documents: "مستند",
+  "Only the first 2,000 rows are listed.": "معروض أول 2,000 سطر بس.",
+  "The cost check is not set up. An administrator sets where the cost entries are in Inventory settings, Reconciliation.":
+    "مقارنة التكاليف مش متظبطة. الأدمن يحدد مكان قيود التكاليف من إعدادات المخازن، المطابقة.",
+  "You cannot read the cost entries, so the cost check is not shown.":
+    "انت مش عندك صلاحية تشوف قيود التكاليف، فمقارنة التكاليف مش ظاهرة.",
+  "Only the cost entries you can see are counted, so a difference may be an entry outside your access.":
+    "اتحسبت قيود التكاليف اللي انت شايفها بس، فممكن الفرق يكون قيد خارج صلاحيتك.",
+  "Quantity from moves": "الكمية من الحركات",
+  "Quantity on last move": "الكمية على آخر حركة",
+  "Balance quantity": "كمية الرصيد",
+  "Value from moves": "القيمة من الحركات",
+  "Value on last move": "القيمة على آخر حركة",
+  "Balance value": "قيمة الرصيد",
+  Result: "النتيجة",
+  Matches: "مطابق",
+  Differs: "مختلف",
+  "Not posted": "مش مترحّل",
+  Difference: "الفرق",
+  "Document key": "رقم المستند",
+  "Stock value": "قيمة المخزن",
+  "Cost value": "قيمة التكاليف",
+  "Cost entries": "قيود التكاليف",
+  "The reconciliation report compares each stock document with its entries in your cost collection (written by a cost workflow). Choose where those entries are.":
+    "تقرير المطابقة بيقارن كل مستند مخزن بقيوده في جدول التكاليف (اللي بيكتبها workflow التكاليف). حدد القيود دي موجودة فين.",
+  "Cost collection": "جدول التكاليف",
+  "Field with the document's collection": "الحقل اللي فيه جدول المستند",
+  "Holds the name of the stock document's collection, such as issues.":
+    "فيه اسم جدول مستند المخزن، زي أذون الصرف.",
+  "Field with the document": "الحقل اللي فيه المستند",
+  "Holds the key of the stock document.": "فيه رقم مستند المخزن.",
+  "Amount field": "حقل المبلغ",
+  "Date field": "حقل التاريخ",
+  "For the report's date. Without one, every entry counts.":
+    "عشان تاريخ التقرير. من غيره كل القيود بتتحسب.",
+  "Only entries matching (optional)": "القيود اللي تطابق بس (اختياري)",
+  'A JSON filter, e.g. {"entry_type": "actual"}.': 'فلتر JSON، مثلًا {"entry_type": "actual"}.',
+  'The filter must be a JSON filter, e.g. {"entry_type": "actual"}.':
+    'الفلتر لازم يكون JSON، مثلًا {"entry_type": "actual"}.',
+  "Transaction types to compare": "أنواع الحركات اللي تتقارن",
+  "An issue lowers the stock value and is a positive cost: choose Opposite sign. Types without cost entries are not compared.":
+    'الصرف بينقّص قيمة المخزن وبيتسجل تكلفة بالموجب: اختار "إشارة عكسية". الأنواع اللي ملهاش قيود تكاليف متتقارنش.',
+  "In cost": "في التكاليف",
+  "Not compared": "متتقارنش",
+  "Opposite sign": "إشارة عكسية",
+  "Same sign": "نفس الإشارة",
+  "Turn off the cost check?": "توقف مقارنة التكاليف؟",
+  "Turn off": "إيقاف",
 };
 
 export function registerLocale(i18n: {

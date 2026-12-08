@@ -24,11 +24,13 @@ const CONFIGURE_ACTIONS = [
   "saveSettings",
   "listWarehouseRules",
   "saveWarehouseRule",
+  "getReconciliation",
+  "saveReconciliation",
   "metadata",
 ];
 
 /** Reading stock: granted by `pm.mhd-inventory.view` and the other inventory permissions. */
-const READ_STOCK = ["balances", "moves"];
+const READ_STOCK = ["balances", "moves", "reconcile"];
 /** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
 const SNIPPET = "pm.mhd-inventory";
 
@@ -125,6 +127,9 @@ export default class MhdInventoryServer extends Plugin {
         saveSettings: run((_a, v) => s.saveSettings(v)),
         listWarehouseRules: run(() => s.listWarehouseRules()),
         saveWarehouseRule: run((_a, v) => s.saveWarehouseRule(v)),
+        reconcile: run((a, v) => s.reconcile(a, v)),
+        getReconciliation: run(() => s.getReconciliation()),
+        saveReconciliation: run((_a, v) => s.saveReconciliation(v)),
       },
     });
 

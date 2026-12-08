@@ -9,6 +9,7 @@ import {
   DocumentStockMovesBlockModel,
   PostDocumentActionModel,
   StockBalancesBlockModel,
+  StockReconciliationBlockModel,
 } from "../client/models";
 import { SettingsPage } from "../client/settings/SettingsPage";
 
@@ -22,6 +23,7 @@ export default class MhdInventoryClientV2 extends Plugin {
       CancelPostingActionModel,
       StockBalancesBlockModel,
       DocumentStockMovesBlockModel,
+      StockReconciliationBlockModel,
     });
     // Workflows: the "Inventory event" trigger and the "Post document" node.
     void registerWorkflow(this.app as never, api);

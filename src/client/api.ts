@@ -150,6 +150,70 @@ export interface Metadata {
   transactionTypes: TransactionType[];
 }
 
+export type CostSign = "same" | "opposite";
+
+export interface CostSource {
+  collection: string;
+  documentCollectionField: string;
+  documentIdField: string;
+  amountField: string;
+  dateField?: string | null;
+  filter?: Record<string, unknown> | null;
+  types: Record<string, CostSign>;
+}
+
+export interface ReconciliationSettings {
+  cost: CostSource | null;
+}
+
+export interface StockCheckRow {
+  item: string;
+  warehouse: string;
+  dimKey: string;
+  dimensions: Record<string, string>;
+  itemLabel?: string;
+  warehouseLabel?: string;
+  movesQty: string;
+  movesValue: string;
+  moveCount: number;
+  runningQty: string;
+  runningValue: string;
+  balanceQty: string;
+  balanceValue: string;
+  ok: boolean;
+}
+
+export interface CostCheckRow {
+  sourceCollection: string;
+  sourceCollectionTitle: string;
+  sourceId: string;
+  transactionType: string | null;
+  stockValue: string;
+  moveCount: number;
+  costValue: string;
+  costCount: number;
+  difference: string;
+  /** False for cost entries of a document that was never posted. */
+  posted: boolean;
+  ok: boolean;
+}
+
+export interface Reconciliation {
+  asOf: string;
+  stock: { checked: number; differences: number; rows: StockCheckRow[]; truncated: boolean };
+  cost:
+    | { status: "notConfigured" | "forbidden" }
+    | {
+        status: "done";
+        scoped: boolean;
+        collection: string;
+        checked: number;
+        differences: number;
+        rows: CostCheckRow[];
+        truncated: boolean;
+      };
+}
+
 export function toApiError(error: unknown): ApiError {
   const response = (error as { response?: { status?: number; data?: { errors?: ApiError[] } } })
     ?.response;
@@ -221,6 +285,11 @@ export class InventoryApi {
     const { code, title, action, affectsCost, enabled } = values;
     return this.call<TransactionType>("saveType", { code, title, action, affectsCost, enabled });
   };
+  reconcile = (query: { asOf?: string; all?: boolean }) =>
+    this.call<Reconciliation>("reconcile", query);
+  getReconciliation = () => this.call<ReconciliationSettings>("getReconciliation");
+  saveReconciliation = (values: ReconciliationSettings) =>
+    this.call<ReconciliationSettings>("saveReconciliation", values);
   getSettings = () => this.call<Settings>("getSettings");
   saveSettings = (values: Settings) => this.call<Settings>("saveSettings", values);
   listWarehouseRules = () => this.call<WarehouseRule[]>("listWarehouseRules");

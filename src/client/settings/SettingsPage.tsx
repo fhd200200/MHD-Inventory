@@ -31,6 +31,7 @@ import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
 import { clearProfileCache } from "../profileCache";
 import { ProfileEditor } from "./ProfileEditor";
+import { ReconciliationTab } from "./ReconciliationTab";
 
 const ACTIONS = ["receive", "issue", "transfer", "adjust"] as const;
 
@@ -44,6 +45,11 @@ export function SettingsPage({ api }: { api: InventoryApi }) {
           { key: "profiles", label: t("Document profiles"), children: <ProfilesTab api={api} /> },
           { key: "types", label: t("Transaction types"), children: <TypesTab api={api} /> },
           { key: "settings", label: t("Stock settings"), children: <StockSettingsTab api={api} /> },
+          {
+            key: "reconciliation",
+            label: t("Reconciliation"),
+            children: <ReconciliationTab api={api} />,
+          },
         ]}
       />
     </Card>

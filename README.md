@@ -26,6 +26,11 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    posted. Key each entry by the move's `id` with a unique index, so it is never
    written twice. The **Inventory: Post document** node posts from other workflows
    (for example on approval). See [docs/api.md](docs/api.md#workflows).
+6. To check the numbers, set where the cost entries are in **Reconciliation** settings,
+   and add the block **Stock reconciliation** to a page. It shows, up to a date, any
+   balance that does not match its moves and any document whose stock value does not
+   match its cost entries, with an export for Excel. See
+   [docs/api.md](docs/api.md#reconciliation).
 
 A posted document is read-only. To undo it, cancel the posting: reversing moves are
 written at the original cost.
