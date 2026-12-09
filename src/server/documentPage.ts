@@ -25,6 +25,8 @@ const SYSTEM_NAMES = new Set([
 const MANY = new Set(["hasMany", "belongsToMany", "belongsToArray"]);
 /** How many document fields the list shows, before the status. */
 const LIST_COLUMNS = 5;
+/** NocoBase asks for field groups on forms and views with more fields than this. */
+const MAX_UNGROUPED = 10;
 
 type FieldOptions = {
   name: string;
@@ -88,7 +90,8 @@ export interface DocumentProfile {
  * with view, edit and delete for each, a form to add one, the same form to edit it, and
  * a view of it with its lines. Forms leave the status out: only posting and cancelling
  * change it, and a new document starts as a draft. The plugin's own parts (post, cancel,
- * stock available, stock moves) are added by the client once the page is there.
+ * stock available, stock moves) are added by the client once the page is there. A
+ * document with more than ten fields is laid out in groups, as NocoBase asks.
  */
 export async function documentPagePlan(
   db: Database,
@@ -120,10 +123,21 @@ export async function documentPagePlan(
   const linesTable = lineFields.length
     ? [{ field: config.linesField, fieldType: "subTable", fields: lineFields }]
     : [];
+  // Big documents are laid out in groups: the document's own fields, then its lines.
+  const grouped = header.length + 1 + linesTable.length > MAX_UNGROUPED;
+  const layout = (fields: string[]) =>
+    grouped
+      ? {
+          fieldGroups: [
+            { key: "document", title: profile.title, fields },
+            ...(linesTable.length ? [{ key: "lines", title: "Lines", fields: linesTable }] : []),
+          ],
+        }
+      : { fields: [...fields, ...linesTable] };
   const form = (type: "createForm" | "editForm", binding: string) => ({
     type,
     binding,
-    fields: [...header, ...linesTable],
+    ...layout(header),
     actions: ["submit"],
   });
   const popup = (block: object) => ({ tryTemplate: false, blocks: [block] });
@@ -137,6 +151,20 @@ export async function documentPagePlan(
       mode: "replace",
       target: { pageSchemaUid },
       assets: {},
+      ...(grouped && {
+        defaults: {
+          collections: {
+            [collection]: {
+              fieldGroups: [
+                { key: "document", title: profile.title, fields: [...header, config.statusField] },
+                ...(linesTable.length
+                  ? [{ key: "lines", title: "Lines", fields: [config.linesField] }]
+                  : []),
+              ],
+            },
+          },
+        },
+      }),
       tabs: [
         {
           key: "main",
@@ -156,7 +184,7 @@ export async function documentPagePlan(
                   popup: popup({
                     type: "details",
                     binding: "currentRecord",
-                    fields: [...header, config.statusField, ...linesTable],
+                    ...layout([...header, config.statusField]),
                   }),
                 },
                 { type: "edit", popup: popup(form("editForm", "currentRecord")) },

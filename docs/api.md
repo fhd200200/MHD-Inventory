@@ -223,6 +223,8 @@ a page in the **Inventory** menu, named as the profile, for that collection's do
 The fields are those a person fills in, in the order NocoBase lists them: fields with a
 UI, less system fields (id, created and updated at and by, sort), keys behind relations,
 lists of records other than the lines, and, in the lines, the link back to the document.
+A document with more than ten fields, counting its status and lines, is laid out in two
+groups, the document's own fields and its lines, as NocoBase asks of forms that size.
 `documentPagePlan` (`{ collection, pageSchemaUid }`, permission
 `pm.mhd-inventory.configure`) returns this layout as a NocoBase page blueprint, with the
 status field, statuses and lines field; the client lays it out with

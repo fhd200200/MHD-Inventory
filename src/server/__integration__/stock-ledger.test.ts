@@ -414,6 +414,8 @@ describe("The page of a document collection", () => {
       mode: "replace",
       target: { pageSchemaUid: "pg-deliveries" },
     });
+    // A small document needs no field groups.
+    expect(plan.blueprint).not.toHaveProperty("defaults");
     const [list] = plan.blueprint.tabs[0]!.blocks as Array<{
       type: string;
       collection: string;
@@ -481,5 +483,57 @@ describe("The page of a document collection", () => {
     expect(given.get("status")).toBe("open");
     // A posted or cancelled status still cannot be given to a new document.
     await expect(repo.create({ values: { code: "DN-3", status: "done" } })).rejects.toThrow();
+  });
+
+  it("lays out a document with more than ten fields in groups, as NocoBase asks", async () => {
+    // NocoBase refuses a page whose forms show more than ten fields without groups.
+    for (let i = 1; i <= 7; i++) {
+      await app.db.getRepository("collections.fields", "deliveries").create({
+        values: { name: `extra${i}`, type: "string", interface: "input" },
+        context: {},
+      });
+    }
+    const res = await call(root, "documentPagePlan", {
+      collection: "deliveries",
+      pageSchemaUid: "pg-wide",
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    type Block = Record<string, unknown> & { fields?: unknown[] };
+    type Action = { popup: { blocks: Block[] } };
+    const blueprint = (
+      res.data as {
+        blueprint: {
+          defaults?: unknown;
+          tabs: Array<{ blocks: Array<Block & { actions: Action[]; recordActions: Action[] }> }>;
+        };
+      }
+    ).blueprint;
+    const header = ["code", "doc_date", "warehouse", "notes"].concat(
+      [1, 2, 3, 4, 5, 6, 7].map((i) => `extra${i}`),
+    );
+    const lines = { field: "lines", fieldType: "subTable", fields: ["item", "quantity"] };
+    expect(blueprint.defaults).toEqual({
+      collections: {
+        deliveries: {
+          fieldGroups: [
+            { key: "document", title: "Deliveries", fields: [...header, "status"] },
+            { key: "lines", title: "Lines", fields: ["lines"] },
+          ],
+        },
+      },
+    });
+    const list = blueprint.tabs[0]!.blocks[0]!;
+    // The list keeps its first columns.
+    expect(list.fields).toEqual([...header.slice(0, 5), "status"]);
+    const groups = (fields: unknown[]) => [
+      { key: "document", title: "Deliveries", fields },
+      { key: "lines", title: "Lines", fields: [lines] },
+    ];
+    const add = list.actions[0]!.popup.blocks[0];
+    const [view, edit] = list.recordActions.slice(0, 2).map((a) => a.popup.blocks[0]);
+    expect(add).toMatchObject({ type: "createForm", fieldGroups: groups(header) });
+    expect(edit).toMatchObject({ type: "editForm", fieldGroups: groups(header) });
+    expect(view).toMatchObject({ type: "details", fieldGroups: groups([...header, "status"]) });
+    for (const block of [add, edit, view]) expect(block).not.toHaveProperty("fields");
   });
 });
