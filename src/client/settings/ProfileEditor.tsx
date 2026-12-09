@@ -306,7 +306,7 @@ export function ProfileEditor(props: {
           </Form.Item>
           <Form.Item
             name="factor"
-            label={t("Unit factor")}
+            label={t("Conversion factor")}
             tooltip={t("Base units in one unit of the line, e.g. 1000 for t to kg.")}
           >
             <Select options={refs} showSearch allowClear style={{ width: 260 }} />

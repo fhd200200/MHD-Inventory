@@ -253,7 +253,7 @@ export class StockReconciliationBlockModel extends BlockModel {
     );
   }
 }
-StockReconciliationBlockModel.define({ label: tExpr("Stock reconciliation", { ns: NS }) });
+StockReconciliationBlockModel.define({ label: tExpr("Stock consistency check", { ns: NS }) });
 
 // ---- "Available" columns -------------------------------------------------------
 

@@ -183,7 +183,7 @@ describe("createInventoryPages", () => {
     });
     expect(requests.map((r) => [r.url, r.data.parentId ?? r.data.title])).toEqual([
       ["flowModels:save", "grid103"],
-      ["flowSurfaces:createPage", "«Stock reconciliation»"],
+      ["flowSurfaces:createPage", "«Stock consistency check»"],
       ["flowModels:save", "grid104"],
     ]);
     expect(pages()).toMatchObject({ ledger: "103", pending: {} });
@@ -204,7 +204,7 @@ describe("createInventoryPages", () => {
     expect(requests.map((r) => [r.url, r.data.parentId ?? r.data.title])).toEqual([
       ["flowModels:findOne", `${uid}-tab`],
       ["flowModels:save", "grid103"],
-      ["flowSurfaces:createPage", "«Stock reconciliation»"],
+      ["flowSurfaces:createPage", "«Stock consistency check»"],
       ["flowModels:save", "grid104"],
     ]);
     expect(pages()).toMatchObject({ ledger: "103", pending: {}, planned: {} });

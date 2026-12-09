@@ -16,7 +16,7 @@ export const DEFAULT_PAGES = [
   },
   {
     key: "reconciliation",
-    title: "Stock reconciliation",
+    title: "Stock consistency check",
     icon: "AuditOutlined",
     block: "StockReconciliationBlockModel",
   },

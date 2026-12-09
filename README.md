@@ -23,7 +23,7 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    red when a line takes more than is left. The same column works in a table of a document's lines.
    Or let the plugin make the stock pages: **Settings > MHD Inventory > Pages > Create
    inventory pages** adds an **Inventory** menu with **Stock balances**, **Stock ledger**
-   (every move, by item, warehouse, type and dates) and **Stock reconciliation**.
+   (every move, by item, warehouse, type and dates) and **Stock consistency check**.
    On the same tab, **Make page** next to a document type makes its page: the list with
    Post and Cancel posting, the add and edit forms with the lines and **Available**, and
    the view with the document's stock moves.
@@ -40,8 +40,8 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    **OPEN**), fill its lines from Excel with the **Import** action on its lines, and post
    it. It must be the first move of each item in the warehouse, with a unit cost. See
    [docs/api.md](docs/api.md#opening-balances).
-7. To check the numbers, set where the cost entries are in **Reconciliation** settings,
-   and add the block **Stock reconciliation** to a page. It shows, up to a date, any
+7. To check the numbers, set where the cost entries are in **Consistency check** settings,
+   and add the block **Stock consistency check** to a page. It shows, up to a date, any
    balance that does not match its moves and any document whose stock value does not
    match its cost entries, with an export for Excel. See
    [docs/api.md](docs/api.md#reconciliation).

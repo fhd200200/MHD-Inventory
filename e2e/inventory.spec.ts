@@ -323,7 +323,7 @@ test("the storekeeper cancels the posting, in Arabic", async ({ browser }) => {
   await expect(page.locator("[dir=rtl]", { has: dialog })).toBeVisible();
   await docShot(page, "cancel-dialog-ar");
   await page.getByTestId("mhd-inv-confirm-cancel").click();
-  await expect(page.getByText("اتلغى الترحيل.")).toBeVisible();
+  await expect(page.getByText("تم إلغاء الترحيل.")).toBeVisible();
   await expect(row(page, "RCV-1")).toContainText("Cancelled");
   // A cancelled document shows neither.
   await expect(row(page, "RCV-1").getByRole("button", { name: "ترحيل", exact: true })).toHaveCount(
@@ -332,7 +332,7 @@ test("the storekeeper cancels the posting, in Arabic", async ({ browser }) => {
   await expect(row(page, "RCV-1").getByRole("button", { name: "إلغاء الترحيل" })).toHaveCount(0);
 
   await page.goto(stockUrl);
-  await expect(page.getByTestId("mhd-inv-balances")).toContainText("مفيش مخزون لسه.");
+  await expect(page.getByTestId("mhd-inv-balances")).toContainText("لا يوجد مخزون بعد.");
   await close();
 });
 
@@ -485,7 +485,7 @@ test("an administrator reconciles stock with cost", async ({ page, request }) =>
 
   await login(page, ADMIN.account, ADMIN.password);
   await page.goto("/admin/settings/mhd-inventory");
-  await page.getByRole("tab", { name: "Reconciliation" }).click();
+  await page.getByRole("tab", { name: "Consistency check" }).click();
   const panel = page.locator(".ant-tabs-tabpane-active");
   await choose(panel, page, "Cost collection", "Costs (e2e_costs)");
   await choose(
@@ -518,7 +518,7 @@ test("an administrator reconciles stock with cost", async ({ page, request }) =>
   await addFrom(
     page,
     page.getByRole("button", { name: "Add block" }).first(),
-    "Stock reconciliation",
+    "Stock consistency check",
   );
   const report = page.getByTestId("mhd-inv-reconciliation");
   await expect(report).toContainText("balances checked: everything matches.");
@@ -537,7 +537,7 @@ test("an administrator reconciles stock with cost", async ({ page, request }) =>
     page.waitForEvent("download"),
     report.getByRole("button", { name: "Export for Excel" }).click(),
   ]);
-  expect(download.suggestedFilename()).toMatch(/^stock-reconciliation-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect(download.suggestedFilename()).toMatch(/^stock-consistency-check-\d{4}-\d{2}-\d{2}\.csv$/);
   const path = await download.path();
   const text = (await import("node:fs")).readFileSync(path, "utf8");
   expect(text.charCodeAt(0)).toBe(0xfeff);
@@ -933,7 +933,7 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   await open("balances", "Stock balances");
   await expect(page.getByTestId("mhd-inv-balances")).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Stock ledger" }).first()).toBeVisible();
-  await open("reconciliation", "Stock reconciliation");
+  await open("reconciliation", "Stock consistency check");
   await expect(page.getByTestId("mhd-inv-reconciliation")).toBeVisible();
   await open("ledger", "Stock ledger");
   const ledger = page.getByTestId("mhd-inv-stock-ledger");
