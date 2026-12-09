@@ -377,8 +377,8 @@ export function perLine(cost: string, factor: string | number | null): string {
 /**
  * A line's unit cost as the engine takes it: in base currency (times the exchange rate,
  * when the profile has one) and per base unit (divided by the conversion factor), in one
- * step so it is rounded once. A profile with an exchange rate refuses an empty rate
- * (NaN), so a cost is never posted in the wrong currency.
+ * step so it is rounded once. A profile with an exchange rate refuses an empty, zero or
+ * negative rate (NaN), so a cost is never posted in the wrong currency or for free.
  */
 export function baseUnitCost(
   cost: unknown,
@@ -388,7 +388,8 @@ export function baseUnitCost(
   const c = numeric(cost);
   if (c === null || c === "") return null;
   const r = rate === undefined ? 1 : numeric(rate);
-  if (r === null || r === "") return NaN;
+  // A missing, zero or negative rate would post the stock at no cost or below it.
+  if (r === null || r === "" || !(Number(r) > 0)) return NaN;
   const f = numeric(factor);
   if (Number(r) === 1 && isOne(f)) return c;
   try {

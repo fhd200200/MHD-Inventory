@@ -16,8 +16,11 @@ describe("baseUnitCost", () => {
     expect(baseUnitCost("2300", undefined, "1000")).toBe("2.300000");
   });
 
-  it("refuses an empty exchange rate when the profile has one", () => {
+  it("refuses an empty, zero or negative exchange rate when the profile has one", () => {
     expect(baseUnitCost("2480", null, null)).toBeNaN();
     expect(baseUnitCost("2480", "", null)).toBeNaN();
+    expect(baseUnitCost("2480", "0", null)).toBeNaN();
+    expect(baseUnitCost("2480", 0, "1000")).toBeNaN();
+    expect(baseUnitCost("2480", "-3.6725", null)).toBeNaN();
   });
 });
