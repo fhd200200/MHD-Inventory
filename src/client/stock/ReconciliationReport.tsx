@@ -7,6 +7,7 @@ import { amount, money } from "../documents/MovesTable";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
 import { LedgerTable } from "./LedgerTable";
+import { Tip } from "../Tip";
 
 type T = (key: string, options?: Record<string, unknown>) => string;
 
@@ -192,6 +193,7 @@ export function ReconciliationReport({ api }: { api: InventoryApi }) {
     <div data-testid="mhd-inv-reconciliation">
       <Space wrap style={{ marginBottom: 12 }}>
         <Typography.Text>{t("As of")}</Typography.Text>
+        <Tip title={t("Checks the stock and the cost up to the end of this day.")} />
         <DatePicker
           value={asOf}
           allowClear={false}
@@ -200,6 +202,7 @@ export function ReconciliationReport({ api }: { api: InventoryApi }) {
         />
         <Switch size="small" checked={all} onChange={setAll} />
         <Typography.Text>{t("Show matching rows")}</Typography.Text>
+        <Tip title={t("Off: only rows with a difference. On: every row.")} />
         <Button onClick={() => void run()} loading={busy}>
           {t("Refresh")}
         </Button>

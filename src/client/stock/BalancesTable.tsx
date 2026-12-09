@@ -5,6 +5,7 @@ import type { ApiError, BalanceRow, InventoryApi } from "../api";
 import { amount, money } from "../documents/MovesTable";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
+import { Tip } from "../Tip";
 
 /** Current stock per item, warehouse and dimensions, with its value and average cost. */
 export function BalancesTable(props: { api: InventoryApi; warehouse?: string; pageSize?: number }) {
@@ -46,6 +47,7 @@ export function BalancesTable(props: { api: InventoryApi; warehouse?: string; pa
           }}
         />
         <Typography.Text>{t("Show empty balances")}</Typography.Text>
+        <Tip title={t("Also list stock that is now zero.")} />
       </Space>
       {error && <Alert type="error" showIcon message={errorText(t, error)} />}
       <Table<BalanceRow>

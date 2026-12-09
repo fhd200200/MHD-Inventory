@@ -5,6 +5,7 @@ import type { ApiError, InventoryApi, LedgerRow, Option } from "../api";
 import { amount, money } from "../documents/MovesTable";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
+import { Tip } from "../Tip";
 
 const PAGE_SIZE = 20;
 
@@ -104,6 +105,11 @@ export function StockLedger(props: { api: InventoryApi }) {
           data-testid="mhd-inv-ledger-to"
           placeholder={t("To")}
           onChange={(value: Day) => narrow({ toDate: day(value) })}
+        />
+        <Tip
+          title={t(
+            "Narrow the moves by item, warehouse, transaction type and posting dates; both dates are included.",
+          )}
         />
       </Space>
       {filtersError && <Alert type="error" showIcon message={errorText(t, filtersError)} />}

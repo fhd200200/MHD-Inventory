@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Help tips: every field in the plugin's settings, forms, workflow nodes and the Cancel posting dialog, and the controls of the Stock balances, Stock ledger and Stock consistency check blocks, have a (?) tip that says what the field is for and what it changes.
+- A unit test that every UI text has an Arabic translation, in Modern Standard Arabic.
+
 ### Changed
 
 - The stock consistency check exports a real Excel file (`.xlsx`) instead of CSV: **Export to Excel** gives `stock-consistency-check-<date>.xlsx`, made on the server with the reader's access, a sheet per check, amounts as numbers, headers in the reader's language and right to left in Arabic. New action `reconcileExport` (permission `pm.mhd-inventory.view`).

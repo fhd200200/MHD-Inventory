@@ -33,6 +33,7 @@ import { clearProfileCache } from "../profileCache";
 import { PagesTab } from "./PagesTab";
 import { ProfileEditor } from "./ProfileEditor";
 import { ReconciliationTab } from "./ReconciliationTab";
+import { Tip } from "../Tip";
 
 const ACTIONS = ["receive", "issue", "transfer", "adjust"] as const;
 
@@ -282,6 +283,9 @@ function TypesTab({ api }: { api: InventoryApi }) {
           <Form.Item
             name="code"
             label={t("Code")}
+            tooltip={t(
+              "A short unique code, such as RCV-MAT, kept on each stock move. It cannot change later.",
+            )}
             rules={[
               {
                 required: true,
@@ -292,16 +296,35 @@ function TypesTab({ api }: { api: InventoryApi }) {
           >
             <Input disabled={editing !== "new"} />
           </Form.Item>
-          <Form.Item name="title" label={t("Title")} rules={[{ required: true }]}>
+          <Form.Item
+            name="title"
+            label={t("Title")}
+            tooltip={t("The name users see for this transaction type.")}
+            rules={[{ required: true }]}
+          >
             <Input />
           </Form.Item>
-          <Form.Item name="action" label={t("Action")} rules={[{ required: true }]}>
+          <Form.Item
+            name="action"
+            label={t("Action")}
+            tooltip={t(
+              "Receive adds stock, issue takes it out, transfer moves it between warehouses, adjust corrects it up or down.",
+            )}
+            rules={[{ required: true }]}
+          >
             <Select
               disabled={!!editing && editing !== "new" && editing.builtIn}
               options={ACTIONS.map((a) => ({ value: a, label: t(a) }))}
             />
           </Form.Item>
-          <Form.Item name="affectsCost" label={t("Feeds cost control")} valuePropName="checked">
+          <Form.Item
+            name="affectsCost"
+            label={t("Feeds cost control")}
+            tooltip={t(
+              "Its postings count as cost: workflows on the Inventory event can take only these, and the consistency check compares them with the cost entries.",
+            )}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
           <Form.Item noStyle dependencies={["action"]}>
@@ -320,7 +343,12 @@ function TypesTab({ api }: { api: InventoryApi }) {
               ) : null
             }
           </Form.Item>
-          <Form.Item name="enabled" label={t("Enabled")} valuePropName="checked">
+          <Form.Item
+            name="enabled"
+            label={t("Enabled")}
+            tooltip={t("When off, documents of this type cannot be posted.")}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
         </Form>
@@ -396,7 +424,11 @@ function StockSettingsTab({ api }: { api: InventoryApi }) {
         >
           <Select options={collections} allowClear showSearch />
         </Form.Item>
-        <Form.Item name="warehousesCollection" label={t("Warehouses collection")}>
+        <Form.Item
+          name="warehousesCollection"
+          label={t("Warehouses collection")}
+          tooltip={t("For warehouse names in stock lists.")}
+        >
           <Select options={collections} allowClear showSearch />
         </Form.Item>
         <Button type="primary" htmlType="submit" disabled={!settings}>
@@ -404,7 +436,20 @@ function StockSettingsTab({ api }: { api: InventoryApi }) {
         </Button>
       </Form>
 
-      <Card size="small" title={t("Negative stock")} style={{ marginTop: 24, maxWidth: 520 }}>
+      <Card
+        size="small"
+        title={
+          <Space>
+            {t("Negative stock")}
+            <Tip
+              title={t(
+                "By default no warehouse may go below zero. A warehouse listed here may: an issue can take more than the stock on hand.",
+              )}
+            />
+          </Space>
+        }
+        style={{ marginTop: 24, maxWidth: 520 }}
+      >
         <Table<WarehouseRule>
           size="small"
           rowKey="warehouse"
@@ -434,6 +479,7 @@ function StockSettingsTab({ api }: { api: InventoryApi }) {
             value={newRule}
             onChange={(e) => setNewRule(e.target.value)}
           />
+          <Tip title={t("The warehouse's key, as stored in the documents' warehouse field.")} />
           <Button
             disabled={!newRule.trim()}
             onClick={async () => {

@@ -272,6 +272,82 @@ export const AR: Record<string, string> = {
     "يقوم مسؤول آخر بإنشاء صفحات المخزون الآن. حاول مرة أخرى بعد دقيقة.",
   "Makes an Inventory menu with ready pages. They are ordinary pages: change them in the UI editor as you like. Pages already made are left as they are; a deleted one is made again.":
     'ينشئ قائمة "المخزون" بصفحات جاهزة. هي صفحات عادية يمكنك تعديلها بمحرر الواجهة كما تريد. الصفحات المُنشأة سابقًا تبقى كما هي، والمحذوفة يُعاد إنشاؤها.',
+  "Table column settings": "إعدادات عمود الجدول",
+  "Column title": "عنوان العمود",
+  "Column width": "عرض العمود",
+  // Help tips on fields and block controls.
+  "The collection of the documents to post, such as goods receipts.":
+    "جدول المستندات التي تُرحَّل، مثل أذون الاستلام.",
+  "The name users see for this document type.":
+    "الاسم الذي يراه المستخدمون لهذا النوع من المستندات.",
+  "What posting does to the stock (receive, issue, transfer or adjust) and the code on each stock move.":
+    "ما يفعله الترحيل بالمخزون (استلام أو صرف أو تحويل أو تسوية)، والرمز المسجل على كل حركة مخزون.",
+  "When off, new documents cannot be posted; posted ones stay as they are.":
+    "عند الإيقاف لا يمكن ترحيل مستندات جديدة، وتبقى المستندات المرحّلة كما هي.",
+  "The one-to-many field that holds the document's lines.":
+    "حقل العلاقة (واحد إلى متعدد) الذي يحتوي بنود المستند.",
+  "The field that holds the document's status. Only posting and cancelling change it.":
+    "الحقل الذي يحتوي حالة المستند. يغيّره الترحيل والإلغاء فقط.",
+  "The status of a document not posted yet. A new document starts with it.":
+    "حالة المستند الذي لم يُرحَّل بعد. يبدأ بها المستند الجديد.",
+  "The status posting sets. A posted document cannot be edited or deleted.":
+    "الحالة التي يضعها الترحيل. لا يمكن تعديل المستند المرحّل أو حذفه.",
+  "The status cancelling sets. A cancelled document cannot be posted again.":
+    "الحالة التي يضعها إلغاء الترحيل. لا يمكن ترحيل المستند الملغى مرة أخرى.",
+  "The document's own date, shown with its moves in the stock ledger.":
+    "تاريخ المستند نفسه، ويظهر مع حركاته في دفتر حركة المخزون.",
+  "The line field with the item (a many-to-one field to the items).":
+    "حقل البند الذي يحتوي الصنف (علاقة بجدول الأصناف).",
+  "The warehouse of each line: a field of the line, or of the document such as doc.warehouse.":
+    "مخزن كل بند: حقل في البند، أو حقل في المستند مثل doc.warehouse.",
+  "For a transfer: the warehouse the stock moves into.":
+    "في التحويل: المخزن الذي ينتقل إليه المخزون.",
+  "The line field with the quantity, in the line's unit.":
+    "حقل البند الذي يحتوي الكمية بوحدة البند.",
+  "After posting, the unit cost the posting used is written to this line field.":
+    "بعد الترحيل تُكتب تكلفة الوحدة التي استخدمها الترحيل في حقل البند هذا.",
+  "After posting, the line's stock value (quantity times unit cost) is written to this line field.":
+    "بعد الترحيل تُكتب قيمة البند في المخزون (الكمية مضروبة في تكلفة الوحدة) في حقل البند هذا.",
+  "A short unique code, such as RCV-MAT, kept on each stock move. It cannot change later.":
+    "رمز قصير فريد، مثل RCV-MAT، يُسجَّل على كل حركة مخزون. لا يمكن تغييره لاحقًا.",
+  "The name users see for this transaction type.": "الاسم الذي يراه المستخدمون لنوع الحركة هذا.",
+  "Receive adds stock, issue takes it out, transfer moves it between warehouses, adjust corrects it up or down.":
+    "الاستلام يضيف للمخزون، والصرف يُخرج منه، والتحويل ينقله بين المخازن، والتسوية تصحّحه بالزيادة أو النقص.",
+  "Its postings count as cost: workflows on the Inventory event can take only these, and the consistency check compares them with the cost entries.":
+    "تُعد ترحيلاته تكلفة: يمكن لـ workflow حدث المخزون أن يأخذها وحدها، وتقارنها مراجعة التطابق بقيود التكاليف.",
+  "When off, documents of this type cannot be posted.":
+    "عند الإيقاف لا يمكن ترحيل مستندات من هذا النوع.",
+  "For warehouse names in stock lists.": "لأسماء المخازن في قوائم المخزون.",
+  "The collection where your cost workflow writes the cost entries.":
+    "الجدول الذي يكتب فيه workflow التكاليف قيود التكاليف.",
+  "The field with each cost entry's amount.": "الحقل الذي يحتوي مبلغ كل قيد تكاليف.",
+  "The events that start the workflow: a document posted, a posting cancelled, or both.":
+    "الأحداث التي تشغّل الـ workflow: ترحيل مستند، أو إلغاء ترحيل، أو كلاهما.",
+  "Only documents of these collections start the workflow.":
+    "تشغّل الـ workflow مستندات هذه الجداول فقط.",
+  "Only postings of these transaction types start the workflow.":
+    "تشغّل الـ workflow ترحيلات أنواع الحركات هذه فقط.",
+  "Post the document, or cancel its posting.": "ترحيل المستند، أو إلغاء ترحيله.",
+  "The collection of the document to post.": "جدول المستند المراد ترحيله.",
+  "The document to post, usually a variable from the trigger or an earlier node.":
+    "المستند المراد ترحيله، وغالبًا متغير من الـ trigger أو من عقدة سابقة.",
+  "The date of the stock moves.": "تاريخ حركات المخزون.",
+  "Kept with the cancellation.": "يُحفظ مع الإلغاء.",
+  "The date of the reversing stock moves. Like a posting, it cannot fall in a closed stock period.":
+    "تاريخ حركات المخزون العكسية. مثل الترحيل، لا يمكن أن يقع في فترة مخزون مقفلة.",
+  "Why the posting is cancelled; kept with the cancellation.":
+    "سبب إلغاء الترحيل، ويُحفظ مع الإلغاء.",
+  "Also list stock that is now zero.": "أظهر أيضًا المخزون الذي أصبح رصيده صفرًا.",
+  "Narrow the moves by item, warehouse, transaction type and posting dates; both dates are included.":
+    "صفِّ الحركات حسب الصنف والمخزن ونوع الحركة وتاريخ الترحيل؛ التاريخان داخلان في النتيجة.",
+  "Checks the stock and the cost up to the end of this day.":
+    "يراجع المخزون والتكاليف حتى نهاية هذا اليوم.",
+  "Off: only rows with a difference. On: every row.":
+    "عند الإيقاف: الصفوف التي بها فرق فقط. عند التشغيل: كل الصفوف.",
+  "By default no warehouse may go below zero. A warehouse listed here may: an issue can take more than the stock on hand.":
+    "افتراضيًا لا يُسمح لأي مخزن بالنزول تحت الصفر. المخزن المدرج هنا مسموح له: يمكن صرف أكثر من الرصيد المتوفر فيه.",
+  "The warehouse's key, as stored in the documents' warehouse field.":
+    "مفتاح المخزن كما هو مخزّن في حقل المخزن بالمستندات.",
 };
 
 export function registerLocale(i18n: {

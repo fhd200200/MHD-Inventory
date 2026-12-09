@@ -223,7 +223,12 @@ export function ProfileEditor(props: {
       okButtonProps={{ "data-testid": "mhd-inv-save-profile" } as never}
     >
       <Form form={form} name="mhdInvProfile" layout="vertical" initialValues={initial(profile)}>
-        <Form.Item name="collectionName" label={t("Document collection")} rules={required}>
+        <Form.Item
+          name="collectionName"
+          label={t("Document collection")}
+          tooltip={t("The collection of the documents to post, such as goods receipts.")}
+          rules={required}
+        >
           <Select
             disabled={!!profile}
             showSearch
@@ -234,37 +239,81 @@ export function ProfileEditor(props: {
             }))}
           />
         </Form.Item>
-        <Form.Item name="title" label={t("Title")} rules={required}>
+        <Form.Item
+          name="title"
+          label={t("Title")}
+          tooltip={t("The name users see for this document type.")}
+          rules={required}
+        >
           <Input />
         </Form.Item>
-        <Form.Item name="transactionType" label={t("Transaction type")} rules={required}>
+        <Form.Item
+          name="transactionType"
+          label={t("Transaction type")}
+          tooltip={t(
+            "What posting does to the stock (receive, issue, transfer or adjust) and the code on each stock move.",
+          )}
+          rules={required}
+        >
           <Select
             options={metadata.transactionTypes
               .filter((x) => x.enabled)
               .map((x) => ({ value: x.code, label: `${x.code} — ${x.title}` }))}
           />
         </Form.Item>
-        <Form.Item name="enabled" label={t("Enabled")} valuePropName="checked">
+        <Form.Item
+          name="enabled"
+          label={t("Enabled")}
+          tooltip={t("When off, new documents cannot be posted; posted ones stay as they are.")}
+          valuePropName="checked"
+        >
           <Switch />
         </Form.Item>
 
         <Divider>{t("Document")}</Divider>
-        <Form.Item name="linesField" label={t("Lines field")} rules={required}>
+        <Form.Item
+          name="linesField"
+          label={t("Lines field")}
+          tooltip={t("The one-to-many field that holds the document's lines.")}
+          rules={required}
+        >
           <Select
             options={(doc?.fields ?? []).filter((f) => f.type === "hasMany").map((f) => option(f))}
           />
         </Form.Item>
-        <Form.Item name="statusField" label={t("Status field")} rules={required}>
+        <Form.Item
+          name="statusField"
+          label={t("Status field")}
+          tooltip={t(
+            "The field that holds the document's status. Only posting and cancelling change it.",
+          )}
+          rules={required}
+        >
           <Select options={docFields} showSearch />
         </Form.Item>
         <Space wrap>
-          <Form.Item name="draft" label={t("Draft value")} rules={required}>
+          <Form.Item
+            name="draft"
+            label={t("Draft value")}
+            tooltip={t("The status of a document not posted yet. A new document starts with it.")}
+            rules={required}
+          >
             <Input />
           </Form.Item>
-          <Form.Item name="posted" label={t("Posted value")} rules={required}>
+          <Form.Item
+            name="posted"
+            label={t("Posted value")}
+            tooltip={t("The status posting sets. A posted document cannot be edited or deleted.")}
+            rules={required}
+          >
             <Input />
           </Form.Item>
-          <Form.Item name="cancelled" label={t("Cancelled value")} rules={required}>
+          <Form.Item
+            name="cancelled"
+            label={t("Cancelled value")}
+            tooltip={t("The status cancelling sets. A cancelled document cannot be posted again.")}
+            rules={required}
+          >
             <Input />
           </Form.Item>
         </Space>
@@ -276,7 +325,11 @@ export function ProfileEditor(props: {
           >
             <Select options={dateFields} allowClear style={{ width: 260 }} />
           </Form.Item>
-          <Form.Item name="documentDateField" label={t("Document date field")}>
+          <Form.Item
+            name="documentDateField"
+            label={t("Document date field")}
+            tooltip={t("The document's own date, shown with its moves in the stock ledger.")}
+          >
             <Select options={dateFields} allowClear style={{ width: 260 }} />
           </Form.Item>
         </Space>
@@ -290,18 +343,40 @@ export function ProfileEditor(props: {
 
         <Divider>{t("Lines")}</Divider>
         <Space wrap>
-          <Form.Item name="item" label={t("Item")} rules={required}>
+          <Form.Item
+            name="item"
+            label={t("Item")}
+            tooltip={t("The line field with the item (a many-to-one field to the items).")}
+            rules={required}
+          >
             <Select options={refs} showSearch style={{ width: 260 }} />
           </Form.Item>
-          <Form.Item name="warehouse" label={t("Warehouse")} rules={required}>
+          <Form.Item
+            name="warehouse"
+            label={t("Warehouse")}
+            tooltip={t(
+              "The warehouse of each line: a field of the line, or of the document such as doc.warehouse.",
+            )}
+            rules={required}
+          >
             <Select options={refs} showSearch style={{ width: 260 }} />
           </Form.Item>
           {action === "transfer" && (
-            <Form.Item name="toWarehouse" label={t("Receiving warehouse")} rules={required}>
+            <Form.Item
+              name="toWarehouse"
+              label={t("Receiving warehouse")}
+              tooltip={t("For a transfer: the warehouse the stock moves into.")}
+              rules={required}
+            >
               <Select options={refs} showSearch style={{ width: 260 }} />
             </Form.Item>
           )}
-          <Form.Item name="qty" label={t("Quantity")} rules={required}>
+          <Form.Item
+            name="qty"
+            label={t("Quantity")}
+            tooltip={t("The line field with the quantity, in the line's unit.")}
+            rules={required}
+          >
             <Select options={refs} showSearch style={{ width: 260 }} />
           </Form.Item>
           <Form.Item
@@ -333,10 +408,22 @@ export function ProfileEditor(props: {
 
         <Divider>{t("After posting")}</Divider>
         <Space wrap>
-          <Form.Item name="writeUnitCost" label={t("Write the unit cost to")}>
+          <Form.Item
+            name="writeUnitCost"
+            label={t("Write the unit cost to")}
+            tooltip={t(
+              "After posting, the unit cost the posting used is written to this line field.",
+            )}
+          >
             <Select options={lineFields} allowClear style={{ width: 260 }} />
           </Form.Item>
-          <Form.Item name="writeValue" label={t("Write the value to")}>
+          <Form.Item
+            name="writeValue"
+            label={t("Write the value to")}
+            tooltip={t(
+              "After posting, the line's stock value (quantity times unit cost) is written to this line field.",
+            )}
+          >
             <Select options={lineFields} allowClear style={{ width: 260 }} />
           </Form.Item>
         </Space>
