@@ -92,14 +92,16 @@ export interface Option {
   label: string;
 }
 
+/** A page this plugin makes: a stock page, or the page of a document collection. */
+export type PageName = "balances" | "ledger" | "reconciliation" | `doc:${string}`;
+
 /** What "Create inventory pages" made, by page: the menu route, or null if missing. */
-type PageName = "balances" | "ledger" | "reconciliation";
-export type InventoryPages = Record<"group" | PageName, string | null> & {
-  /** The grid of each page made whose block is not saved yet. */
-  pending?: Partial<Record<PageName, string>>;
-  /** The key a page was made with, while the run that made it has not finished. */
-  planned?: Partial<Record<PageName, string>>;
-};
+export type InventoryPages = { group: string | null } & Partial<Record<PageName, string | null>> & {
+    /** The grid of each page made whose block is not saved yet. */
+    pending?: Partial<Record<PageName, string>>;
+    /** The key a page was made with, while the run that made it has not finished. */
+    planned?: Partial<Record<PageName, string>>;
+  };
 
 /** What to record of the pages just made. */
 export type PagesChange = Partial<Record<"group" | PageName, string | null>> & {
@@ -110,6 +112,15 @@ export type PagesChange = Partial<Record<"group" | PageName, string | null>> & {
   /** The run is over, and lets go of the pages. */
   done?: boolean;
 };
+
+/** The page of a document collection, as the server plans it (see documentPage.ts). */
+export interface DocumentPagePlan {
+  title: string;
+  statusField: string;
+  statuses: { draft: string; posted: string; cancelled: string };
+  linesField: string | null;
+  blueprint: Record<string, unknown>;
+}
 
 export interface ProfileConfig {
   linesField: string;
@@ -331,6 +342,8 @@ export class InventoryApi {
     this.call<{ items: Option[]; warehouses: Option[]; types: Option[] }>("ledgerFilters");
   getPages = () => this.call<InventoryPages>("getPages");
   savePages = (pages: PagesChange) => this.call<InventoryPages>("savePages", pages);
+  documentPagePlan = (collection: string, pageSchemaUid: string) =>
+    this.call<DocumentPagePlan>("documentPagePlan", { collection, pageSchemaUid });
 
   /** Any other NocoBase action, such as the menu and page builder (`flowSurfaces`). */
   async request<T>(url: string, data: unknown, method: "get" | "post" = "post"): Promise<T> {

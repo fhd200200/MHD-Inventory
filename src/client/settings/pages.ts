@@ -1,4 +1,4 @@
-import type { InventoryApi, InventoryPages, PagesChange } from "../api";
+import type { InventoryApi, InventoryPages, PageName, PagesChange } from "../api";
 
 /** The stock pages "Create inventory pages" makes, each with one block of this plugin. */
 export const DEFAULT_PAGES = [
@@ -37,36 +37,79 @@ export const newUid = () =>
     () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)],
   ).join("");
 
+/** A page to make: its menu entry, and what to put on it once it is there. */
+export interface PageSpec<K extends PageName> {
+  key: K;
+  title: string;
+  icon: string;
+  /** Fills the page, given its grid and its key; run again if a run stopped in it. */
+  fill: (where: { grid: string; page?: string }) => Promise<void>;
+}
+
 /**
  * Makes the inventory menu and its pages with NocoBase's page builder (`flowSurfaces`),
  * as an administrator would by hand: ordinary pages, to change in the UI editor.
  * Only what is missing is made: a page made before and still there is left as it is,
  * edits included; one that was deleted is made again. A page's key is chosen and
- * recorded before the page is made, and its grid is marked as waiting for its block
- * until the block is saved, so a run that stops at any step goes on from there the next
- * time, without a second page. The menu needs no such care: NocoBase gives back the
- * menu group of the same title under the same parent rather than making another.
+ * recorded before the page is made, and its grid is marked as waiting until the page is
+ * filled, so a run that stops at any step goes on from there the next time, without a
+ * second page. The menu needs no such care: NocoBase gives back the menu group of the
+ * same title under the same parent rather than making another.
  */
 export async function createInventoryPages(
   api: InventoryApi,
   t: (text: string) => string,
 ): Promise<{ created: DefaultPageKey[]; kept: DefaultPageKey[] }> {
-  // One run at a time: a second administrator pressing the button meanwhile is refused.
+  return makePages(
+    api,
+    t,
+    DEFAULT_PAGES.map((page) => ({
+      key: page.key,
+      title: t(page.title),
+      icon: page.icon,
+      // The block, saved as the UI editor saves a block added to the page.
+      fill: async ({ grid }) => {
+        await api.request("flowModels:save", {
+          uid: blockUid(grid),
+          use: page.block,
+          parentId: grid,
+          subKey: "items",
+          subType: "array",
+          props: {},
+          stepParams: {},
+          sortIndex: 1,
+          flowRegistry: {},
+        });
+      },
+    })),
+  );
+}
+
+/**
+ * Makes the given pages in the inventory menu, one run at a time: a second administrator
+ * pressing a button meanwhile is refused (PAGES_BUSY).
+ */
+export async function makePages<K extends PageName>(
+  api: InventoryApi,
+  t: (text: string) => string,
+  specs: Array<PageSpec<K>>,
+): Promise<{ created: K[]; kept: K[] }> {
   const run = newUid();
   const save = (change: PagesChange) => api.savePages({ ...change, run });
   await save({});
   try {
-    return await makePages(api, t, save);
+    return await makeEach(api, t, save, specs);
   } finally {
     await api.savePages({ run, done: true }).catch(() => undefined);
   }
 }
 
-async function makePages(
+async function makeEach<K extends PageName>(
   api: InventoryApi,
   t: (text: string) => string,
   save: (change: PagesChange) => Promise<InventoryPages>,
-): Promise<{ created: DefaultPageKey[]; kept: DefaultPageKey[] }> {
+  specs: Array<PageSpec<K>>,
+): Promise<{ created: K[]; kept: K[] }> {
   const pages: InventoryPages = await api.getPages();
   let group = pages.group;
   if (!group) {
@@ -78,10 +121,12 @@ async function makePages(
     group = String(menu.routeId);
     await save({ group });
   }
-  const created: DefaultPageKey[] = [];
-  const kept: DefaultPageKey[] = [];
-  for (const page of DEFAULT_PAGES) {
-    const planned = pages.planned?.[page.key];
+  const created: K[] = [];
+  const kept: K[] = [];
+  for (const page of specs) {
+    // A change for this page only (a computed key reads as any string to TypeScript).
+    const at = <V>(value: V) => ({ [page.key]: value }) as Partial<Record<PageName, V>>;
+    let planned = pages.planned?.[page.key];
     let route = pages[page.key];
     let grid = route ? pages.pending?.[page.key] : undefined;
     if (route && !grid && planned) {
@@ -98,39 +143,24 @@ async function makePages(
       continue;
     }
     if (!grid) {
-      const uid = newUid();
-      await save({ planned: { [page.key]: uid } });
+      planned = newUid();
+      await save({ planned: at(planned) });
       const made = await api.request<{ routeId: string | number; gridUid: string }>(
         "flowSurfaces:createPage",
         {
-          title: t(page.title),
+          title: page.title,
           icon: page.icon,
           parentMenuRouteId: group,
-          pageSchemaUid: uid,
-          tabSchemaUid: tabUid(uid),
+          pageSchemaUid: planned,
+          tabSchemaUid: tabUid(planned),
         },
       );
       route = String(made.routeId);
       grid = made.gridUid;
-      await save({ [page.key]: route, pending: { [page.key]: grid } });
+      await save({ ...at(route), pending: at(grid) });
     }
-    // The block, saved as the UI editor saves a block added to the page.
-    await api.request("flowModels:save", {
-      uid: blockUid(grid),
-      use: page.block,
-      parentId: grid,
-      subKey: "items",
-      subType: "array",
-      props: {},
-      stepParams: {},
-      sortIndex: 1,
-      flowRegistry: {},
-    });
-    await save({
-      [page.key]: route,
-      pending: { [page.key]: null },
-      planned: { [page.key]: null },
-    });
+    await page.fill({ grid, page: planned });
+    await save({ ...at(route), pending: at(null), planned: at(null) });
     created.push(page.key);
   }
   return { created, kept };

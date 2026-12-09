@@ -15,6 +15,8 @@ interface WriteOptions {
 
 interface DocumentWatch {
   statusField: string;
+  /** The status a new document starts in when it is given none. */
+  draft: string;
   /** Statuses only posting sets, after which the document is read-only. */
   locked: Set<string>;
 }
@@ -94,6 +96,7 @@ export class DocumentGuards {
           const config = parsed.data;
           documents.set(name, {
             statusField: config.statusField,
+            draft: config.statuses.draft,
             locked: new Set([config.statuses.posted, config.statuses.cancelled]),
           });
           const field = this.db.getCollection(name).getField(config.linesField)?.options as
@@ -147,6 +150,10 @@ export class DocumentGuards {
     const next = instance.get(doc.statusField);
     if (instance.isNewRecord) {
       if (doc.locked.has(String(next))) throw statusError();
+      // A new document with no status is a draft (the document pages leave it out).
+      if (next === null || next === undefined || next === "") {
+        instance.set(doc.statusField, doc.draft);
+      }
       return;
     }
     if (kind === "save" && instance.changed() === false) return;

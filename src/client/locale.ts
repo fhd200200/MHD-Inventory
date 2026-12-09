@@ -259,6 +259,14 @@ export const AR: Record<string, string> = {
   "Pages made: {{count}}. Reload the page to see them in the menu.":
     "اتعمل {{count}} صفحة. اعمل تحديث للصفحة عشان تظهر في القايمة.",
   "Every page is there already.": "كل الصفحات موجودة أصلًا.",
+  "Document pages": "صفحات المستندات",
+  "A page for each document type: its list with Post and Cancel, a form with its lines and the stock available, and a view with its stock moves. The status is set by posting and cancelling, and a posted document cannot be edited or deleted.":
+    "صفحة لكل نوع مستند: قائمة المستندات فيها زرار الترحيل والإلغاء، وفورم فيه السطور والكمية المتاحة، وشاشة عرض فيها حركات المخزون. الحالة بتتغير بالترحيل والإلغاء بس، والمستند المرحّل مايتعدلش ومايتمسحش.",
+  "Set up a document profile first, on the Document profiles tab.":
+    "ظبط ملف مستند الأول من تبويب ملفات المستندات.",
+  "Make page": "اعمل الصفحة",
+  "Page made. Reload the page to see it in the menu.":
+    "الصفحة اتعملت. اعمل تحديث للصفحة عشان تشوفها في المنيو.",
   "Another administrator is making the inventory pages. Try again in a minute.":
     "في أدمن تاني بيعمل صفحات المخزون دلوقتي. جرّب تاني بعد دقيقة.",
   "Makes an Inventory menu with ready pages. They are ordinary pages: change them in the UI editor as you like. Pages already made are left as they are; a deleted one is made again.":
