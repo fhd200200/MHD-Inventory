@@ -33,7 +33,14 @@ const CONFIGURE_ACTIONS = [
 ];
 
 /** Reading stock: granted by `pm.mhd-inventory.view` and the other inventory permissions. */
-const READ_STOCK = ["balances", "moves", "ledgerFilters", "reconcile", "available"];
+const READ_STOCK = [
+  "balances",
+  "moves",
+  "ledgerFilters",
+  "reconcile",
+  "reconcileExport",
+  "available",
+];
 /** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
 const SNIPPET = "pm.mhd-inventory";
 
@@ -133,6 +140,24 @@ export default class MhdInventoryServer extends Plugin {
         listWarehouseRules: run(() => s.listWarehouseRules()),
         saveWarehouseRule: run((_a, v) => s.saveWarehouseRule(v)),
         reconcile: run((a, v) => s.reconcile(a, v)),
+        reconcileExport: async (ctx: Context, next: Next) => {
+          try {
+            const file = await s.reconcileExport(actorOf(ctx), ctx.action.params.values ?? {});
+            ctx.withoutDataWrapping = true;
+            ctx.set(
+              "Content-Type",
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            );
+            ctx.set("Content-Disposition", `attachment; filename="${file.fileName}"`);
+            ctx.body = file.content;
+          } catch (error) {
+            if (error instanceof InventoryError && !rendered) {
+              ctx.throw(error.status, error.message, { code: error.code, details: error.details });
+            }
+            throw error;
+          }
+          await next();
+        },
         getReconciliation: run(() => s.getReconciliation()),
         saveReconciliation: run((_a, v) => s.saveReconciliation(v)),
         getPages: run(() => s.getPages()),

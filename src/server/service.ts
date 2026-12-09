@@ -16,6 +16,7 @@ import {
   type StockKey,
 } from "./engine";
 import { documentPagePlan } from "./documentPage";
+import { consistencyWorkbook, workbookTexts } from "./reportXlsx";
 import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
@@ -830,6 +831,20 @@ export class InventoryService {
     const input = parse(reconcileInput, values);
     const reconciler = new Reconciler(this.db, (rows) => this.labels(rows));
     return reconciler.run(actor, input, await this.getReconciliation(), today());
+  }
+
+  /**
+   * The same report as an Excel workbook, named for its date. The texts come from the
+   * client in the reader's language; the figures are read here, with the reader's access.
+   */
+  async reconcileExport(actor: Actor, values: unknown) {
+    const { labels, rtl, ...query } = (values ?? {}) as Record<string, unknown>;
+    const texts = parse(workbookTexts, { labels, rtl });
+    const report = await this.reconcile(actor, query);
+    return {
+      fileName: `stock-consistency-check-${report.asOf}.xlsx`,
+      content: await consistencyWorkbook(report, texts),
+    };
   }
 
   async getReconciliation(): Promise<ReconciliationSettings> {

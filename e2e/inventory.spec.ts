@@ -535,13 +535,25 @@ test("an administrator reconciles stock with cost", async ({ page, request }) =>
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    report.getByRole("button", { name: "Export for Excel" }).click(),
+    report.getByRole("button", { name: "Export to Excel" }).click(),
   ]);
-  expect(download.suggestedFilename()).toMatch(/^stock-consistency-check-\d{4}-\d{2}-\d{2}\.csv$/);
-  const path = await download.path();
-  const text = (await import("node:fs")).readFileSync(path, "utf8");
-  expect(text.charCodeAt(0)).toBe(0xfeff);
-  expect(text).toContain(`Receipts,${rcv4.id},E2E-RCV,120.00,0,0.00,-120.00,Differs`);
+  expect(download.suggestedFilename()).toMatch(/^stock-consistency-check-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  const book = new (await import("exceljs")).default.Workbook();
+  await book.xlsx.readFile(await download.path());
+  expect(book.worksheets.map((w) => w.name)).toEqual([
+    "Stock against its moves",
+    "Stock against cost",
+  ]);
+  const costRows = book.getWorksheet(2)?.getSheetValues().slice(4) as unknown[][];
+  expect(costRows.map((r) => r && [r[1], r[2], r[3], r[4], r[6], r[7], r[8]])).toContainEqual([
+    "Receipts",
+    String(rcv4.id),
+    "E2E-RCV",
+    120,
+    0,
+    -120,
+    "Differs",
+  ]);
 });
 
 test("an administrator brings in opening stock from Excel", async ({ page, request }) => {

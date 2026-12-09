@@ -6,6 +6,7 @@ export interface RequestClient {
     data?: unknown;
     params?: unknown;
     skipNotify?: boolean;
+    responseType?: "blob";
   }): Promise<{ data?: { data?: unknown } }>;
 }
 
@@ -257,6 +258,19 @@ export interface Reconciliation {
       };
 }
 
+/** A failed file request carries its JSON error body as a Blob: read it back as JSON. */
+async function blobErrors(error: unknown): Promise<unknown> {
+  const response = (error as { response?: { data?: unknown } })?.response;
+  const data = response?.data;
+  if (!response || typeof Blob === "undefined" || !(data instanceof Blob)) return error;
+  try {
+    response.data = JSON.parse(await data.text());
+  } catch {
+    response.data = undefined;
+  }
+  return error;
+}
+
 export function toApiError(error: unknown): ApiError {
   const response = (error as { response?: { status?: number; data?: { errors?: ApiError[] } } })
     ?.response;
@@ -384,6 +398,24 @@ export class InventoryApi {
   }) => this.call<Availability>("available", query);
   reconcile = (query: { asOf?: string; all?: boolean }) =>
     this.call<Reconciliation>("reconcile", query);
+  /** The report as an Excel file, its texts in the reader's language. */
+  reconcileExport = async (
+    query: { asOf?: string; all?: boolean },
+    texts: { labels: Record<string, string>; rtl: boolean },
+  ): Promise<Blob> => {
+    try {
+      const res = await this.client.request({
+        url: "mhdInventory:reconcileExport",
+        method: "post",
+        data: { ...query, ...texts },
+        responseType: "blob",
+        skipNotify: true,
+      });
+      return res.data as unknown as Blob;
+    } catch (error) {
+      throw toApiError(await blobErrors(error));
+    }
+  };
   getReconciliation = () => this.call<ReconciliationSettings>("getReconciliation");
   saveReconciliation = (values: ReconciliationSettings) =>
     this.call<ReconciliationSettings>("saveReconciliation", values);

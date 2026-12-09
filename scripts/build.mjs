@@ -7,6 +7,7 @@
 // (React, antd, flow-engine…) are external.
 import { build } from "esbuild";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { builtinModules } from "node:module";
 
 const minify = !process.argv.includes("--dev");
 
@@ -62,7 +63,8 @@ function externalsOf(metafile) {
       if (
         imported.external &&
         !imported.path.startsWith("<") &&
-        !imported.path.startsWith("node:")
+        !imported.path.startsWith("node:") &&
+        !builtinModules.includes(imported.path)
       ) {
         used.add(imported.path);
       }
