@@ -19,8 +19,19 @@ type Texts = z.infer<typeof workbookTexts>;
 const QTY = "#,##0.####";
 const MONEY = "#,##0.00";
 
-/** A decimal string as an Excel number (Excel keeps 15 digits; the text is exact). */
-const num = (v: string) => (v === "" ? null : Number(v));
+/** Excel keeps 15 significant digits; a longer number would be rounded. */
+const EXCEL_DIGITS = 15;
+
+/**
+ * A decimal string as an Excel number, so it can be summed and filtered. One with more
+ * significant digits than Excel keeps stays text, so the workbook never shows a rounded amount.
+ */
+export function num(v: string): number | string | null {
+  if (v === "") return null;
+  const digits = v.replace(/^-/, "").replace(".", "").replace(/^0+/, "");
+  const significant = (v.includes(".") ? digits.replace(/0+$/, "") : digits).length;
+  return significant > EXCEL_DIGITS ? v : Number(v);
+}
 
 /** Excel refuses sheet names over 31 characters or with []:*?/\ in them. */
 const sheetName = (name: string) => name.replace(/[[\]:*?/\\]/g, " ").slice(0, 31);
@@ -53,7 +64,10 @@ function addSheet(
   });
   for (const row of rows) sheet.addRow(row);
   if (rows.length) {
-    sheet.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3, column: columns.length } };
+    sheet.autoFilter = {
+      from: { row: 3, column: 1 },
+      to: { row: 3 + rows.length, column: columns.length },
+    };
   }
   for (const note of notes) sheet.addRow([t(note)]).font = { italic: true };
 }
