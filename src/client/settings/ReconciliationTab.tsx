@@ -130,7 +130,12 @@ export function ReconciliationTab({ api }: { api: InventoryApi }) {
       </Typography.Paragraph>
       {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
       <Form form={form} name="mhdInvReconciliation" layout="vertical" onFinish={submit}>
-        <Form.Item name="collection" label={t("Cost collection")} rules={[{ required: true }]}>
+        <Form.Item
+          name="collection"
+          label={t("Cost collection")}
+          tooltip={t("The collection where your cost workflow writes the cost entries.")}
+          rules={[{ required: true }]}
+        >
           <Select
             showSearch
             options={(metadata?.collections ?? []).map((c) => ({
@@ -155,7 +160,12 @@ export function ReconciliationTab({ api }: { api: InventoryApi }) {
         >
           <Select showSearch options={fields(KEY)} />
         </Form.Item>
-        <Form.Item name="amountField" label={t("Amount field")} rules={[{ required: true }]}>
+        <Form.Item
+          name="amountField"
+          label={t("Amount field")}
+          tooltip={t("The field with each cost entry's amount.")}
+          rules={[{ required: true }]}
+        >
           <Select showSearch options={fields(NUMBER)} />
         </Form.Item>
         <Form.Item

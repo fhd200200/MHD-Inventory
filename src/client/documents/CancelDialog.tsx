@@ -47,10 +47,19 @@ export function CancelDialog(props: {
         )}
       </Typography.Paragraph>
       <Form name="mhdInvCancel" layout="vertical">
-        <Form.Item label={t("Cancel date")} required>
+        <Form.Item
+          label={t("Cancel date")}
+          tooltip={t(
+            "The date of the reversing stock moves. Like a posting, it cannot fall in a closed stock period.",
+          )}
+          required
+        >
           <DatePicker value={date} onChange={(d) => d && setDate(d)} allowClear={false} />
         </Form.Item>
-        <Form.Item label={t("Reason")}>
+        <Form.Item
+          label={t("Reason")}
+          tooltip={t("Why the posting is cancelled; kept with the cancellation.")}
+        >
           <Input.TextArea
             rows={3}
             maxLength={2000}

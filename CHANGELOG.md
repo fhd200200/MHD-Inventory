@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Help tips: every field in the plugin's settings, forms, workflow nodes and the Cancel posting dialog, and the controls of the Stock balances, Stock ledger and Stock consistency check blocks, have a (?) tip that says what the field is for and what it changes.
+- A unit test that every UI text has an Arabic translation, in Modern Standard Arabic.
+
 ### Changed
 
 - Standard terms in the UI: the "Stock reconciliation" block is now **Stock consistency check** and its settings tab **Consistency check** (in ERPNext, Stock Reconciliation is a stock count), its CSV is `stock-consistency-check-<date>.csv`, and "Unit factor" is **Conversion factor**. Pages made before keep their titles. Action names are unchanged.

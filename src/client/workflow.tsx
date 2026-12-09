@@ -176,6 +176,9 @@ function makeTriggerFieldset(api: InventoryApi) {
         <Form.Item
           name={["config", "kinds"]}
           label={t("Trigger on")}
+          tooltip={t(
+            "The events that start the workflow: a document posted, a posting cancelled, or both.",
+          )}
           rules={[{ required: true, message: t("Choose at least one event.") }]}
         >
           <Checkbox.Group
@@ -188,6 +191,7 @@ function makeTriggerFieldset(api: InventoryApi) {
         <Form.Item
           name={["config", "collections"]}
           label={t("Documents")}
+          tooltip={t("Only documents of these collections start the workflow.")}
           extra={t("Leave empty for all documents.")}
         >
           <Select
@@ -199,6 +203,7 @@ function makeTriggerFieldset(api: InventoryApi) {
         <Form.Item
           name={["config", "transactionTypes"]}
           label={t("Transaction types")}
+          tooltip={t("Only postings of these transaction types start the workflow.")}
           extra={t("Leave empty for all types.")}
         >
           <Select
@@ -223,7 +228,12 @@ function makePostFieldset(api: InventoryApi, wf: WorkflowClientModule) {
     const operation = Form.useWatch(["config", "operation"]) as string | undefined;
     return (
       <>
-        <Form.Item name={["config", "operation"]} label={t("Action")} rules={[{ required: true }]}>
+        <Form.Item
+          name={["config", "operation"]}
+          label={t("Action")}
+          tooltip={t("Post the document, or cancel its posting.")}
+          rules={[{ required: true }]}
+        >
           <Radio.Group
             options={[
               { label: t("Post"), value: "post" },
@@ -234,6 +244,7 @@ function makePostFieldset(api: InventoryApi, wf: WorkflowClientModule) {
         <Form.Item
           name={["config", "collection"]}
           label={t("Documents")}
+          tooltip={t("The collection of the document to post.")}
           rules={[{ required: true }]}
         >
           <Select options={profiles.map((p) => ({ label: p.title, value: p.collectionName }))} />
@@ -241,6 +252,9 @@ function makePostFieldset(api: InventoryApi, wf: WorkflowClientModule) {
         <Form.Item
           name={["config", "recordId"]}
           label={t("Document ID")}
+          tooltip={t(
+            "The document to post, usually a variable from the trigger or an earlier node.",
+          )}
           rules={[{ required: true }]}
         >
           <VariableInput placeholder={t("Document ID")} />
@@ -258,12 +272,17 @@ function makePostFieldset(api: InventoryApi, wf: WorkflowClientModule) {
         <Form.Item
           name={["config", "postingDate"]}
           label={t("Posting date")}
+          tooltip={t("The date of the stock moves.")}
           extra={t("Leave empty for the document's date (cancel: today).")}
         >
           <VariableInput />
         </Form.Item>
         {operation === "cancel" ? (
-          <Form.Item name={["config", "reason"]} label={t("Cancel reason")}>
+          <Form.Item
+            name={["config", "reason"]}
+            label={t("Cancel reason")}
+            tooltip={t("Kept with the cancellation.")}
+          >
             <VariableInput />
           </Form.Item>
         ) : null}
