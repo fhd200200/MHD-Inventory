@@ -350,7 +350,8 @@ describe("The page of a document collection", () => {
       field(name, type, { interface: iface, ...extra });
     await collection("deliveries", [
       ui("code", "string", "input"),
-      ui("status", "string", "select"),
+      // A default other than the draft: a document given no status is still a draft.
+      ui("status", "string", "select", { defaultValue: "void" }),
       ui("doc_date", "dateOnly", "date"),
       m2o("warehouse", "warehouses"),
       ui("notes", "text", "textarea"),
@@ -483,6 +484,7 @@ describe("The page of a document collection", () => {
     expect(given.get("status")).toBe("open");
     // A posted or cancelled status still cannot be given to a new document.
     await expect(repo.create({ values: { code: "DN-3", status: "done" } })).rejects.toThrow();
+    await expect(repo.create({ values: { code: "DN-4", status: "void" } })).rejects.toThrow();
   });
 
   it("lays out a document with more than ten fields in groups, as NocoBase asks", async () => {

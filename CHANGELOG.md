@@ -10,7 +10,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - "Stock ledger" block: every move, newest first, narrowed by item, warehouse, transaction type and posting dates, with the document's title, in and out quantities, the stock and value after each move. `moves` takes those filters (none required now) and returns `documentLabel`; new action `ledgerFilters` (permission `pm.mhd-inventory.view`).
 - Default pages: **Settings > MHD Inventory > Pages > Create inventory pages** makes an "Inventory" menu with Stock balances, Stock ledger and Stock reconciliation pages, through NocoBase's page builder, so they are ordinary pages to change in the UI editor. Only missing pages are made; one that was deleted is made again. Actions `getPages` and `savePages` (permission `pm.mhd-inventory.configure`).
 - Document pages: on the same tab, **Make page** for each document collection with a profile makes its page in the Inventory menu: a list with Post and Cancel posting, add and edit forms with the lines and the Available column, and a view with the document's stock moves. Edit and Delete are hidden on posted and cancelled documents, and the status is left out of the forms. A document with more than ten fields is laid out in two groups, its own fields and its lines. New action `documentPagePlan` (permission `pm.mhd-inventory.configure`); page keys `doc:<collection>` in `getPages` and `savePages`.
-- A new document saved with no status starts in its profile's draft status.
+- A new document saved with no status starts in its profile's draft status, even when the status field has another default.
 
 ## [0.1.0-alpha.1] - 2026-12-08
 

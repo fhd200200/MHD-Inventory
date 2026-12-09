@@ -149,11 +149,19 @@ export class DocumentGuards {
   ) {
     const next = instance.get(doc.statusField);
     if (instance.isNewRecord) {
-      if (doc.locked.has(String(next))) throw statusError();
-      // A new document with no status is a draft (the document pages leave it out).
-      if (next === null || next === undefined || next === "") {
+      // A new document given no status is a draft (the document pages leave it out),
+      // whatever default the status field has: Sequelize sets defaults without marking
+      // them changed.
+      if (
+        !instance.changed(doc.statusField) ||
+        next === null ||
+        next === undefined ||
+        next === ""
+      ) {
         instance.set(doc.statusField, doc.draft);
+        return;
       }
+      if (doc.locked.has(String(next))) throw statusError();
       return;
     }
     if (kind === "save" && instance.changed() === false) return;
