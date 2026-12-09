@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.5] - 2026-12-09
+
+### Fixed
+
+- **Make page** failed on a document that links to large records (such as a goods receipt with its purchase order, project and supplier): NocoBase refused the page because the popups of those records had more than ten fields without groups. The page plan now lays out the popup of each linked record of more than ten fields in a group, and of the records those link to, as NocoBase asks.
+
 ## [0.1.0-alpha.4] - 2026-12-09
 
 ### Added

@@ -538,4 +538,37 @@ describe("The page of a document collection", () => {
     expect(view).toMatchObject({ type: "details", fieldGroups: groups([...header, "status"]) });
     for (const block of [add, edit, view]) expect(block).not.toHaveProperty("fields");
   });
+
+  it("lays out the popups of large linked records in groups, one link further too", async () => {
+    // NocoBase opens a popup for each linked record, and refuses one of more than ten
+    // fields without groups: here a partner, and the region the partner links to.
+    const inputs = (n: number) =>
+      Array.from({ length: n }, (_, i) => field(`f${i + 1}`, "string", { interface: "input" }));
+    await collection("regions", [...inputs(11)], { title: "Regions" });
+    await collection("partners", [...inputs(10), m2o("region", "regions")], {
+      title: "Partners",
+    });
+    await app.db.getRepository("collections.fields", "deliveries").create({
+      values: m2o("partner", "partners"),
+      context: {},
+    });
+    const res = await call(root, "documentPagePlan", {
+      collection: "deliveries",
+      pageSchemaUid: "pg-linked",
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    const { collections } = (
+      res.data as { blueprint: { defaults: { collections: Record<string, unknown> } } }
+    ).blueprint.defaults;
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `f${i + 1}`);
+    expect(collections.partners).toEqual({
+      fieldGroups: [{ key: "details", title: "Partners", fields: [...names(10), "region"] }],
+    });
+    expect(collections.regions).toEqual({
+      fieldGroups: [{ key: "details", title: "Regions", fields: names(11) }],
+    });
+    // Small linked records need no groups; the document keeps its own.
+    expect(collections).not.toHaveProperty("warehouses");
+    expect(collections).toHaveProperty("deliveries");
+  });
 });

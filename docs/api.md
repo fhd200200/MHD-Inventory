@@ -235,6 +235,9 @@ status field, statuses and lines field; the client lays it out with
 `flowSurfaces:applyBlueprint`, then adds the plugin's parts where the UI editor would.
 The page is recorded as `doc:<collection>` in `getPages` and `savePages`, and made,
 resumed and made again like the stock pages; after that it is an ordinary page.
+Records the document links to (one record each), and those they link to in turn, get
+field groups in `defaults.collections` when they have more than ten fields: NocoBase
+builds their popups and refuses such a popup without groups.
 
 ## Opening balances
 

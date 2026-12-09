@@ -23,6 +23,8 @@ const SYSTEM_NAMES = new Set([
 ]);
 /** Relations that list many records: only the lines field is shown, as a table. */
 const MANY = new Set(["hasMany", "belongsToMany", "belongsToArray"]);
+/** Relations to one record: each opens a popup of that record, which NocoBase lays out. */
+const SINGLE = new Set(["belongsTo", "hasOne"]);
 /** How many document fields the list shows, before the status. */
 const LIST_COLUMNS = 5;
 /** NocoBase asks for field groups on forms and views with more fields than this. */
@@ -43,6 +45,7 @@ function inputFields(
   collection: string,
   order: string[],
   skip: (f: FieldOptions) => boolean,
+  withFiles = false,
 ) {
   // In the order the collection's fields are listed in NocoBase.
   const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length);
@@ -58,7 +61,7 @@ function inputFields(
         !!f.interface &&
         !SYSTEM_INTERFACES.has(f.interface) &&
         !SYSTEM_NAMES.has(f.name) &&
-        !MANY.has(f.type) &&
+        (!MANY.has(f.type) || (withFiles && f.interface === "attachment")) &&
         !skip(f),
     )
     .map((f) => f.name)
@@ -72,6 +75,52 @@ async function fieldOrder(db: Database, collection: string): Promise<string[]> {
     .getRepository("fields")
     .find({ filter: { collectionName: collection }, sort: ["sort"], fields: ["name"] });
   return rows.map((r: { get: (key: string) => unknown }) => String(r.get("name")));
+}
+
+/**
+ * The fields NocoBase shows in the popup of a linked record: those a person fills in,
+ * its files, and when it was created and changed.
+ */
+async function viewFields(db: Database, collection: string) {
+  const fields = inputFields(db, collection, await fieldOrder(db, collection), () => false, true);
+  const stamps = ["createdAt", "updatedAt"].filter(
+    (name) => !!(db.getCollection(collection).getField(name)?.options as FieldOptions)?.interface,
+  );
+  return [...stamps, ...fields];
+}
+
+/** The collections the given fields of a collection link to, one record each. */
+function linkedCollections(db: Database, collection: string, fields: string[]) {
+  return fields
+    .map((name) => db.getCollection(collection).getField(name)?.options as FieldOptions | undefined)
+    .flatMap((f) =>
+      f && SINGLE.has(f.type) && f.target && db.hasCollection(f.target) ? [f.target] : [],
+    );
+}
+
+/**
+ * Field groups for the popups of the records a document links to (its project, its
+ * supplier...) and of those they link to in turn. NocoBase builds these popups itself and
+ * refuses the page when one would show more than ten fields without groups.
+ */
+async function linkedFieldGroups(db: Database, collection: string, header: string[]) {
+  const views = new Map<string, string[]>();
+  const first = [...new Set(linkedCollections(db, collection, header))];
+  for (const linked of first) views.set(linked, await viewFields(db, linked));
+  for (const linked of first) {
+    for (const next of linkedCollections(db, linked, views.get(linked) ?? [])) {
+      if (!views.has(next)) views.set(next, await viewFields(db, next));
+    }
+  }
+  views.delete(collection);
+  return Object.fromEntries(
+    [...views]
+      .filter(([, fields]) => fields.length > MAX_UNGROUPED)
+      .map(([name, fields]) => {
+        const title = (db.getCollection(name).options as { title?: string }).title ?? name;
+        return [name, { fieldGroups: [{ key: "details", title, fields }] }];
+      }),
+  );
 }
 
 export interface DocumentProfile {
@@ -91,7 +140,8 @@ export interface DocumentProfile {
  * a view of it with its lines. Forms leave the status out: only posting and cancelling
  * change it, and a new document starts as a draft. The plugin's own parts (post, cancel,
  * stock available, stock moves) are added by the client once the page is there. A
- * document with more than ten fields is laid out in groups, as NocoBase asks.
+ * document with more than ten fields is laid out in groups, as NocoBase asks, and so are
+ * the popups of the records it links to (see {@link linkedFieldGroups}).
  */
 export async function documentPagePlan(
   db: Database,
@@ -141,6 +191,19 @@ export async function documentPagePlan(
     actions: ["submit"],
   });
   const popup = (block: object) => ({ tryTemplate: false, blocks: [block] });
+  const collections = {
+    ...(await linkedFieldGroups(db, collection, header)),
+    ...(grouped && {
+      [collection]: {
+        fieldGroups: [
+          { key: "document", title: profile.title, fields: [...header, config.statusField] },
+          ...(linesTable.length
+            ? [{ key: "lines", title: "Lines", fields: [config.linesField] }]
+            : []),
+        ],
+      },
+    }),
+  };
   return {
     title: profile.title,
     statusField: config.statusField,
@@ -151,20 +214,7 @@ export async function documentPagePlan(
       mode: "replace",
       target: { pageSchemaUid },
       assets: {},
-      ...(grouped && {
-        defaults: {
-          collections: {
-            [collection]: {
-              fieldGroups: [
-                { key: "document", title: profile.title, fields: [...header, config.statusField] },
-                ...(linesTable.length
-                  ? [{ key: "lines", title: "Lines", fields: [config.linesField] }]
-                  : []),
-              ],
-            },
-          },
-        },
-      }),
+      ...(Object.keys(collections).length > 0 && { defaults: { collections } }),
       tabs: [
         {
           key: "main",
