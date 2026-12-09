@@ -57,7 +57,7 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 }
 ```
 
-- `factor`: base units in one line unit; the quantity is multiplied by it and the unit cost divided by it.
+- `factor` (**Conversion factor** in the UI): base units in one line unit; the quantity is multiplied by it and the unit cost divided by it.
 - `condition`: a NocoBase filter the document must match to be posted (`CONDITION_NOT_MET` otherwise).
 - `dimensions` split the stock balance; `attributes` are stored on the moves only.
 - Receipts need `unitCost`; transfers need `toWarehouse`.
@@ -252,6 +252,8 @@ otherwise. After posting, close the stock period through the opening date.
 
 ## Reconciliation
 
+Shown in the UI as the **Stock consistency check** block and the **Consistency check**
+settings tab (not to be confused with ERPNext's Stock Reconciliation, a stock count).
 `reconcile` (permission `pm.mhd-inventory.view`): input `asOf?` (`YYYY-MM-DD`, default
 today) and `all?` (also list rows that match; default only differences). It reads and
 reports; nothing is corrected, so every fix is a visible entry (as in SAP's and

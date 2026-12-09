@@ -125,7 +125,7 @@ export function ReconciliationTab({ api }: { api: InventoryApi }) {
     <div style={{ maxWidth: 720 }}>
       <Typography.Paragraph>
         {t(
-          "The reconciliation report compares each stock document with its entries in your cost collection (written by a cost workflow). Choose where those entries are.",
+          "The consistency check compares each stock document with its entries in your cost collection (written by a cost workflow). Choose where those entries are.",
         )}
       </Typography.Paragraph>
       {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}

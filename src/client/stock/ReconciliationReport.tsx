@@ -19,7 +19,7 @@ const dims = (d: Record<string, string>) =>
 /** The report as a CSV file that Excel opens (UTF-8 with a byte order mark, for Arabic). */
 export function reportCsv(t: T, report: Reconciliation): string {
   const lines: unknown[][] = [
-    [t("Stock reconciliation"), t("As of"), report.asOf],
+    [t("Stock consistency check"), t("As of"), report.asOf],
     [],
     [t("Stock against its moves")],
     [
@@ -217,7 +217,8 @@ export function ReconciliationReport({ api }: { api: InventoryApi }) {
         <Button
           disabled={!report}
           onClick={() =>
-            report && download(`stock-reconciliation-${report.asOf}.csv`, reportCsv(t as T, report))
+            report &&
+            download(`stock-consistency-check-${report.asOf}.csv`, reportCsv(t as T, report))
           }
         >
           {t("Export for Excel")}
@@ -260,7 +261,7 @@ export function ReconciliationReport({ api }: { api: InventoryApi }) {
               type="info"
               showIcon
               message={t(
-                "The cost check is not set up. An administrator sets where the cost entries are in Inventory settings, Reconciliation.",
+                "The cost check is not set up. An administrator sets where the cost entries are in Inventory settings, Consistency check.",
               )}
             />
           )}

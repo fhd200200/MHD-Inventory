@@ -132,7 +132,7 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
   check(line.warehouse, "Warehouse");
   check(line.toWarehouse, "Receiving warehouse");
   check(line.qty, "Quantity");
-  check(line.factor, "Unit factor");
+  check(line.factor, "Conversion factor");
   check(line.unitCost, "Unit cost");
   for (const [name, reference] of Object.entries(config.dimensions)) check(reference, name);
   for (const [name, reference] of Object.entries(config.attributes)) check(reference, name);
