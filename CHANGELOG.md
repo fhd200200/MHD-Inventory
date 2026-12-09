@@ -11,7 +11,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
-- Standard terms in the UI: the "Stock reconciliation" block is now **Stock consistency check** and its settings tab **Consistency check** (in ERPNext, Stock Reconciliation is a stock count), its CSV is `stock-consistency-check-<date>.csv`, and "Unit factor" is **Conversion factor**. Pages made before keep their titles. Action names are unchanged.
+- The stock consistency check exports a real Excel file (`.xlsx`) instead of CSV: **Export to Excel** gives `stock-consistency-check-<date>.xlsx`, made on the server with the reader's access, a sheet per check, amounts as numbers, headers in the reader's language and right to left in Arabic. New action `reconcileExport` (permission `pm.mhd-inventory.view`).
+- Standard terms in the UI: the "Stock reconciliation" block is now **Stock consistency check** and its settings tab **Consistency check** (in ERPNext, Stock Reconciliation is a stock count), and "Unit factor" is **Conversion factor**. Pages made before keep their titles. Action names are unchanged.
 - The Arabic texts are in Modern Standard Arabic, as in the large ERP systems, and use the standard terms (البنود for lines, معامل التحويل, مراجعة تطابق المخزون).
 
 ## [0.1.0-alpha.2] - 2026-12-09

@@ -274,6 +274,12 @@ posted after the date, or under a type that is not compared, are left out. `stat
 the cost collection. Under a data scope on the cost collection only the visible entries
 count, and `scoped` is true.
 
+`reconcileExport` (permission `pm.mhd-inventory.view`): the same input, plus `labels`
+(the workbook's texts in the reader's language, keyed by their English text; the client
+sends them) and `rtl`. It answers an Excel file, `stock-consistency-check-<date>.xlsx`:
+a sheet for the stock against its moves and, for who may read the cost entries, one for
+the stock against cost. Amounts are numbers, with a filter on each header row.
+
 The cost source (`saveReconciliation`, permission `pm.mhd-inventory.configure`):
 
 | Field                     | Meaning                                                                                                                                                             |

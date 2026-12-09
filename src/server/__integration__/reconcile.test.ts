@@ -1,4 +1,5 @@
 import type { Model } from "@nocobase/database";
+import ExcelJS from "exceljs";
 import { createMockServer, type MockServer } from "@nocobase/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import MhdInventoryServer from "../plugin";
@@ -258,6 +259,81 @@ describe("Reconciliation report", () => {
         ok: true,
       }),
     ]);
+  });
+
+  it("exports the report to Excel, in the reader's language, with amounts as numbers", async () => {
+    const download = async (agent: Agent, values: object) => {
+      const res = await (
+        agent as unknown as {
+          post: (url: string) => {
+            send: (body: object) => {
+              buffer: (on: boolean) => {
+                parse: (
+                  fn: (
+                    res: NodeJS.ReadableStream,
+                    cb: (e: Error | null, b: Buffer) => void,
+                  ) => void,
+                ) => Promise<{ status: number; headers: Record<string, string>; body: Buffer }>;
+              };
+            };
+          };
+        }
+      )
+        .post("/mhdInventory:reconcileExport")
+        .send(values)
+        .buffer(true)
+        .parse((stream, cb) => {
+          const chunks: Buffer[] = [];
+          stream.on("data", (c: Buffer) => chunks.push(c));
+          stream.on("end", () => cb(null, Buffer.concat(chunks)));
+        });
+      const book = new ExcelJS.Workbook();
+      if (res.status === 200) await book.xlsx.load(res.body as never);
+      return { res, book };
+    };
+    const { res, book } = await download(root, {
+      asOf: "2026-11-30",
+      all: true,
+      labels: { "Stock against cost": "المخزون مقابل التكاليف", Item: "الصنف", Differs: "مختلف" },
+      rtl: true,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("spreadsheetml.sheet");
+    expect(res.headers["content-disposition"]).toContain("stock-consistency-check-2026-11-30.xlsx");
+    expect(book.worksheets.map((w) => w.name)).toEqual([
+      "Stock against its moves",
+      "المخزون مقابل التكاليف",
+    ]);
+    const stock = book.worksheets[0]!;
+    expect(stock.views[0]).toMatchObject({ rightToLeft: true });
+    expect(stock.getRow(2).values).toEqual([undefined, "As of", "2026-11-30"]);
+    expect(stock.getRow(3).getCell(1).value).toBe("الصنف");
+    // Cement in Main: 50 for 2,500, as numbers.
+    expect(stock.getRow(4).values).toEqual([
+      undefined,
+      "Cement",
+      "Main",
+      "",
+      50,
+      50,
+      50,
+      2500,
+      2500,
+      2500,
+      "Matches",
+    ]);
+    const cost = book.worksheets[1]!;
+    const rows = [4, 5].map((n) => cost.getRow(n).values as unknown[]);
+    expect(rows.map((r) => [r[2], r[4], r[7], r[8]])).toEqual([
+      [String(issue1), 1500, 0, "Matches"],
+      [String(issue2), 1000, -1000, "مختلف"],
+    ]);
+    // Who may not read the cost entries gets the stock sheet only.
+    const limited = await download(viewer, { asOf: "2026-11-30" });
+    expect(limited.res.status).toBe(200);
+    expect(limited.book.worksheets.map((w) => w.name)).toEqual(["Stock against its moves"]);
+    // The same input checks as the report.
+    expect((await download(root, { asOf: "2026-11-30", extra: 1 })).res.status).toBe(400);
   });
 
   it("reconciles up to a date", async () => {
