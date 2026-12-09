@@ -6,7 +6,6 @@ import type { ApiError, CostCheckRow, InventoryApi, Reconciliation, StockCheckRo
 import { amount, money } from "../documents/MovesTable";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
-import { toCsv } from "./csv";
 import { LedgerTable } from "./LedgerTable";
 
 type T = (key: string, options?: Record<string, unknown>) => string;
@@ -16,68 +15,41 @@ const dims = (d: Record<string, string>) =>
     .map(([k, v]) => `${k}: ${v}`)
     .join(", ");
 
-/** The report as a CSV file that Excel opens (UTF-8 with a byte order mark, for Arabic). */
-export function reportCsv(t: T, report: Reconciliation): string {
-  const lines: unknown[][] = [
-    [t("Stock consistency check"), t("As of"), report.asOf],
-    [],
-    [t("Stock against its moves")],
-    [
-      t("Item"),
-      t("Warehouse"),
-      t("Dimensions"),
-      t("Quantity from moves"),
-      t("Quantity on last move"),
-      t("Balance quantity"),
-      t("Value from moves"),
-      t("Value on last move"),
-      t("Balance value"),
-      t("Result"),
-    ],
-    ...report.stock.rows.map((r) => [
-      r.itemLabel ?? r.item,
-      r.warehouseLabel ?? r.warehouse,
-      dims(r.dimensions),
-      r.movesQty,
-      r.runningQty,
-      r.balanceQty,
-      r.movesValue,
-      r.runningValue,
-      r.balanceValue,
-      r.ok ? t("Matches") : t("Differs"),
-    ]),
-  ];
-  if (report.cost.status === "done") {
-    lines.push(
-      [],
-      [t("Stock against cost")],
-      [
-        t("Document collection"),
-        t("Document key"),
-        t("Transaction type"),
-        t("Stock value"),
-        t("Cost entries"),
-        t("Cost value"),
-        t("Difference"),
-        t("Result"),
-      ],
-      ...report.cost.rows.map((r) => [
-        r.sourceCollectionTitle,
-        r.sourceId,
-        r.transactionType,
-        r.stockValue,
-        r.costCount,
-        r.costValue,
-        r.difference,
-        r.ok ? t("Matches") : r.posted ? t("Differs") : t("Not posted"),
-      ]),
-    );
-  }
-  return toCsv(lines);
+/** The texts of the Excel file, in the reader's language. */
+export const WORKBOOK_TEXTS = [
+  "Stock against its moves",
+  "Stock against cost",
+  "As of",
+  "Item",
+  "Warehouse",
+  "Dimensions",
+  "Quantity from moves",
+  "Quantity on last move",
+  "Balance quantity",
+  "Value from moves",
+  "Value on last move",
+  "Balance value",
+  "Result",
+  "Matches",
+  "Differs",
+  "Not posted",
+  "Document collection",
+  "Document key",
+  "Transaction type",
+  "Stock value",
+  "Cost entries",
+  "Cost value",
+  "Difference",
+  "Only the first 2,000 rows are listed.",
+  "Only the cost entries you can see are counted, so a difference may be an entry outside your access.",
+];
+
+export function workbookLabels(t: T): Record<string, string> {
+  return Object.fromEntries(WORKBOOK_TEXTS.map((key) => [key, t(key)]));
 }
 
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+function download(name: string, file: Blob) {
+  const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -121,7 +93,7 @@ const result = (t: T) => ({
  * correcting one is a deliberate entry by someone, never automatic.
  */
 export function ReconciliationReport({ api }: { api: InventoryApi }) {
-  const { t } = useTranslation(NS);
+  const { t, i18n } = useTranslation(NS);
   const [asOf, setAsOf] = useState<Dayjs>(dayjs());
   const [all, setAll] = useState(false);
   const [report, setReport] = useState<Reconciliation | null>(null);
@@ -139,6 +111,23 @@ export function ReconciliationReport({ api }: { api: InventoryApi }) {
       setBusy(false);
     }
   }, [api, asOf, all]);
+  const [exporting, setExporting] = useState(false);
+  const exportExcel = async () => {
+    if (!report) return;
+    setExporting(true);
+    try {
+      const file = await api.reconcileExport(
+        { asOf: report.asOf, all },
+        { labels: workbookLabels(t as T), rtl: i18n.dir?.() === "rtl" },
+      );
+      download(`stock-consistency-check-${report.asOf}.xlsx`, file);
+      setError(null);
+    } catch (e) {
+      setError(e as ApiError);
+    } finally {
+      setExporting(false);
+    }
+  };
   useEffect(() => {
     void run();
   }, [run]);
@@ -214,14 +203,8 @@ export function ReconciliationReport({ api }: { api: InventoryApi }) {
         <Button onClick={() => void run()} loading={busy}>
           {t("Refresh")}
         </Button>
-        <Button
-          disabled={!report}
-          onClick={() =>
-            report &&
-            download(`stock-consistency-check-${report.asOf}.csv`, reportCsv(t as T, report))
-          }
-        >
-          {t("Export for Excel")}
+        <Button disabled={!report} loading={exporting} onClick={() => void exportExcel()}>
+          {t("Export to Excel")}
         </Button>
       </Space>
       {error && <Alert type="error" showIcon message={errorText(t, error)} />}

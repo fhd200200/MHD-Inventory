@@ -173,7 +173,7 @@ export const AR: Record<string, string> = {
   "As of": "حتى تاريخ",
   "Show matching rows": "عرض المطابق أيضًا",
   Refresh: "تحديث",
-  "Export for Excel": "تصدير لـ Excel",
+  "Export to Excel": "تصدير إلى Excel",
   "Stock against its moves": "المخزون مقابل حركاته",
   "Stock against cost": "المخزون مقابل التكاليف",
   "For each item and warehouse, the moves must add up to the balance, and to the running balance on the last move.":
