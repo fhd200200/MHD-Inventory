@@ -8,7 +8,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
-- **Make page** failed on a document that links to large records (such as a goods receipt with its purchase order, project and supplier): NocoBase refused the page because the popups of those records had more than ten fields without groups. The page plan now lays out the popup of each linked record of more than ten fields in a group, and of the records those link to, as NocoBase asks.
+- **Make page** failed on a document that links to large records (such as a goods receipt with its purchase order, project and supplier): NocoBase refused the page because the popups of those records had more than ten fields without groups. The page plan now lays out the popup of each linked record of more than ten fields in a group, and of the records those link to, as NocoBase asks; a document that links to its own kind gets the groups of its own popup.
 
 ## [0.1.0-alpha.4] - 2026-12-09
 

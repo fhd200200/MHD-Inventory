@@ -112,15 +112,20 @@ async function linkedFieldGroups(db: Database, collection: string, header: strin
       if (!views.has(next)) views.set(next, await viewFields(db, next));
     }
   }
+  // A document that links to its own kind (through any of these) has such a popup too:
+  // its fields are given back for the document's own groups.
+  const own = views.get(collection);
   views.delete(collection);
-  return Object.fromEntries(
-    [...views]
-      .filter(([, fields]) => fields.length > MAX_UNGROUPED)
-      .map(([name, fields]) => {
+  const large = ([, fields]: [string, string[]]) => fields.length > MAX_UNGROUPED;
+  return {
+    linked: Object.fromEntries(
+      [...views].filter(large).map(([name, fields]) => {
         const title = (db.getCollection(name).options as { title?: string }).title ?? name;
         return [name, { fieldGroups: [{ key: "details", title, fields }] }];
       }),
-  );
+    ),
+    own: own && large([collection, own]) ? own : undefined,
+  };
 }
 
 export interface DocumentProfile {
@@ -191,12 +196,14 @@ export async function documentPagePlan(
     actions: ["submit"],
   });
   const popup = (block: object) => ({ tryTemplate: false, blocks: [block] });
+  const { linked, own } = await linkedFieldGroups(db, collection, header);
+  const documentFields = [...new Set([...(own ?? []), ...header, config.statusField])];
   const collections = {
-    ...(await linkedFieldGroups(db, collection, header)),
-    ...(grouped && {
+    ...linked,
+    ...((grouped || own) && {
       [collection]: {
         fieldGroups: [
-          { key: "document", title: profile.title, fields: [...header, config.statusField] },
+          { key: "document", title: profile.title, fields: documentFields },
           ...(linesTable.length
             ? [{ key: "lines", title: "Lines", fields: [config.linesField] }]
             : []),

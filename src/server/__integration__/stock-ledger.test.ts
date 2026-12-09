@@ -571,4 +571,85 @@ describe("The page of a document collection", () => {
     expect(collections).not.toHaveProperty("warehouses");
     expect(collections).toHaveProperty("deliveries");
   });
+
+  it("gives a document that links to its own kind the groups of its popup", async () => {
+    // Ten fields on its forms: no groups there, but its popup (opened from the link to
+    // the transfer it reverses) shows eleven.
+    const ui = (name: string, type: string, iface: string) =>
+      field(name, type, { interface: iface });
+    await collection("transfers", [
+      ui("createdAt", "date", "createdAt"),
+      ui("updatedAt", "date", "updatedAt"),
+      ui("code", "string", "input"),
+      ui("status", "string", "select"),
+      ui("doc_date", "dateOnly", "date"),
+      m2o("warehouse", "warehouses"),
+      ...[1, 2, 3, 4].map((i) => ui(`n${i}`, "string", "input")),
+      m2o("reverses", "transfers"),
+    ]);
+    await collection("transfers_lines", [
+      m2o("item", "items"),
+      m2o("doc", "transfers"),
+      ui("quantity", "decimal", "number"),
+    ]);
+    await app.db.getRepository("collections.fields", "transfers").create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: "transfers_lines",
+        foreignKey: "doc_id",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    const saved = await call(root, "saveProfile", {
+      collectionName: "transfers",
+      title: "Transfers",
+      transactionType: "ISS-PRJ",
+      config: {
+        linesField: "lines",
+        statusField: "status",
+        statuses: { draft: "open", posted: "done", cancelled: "void" },
+        postingDateField: "doc_date",
+        line: { item: "item", warehouse: "doc.warehouse", qty: "quantity" },
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const res = await call(root, "documentPagePlan", {
+      collection: "transfers",
+      pageSchemaUid: "pg-transfers",
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    type Block = { fields?: unknown[]; fieldGroups?: unknown[] };
+    const { defaults, tabs } = (
+      res.data as {
+        blueprint: {
+          defaults: { collections: Record<string, unknown> };
+          tabs: Array<{ blocks: Array<{ actions: Array<{ popup: { blocks: Block[] } }> }> }>;
+        };
+      }
+    ).blueprint;
+    const n = [1, 2, 3, 4].map((i) => `n${i}`);
+    expect(defaults.collections.transfers).toEqual({
+      fieldGroups: [
+        {
+          key: "document",
+          title: "Transfers",
+          fields: [
+            "createdAt",
+            "updatedAt",
+            "code",
+            "status",
+            "doc_date",
+            "warehouse",
+            ...n,
+            "reverses",
+          ],
+        },
+        { key: "lines", title: "Lines", fields: ["lines"] },
+      ],
+    });
+    // Its own forms stay without groups.
+    expect(tabs[0]!.blocks[0]!.actions[0]!.popup.blocks[0]).toHaveProperty("fields");
+  });
 });
