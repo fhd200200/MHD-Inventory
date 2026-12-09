@@ -905,8 +905,8 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   await login(page, ADMIN.account, ADMIN.password);
   await page.goto("/admin/settings/mhd-inventory");
   await page.getByRole("tab", { name: "Pages" }).click();
-  const tab = page.getByTestId("mhd-inv-pages");
-  const create = tab.getByRole("button", { name: "Create inventory pages" });
+  const tab = page.getByTestId("mhd-inv-stock-pages");
+  const create = page.getByRole("button", { name: "Create inventory pages" });
   await expect(tab.getByText("Not made")).toHaveCount(4);
   await create.click();
   await expect(page.getByText("Pages made: 3.", { exact: false })).toBeVisible();
@@ -966,4 +966,60 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   await create.click();
   await expect(page.getByText("Pages made: 1.", { exact: false })).toBeVisible();
   await expect(create).toBeDisabled();
+});
+
+test("an administrator makes the page of a document type", async ({ page, request }) => {
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Pages" }).click();
+  const receipts = page.getByTestId("mhd-inv-document-page-e2e_receipts");
+  await expect(receipts).toContainText("Not made");
+  const make = receipts.getByRole("button", { name: "Make page" });
+  await make.click();
+  await expect(page.getByText("Page made.", { exact: false })).toBeVisible();
+  await expect(receipts).toContainText("Made");
+  await expect(make).toBeDisabled();
+  await expect(page.getByTestId("mhd-inv-document-page-e2e_issues")).toContainText("Not made");
+
+  await call(request, adminToken, "e2e_receipts:create", { code: "RCV-PAGE", doc_date: today() });
+  const pages = await call<Record<string, string>>(request, adminToken, "mhdInventory:getPages");
+  const route = await call<{ schemaUid: string; title: string }>(
+    request,
+    adminToken,
+    `desktopRoutes:get?filterByTk=${pages["doc:e2e_receipts"]}`,
+  );
+  const profiles = await call<Array<{ collectionName: string; title: string }>>(
+    request,
+    adminToken,
+    "mhdInventory:listProfiles",
+  );
+  // Named as the document type is.
+  expect(route.title).toBe(profiles.find((p) => p.collectionName === "e2e_receipts")?.title);
+  await page.goto(`/admin/${route.schemaUid}`);
+  const draft = row(page, "RCV-PAGE");
+  await expect(draft).toContainText("Draft");
+  await expect(draft.getByRole("button", { name: "Post", exact: true })).toBeVisible();
+  await expect(draft.getByText("Edit", { exact: true })).toBeVisible();
+  // Posted: Cancel posting, and no Edit or Delete.
+  const posted = page.locator(".ant-table-row", { hasText: "Posted" }).first();
+  await expect(posted.getByRole("button", { name: "Cancel posting" })).toBeVisible();
+  await expect(posted.getByText("Edit", { exact: true })).toHaveCount(0);
+  await expect(posted.getByText("Delete", { exact: true })).toHaveCount(0);
+  await docShot(page, "document-page");
+
+  // The form: lines with the stock available, and no status.
+  await page.getByRole("button", { name: "Add new" }).first().click();
+  const form = page.locator(".ant-drawer-open").last();
+  await expect(form.getByText("Lines", { exact: false }).first()).toBeVisible();
+  await expect(form.locator("th", { hasText: "Available" })).toBeVisible();
+  await expect(form.getByText("Status", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
+
+  // The view: the document, its lines and its stock moves.
+  await posted.getByText("View", { exact: true }).click();
+  const view = page.locator(".ant-drawer-open").last();
+  await expect(view.getByTestId("mhd-inv-ledger")).toBeVisible();
+  await expect(view.locator(".ant-table-row").first()).toBeVisible();
+  await docShot(page, "document-view");
 });

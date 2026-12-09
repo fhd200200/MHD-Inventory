@@ -205,6 +205,33 @@ which holds the pages for two minutes, renewed on each call, until the run ends
 (`done: true`). Another run in that time is refused with `PAGES_BUSY` (409), so two
 administrators pressing the button together cannot both make a missing page.
 
+### Document pages
+
+Below, the same tab lists each document collection with a profile, with **Make page**:
+a page in the **Inventory** menu, named as the profile, for that collection's documents
+(as ERPNext and Odoo give each document type its list and form):
+
+- **The list**: the document's fields (up to five) and its status, with **Add new** and
+  **Refresh**, and for each document **View**, **Edit**, **Delete**, **Post** and
+  **Cancel posting**. Edit and Delete are hidden once a document is posted or cancelled
+  (the server refuses those changes anyway), and the list has no bulk delete.
+- **The add and edit forms**: the document's fields and its lines as a table, with the
+  **Available** column. The status is left out: posting and cancelling set it, and a
+  new document saved with no status starts in the profile's draft status.
+- **The view**: the document with its status and lines, and its stock moves.
+
+The fields are those a person fills in, in the order NocoBase lists them: fields with a
+UI, less system fields (id, created and updated at and by, sort), keys behind relations,
+lists of records other than the lines, and, in the lines, the link back to the document.
+A document with more than ten fields, counting its status and lines, is laid out in two
+groups, the document's own fields and its lines, as NocoBase asks of forms that size.
+`documentPagePlan` (`{ collection, pageSchemaUid }`, permission
+`pm.mhd-inventory.configure`) returns this layout as a NocoBase page blueprint, with the
+status field, statuses and lines field; the client lays it out with
+`flowSurfaces:applyBlueprint`, then adds the plugin's parts where the UI editor would.
+The page is recorded as `doc:<collection>` in `getPages` and `savePages`, and made,
+resumed and made again like the stock pages; after that it is an ordinary page.
+
 ## Opening balances
 
 Stock from before the system is posted with a document whose transaction type is an

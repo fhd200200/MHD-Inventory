@@ -24,6 +24,9 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    Or let the plugin make the stock pages: **Settings > MHD Inventory > Pages > Create
    inventory pages** adds an **Inventory** menu with **Stock balances**, **Stock ledger**
    (every move, by item, warehouse, type and dates) and **Stock reconciliation**.
+   On the same tab, **Make page** next to a document type makes its page: the list with
+   Post and Cancel posting, the add and edit forms with the lines and **Available**, and
+   the view with the document's stock moves.
    They are ordinary pages, to change in the UI editor.
 4. Give roles the permissions they need: `pm.mhd-inventory.post`, `.cancel`, `.view`
    or `.configure` (Users & Permissions > a role > System settings / plugin permissions).

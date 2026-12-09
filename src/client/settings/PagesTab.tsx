@@ -1,26 +1,33 @@
 import { Alert, App, Button, List, Space, Tag, Typography } from "antd";
 import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ApiError, InventoryApi, InventoryPages } from "../api";
+import type { ApiError, InventoryApi, InventoryPages, PageName, ProfileRow } from "../api";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
-import { createInventoryPages, DEFAULT_PAGES, type DefaultPageKey } from "./pages";
+import { createDocumentPage, documentPageKey } from "./documentPages";
+import { createInventoryPages, DEFAULT_PAGES } from "./pages";
 
 /**
  * "Create inventory pages": an "Inventory" menu with a page for the stock balances, the
  * stock ledger and the reconciliation. Only missing pages are made; the others, and any
- * change made to them in the UI editor, are left as they are.
+ * change made to them in the UI editor, are left as they are. Below, a page for each
+ * document collection with a profile: its documents, with Post and Cancel.
  */
 export function PagesTab({ api }: { api: InventoryApi }) {
   const { t } = useTranslation(NS);
   const { message } = App.useApp();
   const [pages, setPages] = useState<InventoryPages | null>(null);
+  const [profiles, setProfiles] = useState<ProfileRow[] | null>(null);
+  // The document page being made, if any.
+  const [making, setMaking] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      setPages(await api.getPages());
+      const [saved, rows] = await Promise.all([api.getPages(), api.listProfiles()]);
+      setPages(saved);
+      setProfiles(rows);
       setError(null);
     } catch (e) {
       setError(e as ApiError);
@@ -51,9 +58,29 @@ export function PagesTab({ api }: { api: InventoryApi }) {
     }
   };
 
-  // A page whose block is not saved yet is not made yet.
-  const made = (key: "group" | DefaultPageKey) =>
+  const createDocument = async (profile: ProfileRow) => {
+    setMaking(profile.collectionName);
+    try {
+      const created = await createDocumentPage(api, (text) => t(text), profile);
+      void message.success(
+        created
+          ? t("Page made. Reload the page to see it in the menu.")
+          : t("Every page is there already."),
+      );
+      setError(null);
+    } catch (e) {
+      setError(e as ApiError);
+    } finally {
+      setMaking(null);
+      await load();
+    }
+  };
+
+  // A page that is not filled yet is not made yet.
+  const made = (key: "group" | PageName) =>
     !!pages?.[key] && (key === "group" || !pages.pending?.[key]);
+  const tag = (key: "group" | PageName) =>
+    made(key) ? <Tag color="green">{t("Made")}</Tag> : <Tag>{t("Not made")}</Tag>;
   const missing = !made("group") || DEFAULT_PAGES.some((p) => !made(p.key));
   return (
     <Space direction="vertical" style={{ width: "100%" }} data-testid="mhd-inv-pages">
@@ -66,18 +93,59 @@ export function PagesTab({ api }: { api: InventoryApi }) {
       <List
         size="small"
         bordered
+        data-testid="mhd-inv-stock-pages"
         loading={!pages && !error}
         dataSource={[{ key: "group" as const, title: "Inventory" }, ...DEFAULT_PAGES]}
         renderItem={(page) => (
           <List.Item>
             <span>{t(page.title)}</span>
-            {made(page.key) ? <Tag color="green">{t("Made")}</Tag> : <Tag>{t("Not made")}</Tag>}
+            {tag(page.key)}
           </List.Item>
         )}
       />
       <Button type="primary" loading={busy} disabled={!missing} onClick={() => void create()}>
         {t("Create inventory pages")}
       </Button>
+      <Typography.Title level={5} style={{ marginTop: 16 }}>
+        {t("Document pages")}
+      </Typography.Title>
+      <Typography.Paragraph>
+        {t(
+          "A page for each document type: its list with Post and Cancel, a form with its lines and the stock available, and a view with its stock moves. The status is set by posting and cancelling, and a posted document cannot be edited or deleted.",
+        )}
+      </Typography.Paragraph>
+      <List
+        size="small"
+        bordered
+        data-testid="mhd-inv-document-pages"
+        loading={!profiles && !error}
+        locale={{ emptyText: t("Set up a document profile first, on the Document profiles tab.") }}
+        dataSource={profiles ?? []}
+        renderItem={(profile) => {
+          const key = documentPageKey(profile.collectionName);
+          return (
+            <List.Item
+              data-testid={`mhd-inv-document-page-${profile.collectionName}`}
+              actions={[
+                <Button
+                  key="make"
+                  size="small"
+                  loading={making === profile.collectionName}
+                  disabled={made(key) || (making !== null && making !== profile.collectionName)}
+                  onClick={() => void createDocument(profile)}
+                >
+                  {t("Make page")}
+                </Button>,
+              ]}
+            >
+              <Space>
+                <span>{profile.title}</span>
+                {tag(key)}
+              </Space>
+            </List.Item>
+          );
+        }}
+      />
     </Space>
   );
 }

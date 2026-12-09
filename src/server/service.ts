@@ -15,6 +15,7 @@ import {
   type LineInput,
   type StockKey,
 } from "./engine";
+import { documentPagePlan } from "./documentPage";
 import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
@@ -39,7 +40,20 @@ import {
 export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation"] as const;
 /** How long a run of "Create inventory pages" holds the pages after each of its calls. */
 export const PAGES_RUN_MS = 2 * 60 * 1000;
-export type PageKey = (typeof PAGE_KEYS)[number];
+/**
+ * A page "Create inventory pages" makes: one of {@link PAGE_KEYS}, or the page of a
+ * document collection with a profile, as `doc:<collection>`.
+ */
+export type PageKey = (typeof PAGE_KEYS)[number] | `doc:${string}`;
+const PAGE_KEY = /^(group|balances|ledger|reconciliation|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$/;
+const isPageKey = (key: string): key is PageKey => PAGE_KEY.test(key);
+/** The pages recorded: the fixed ones, and each document page saved so far. */
+const pageKeys = (saved: Row): PageKey[] => [
+  ...PAGE_KEYS,
+  ...(Object.keys(saved)
+    .filter((k) => k.startsWith("doc:") && isPageKey(k))
+    .sort() as PageKey[]),
+];
 
 type Row = Record<string, unknown>;
 const plain = (row: { toJSON: () => unknown }) => row.toJSON() as Row;
@@ -992,7 +1006,7 @@ export class InventoryService {
    * is found by that key, so a run that stopped there does not make it twice.
    */
   async getPages(): Promise<
-    Record<PageKey, string | null> & {
+    Partial<Record<PageKey, string | null>> & {
       pending: Record<string, string>;
       planned: Record<string, string>;
     }
@@ -1004,11 +1018,11 @@ export class InventoryService {
     const routes = this.db.hasCollection("desktopRoutes")
       ? this.db.getRepository("desktopRoutes")
       : null;
-    const pages = { pending: {}, planned: {} } as Record<PageKey, string | null> & {
+    const pages = { pending: {}, planned: {} } as Partial<Record<PageKey, string | null>> & {
       pending: Record<string, string>;
       planned: Record<string, string>;
     };
-    for (const key of PAGE_KEYS) {
+    for (const key of pageKeys({ ...saved, ...planned })) {
       const id = saved[key];
       let route: string | null =
         (typeof id === "string" || typeof id === "number") &&
@@ -1040,19 +1054,25 @@ export class InventoryService {
    */
   async savePages(values: unknown) {
     const route = z.union([z.string().min(1), z.number()]).nullish();
-    const grids = z
-      .object(Object.fromEntries(PAGE_KEYS.map((k) => [k, z.string().min(1).nullish()])))
-      .strict();
+    const key = z.string().regex(PAGE_KEY, "Not a page this plugin makes");
+    const byPage = z.record(key, z.string().min(1).nullish());
+    const known = new Set(["pending", "planned", "run", "done"]);
     const input = parse(
       z
         .object({
-          ...Object.fromEntries(PAGE_KEYS.map((k) => [k, route])),
-          pending: grids.optional(),
-          planned: grids.optional(),
+          pending: byPage.optional(),
+          planned: byPage.optional(),
           run: z.string().min(1).max(64).optional(),
           done: z.boolean().optional(),
         })
-        .strict(),
+        .catchall(route)
+        .superRefine((value, ctx) => {
+          for (const k of Object.keys(value)) {
+            if (!known.has(k) && !isPageKey(k)) {
+              ctx.addIssue({ code: "custom", path: [k], message: "Not a page this plugin makes" });
+            }
+          }
+        }),
       values,
     ) as Partial<Record<PageKey, string | number | null>> & {
       pending?: Partial<Record<PageKey, string | null>>;
@@ -1083,16 +1103,24 @@ export class InventoryService {
           409,
         );
       }
+      const keys = pageKeys({
+        ...pages,
+        ...(pages.pending as Row | undefined),
+        ...(pages.planned as Row | undefined),
+        ...input,
+        ...input.pending,
+        ...input.planned,
+      });
       const merge = (before: unknown, change: Partial<Record<PageKey, string | null>> = {}) => {
         const out: Row = {};
-        for (const key of PAGE_KEYS) {
+        for (const key of keys) {
           const value =
             change[key] === undefined ? (before as Row | undefined)?.[key] : change[key];
           if (typeof value === "string") out[key] = value;
         }
         return out;
       };
-      for (const key of PAGE_KEYS) {
+      for (const key of keys) {
         const id = input[key];
         if (id !== undefined) pages[key] = id === null ? null : String(id);
       }
@@ -1106,6 +1134,21 @@ export class InventoryService {
         .update({ filterByTk: 1, values: { pages }, transaction });
     });
     return this.getPages();
+  }
+
+  /** The page of a document collection with a profile: see {@link documentPagePlan}. */
+  async documentPagePlan(values: unknown) {
+    const { collection, pageSchemaUid } = parse(
+      z
+        .object({ collection: z.string().min(1), pageSchemaUid: z.string().min(1).max(64) })
+        .strict(),
+      values,
+    );
+    const row = await this.db
+      .getRepository("mhdInvDocumentProfiles")
+      .findOne({ filter: { collectionName: collection } });
+    if (!row) throw new InventoryError("NO_PROFILE", `${collection} has no profile.`, 404);
+    return documentPagePlan(this.db, toProfile(plain(row)), pageSchemaUid);
   }
 
   async saveSettings(values: unknown) {

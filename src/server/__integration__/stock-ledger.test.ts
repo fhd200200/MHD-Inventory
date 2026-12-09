@@ -342,3 +342,200 @@ describe("The pages that Create inventory pages made", () => {
     expect((await call(root, "savePages", { run: "run-c", done: true })).status).toBe(200);
   });
 });
+
+describe("The page of a document collection", () => {
+  beforeAll(async () => {
+    // As NocoBase makes collections in its UI: every field has an interface.
+    const ui = (name: string, type: string, iface: string, extra: object = {}) =>
+      field(name, type, { interface: iface, ...extra });
+    await collection("deliveries", [
+      ui("code", "string", "input"),
+      // A default other than the draft: a document given no status is still a draft.
+      ui("status", "string", "select", { defaultValue: "void" }),
+      ui("doc_date", "dateOnly", "date"),
+      m2o("warehouse", "warehouses"),
+      ui("notes", "text", "textarea"),
+      ui("createdAt", "date", "createdAt"),
+      field("legacy_ref", "string"),
+    ]);
+    await collection("deliveries_lines", [
+      m2o("item", "items"),
+      m2o("doc", "deliveries"),
+      ui("quantity", "decimal", "number", { precision: 20, scale: 4 }),
+    ]);
+    await app.db.getRepository("collections.fields", "deliveries").create({
+      values: {
+        name: "lines",
+        type: "hasMany",
+        target: "deliveries_lines",
+        foreignKey: "doc_id",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    const saved = await call(root, "saveProfile", {
+      collectionName: "deliveries",
+      title: "Deliveries",
+      transactionType: "ISS-PRJ",
+      config: {
+        linesField: "lines",
+        statusField: "status",
+        statuses: { draft: "open", posted: "done", cancelled: "void" },
+        postingDateField: "doc_date",
+        line: { item: "item", warehouse: "doc.warehouse", qty: "quantity" },
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+  });
+
+  it("lists, adds, edits and shows documents with the fields a person fills in", async () => {
+    const res = await call(root, "documentPagePlan", {
+      collection: "deliveries",
+      pageSchemaUid: "pg-deliveries",
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    const plan = res.data as {
+      title: string;
+      statusField: string;
+      statuses: Record<string, string>;
+      linesField: string | null;
+      blueprint: {
+        mode: string;
+        target: object;
+        tabs: Array<{ blocks: Array<Record<string, unknown>> }>;
+      };
+    };
+    expect(plan).toMatchObject({
+      title: "Deliveries",
+      statusField: "status",
+      statuses: { draft: "open", posted: "done", cancelled: "void" },
+      linesField: "lines",
+    });
+    expect(plan.blueprint).toMatchObject({
+      mode: "replace",
+      target: { pageSchemaUid: "pg-deliveries" },
+    });
+    // A small document needs no field groups.
+    expect(plan.blueprint).not.toHaveProperty("defaults");
+    const [list] = plan.blueprint.tabs[0]!.blocks as Array<{
+      type: string;
+      collection: string;
+      fields: unknown[];
+      actions: Array<
+        { type: string; popup: { blocks: Array<{ type: string; fields: unknown[] }> } } | string
+      >;
+      recordActions: Array<
+        { type: string; popup: { blocks: Array<{ type: string; fields: unknown[] }> } } | string
+      >;
+    }>;
+    // No system fields, no field without a UI, no link back from the lines.
+    const header = ["code", "doc_date", "warehouse", "notes"];
+    const lines = { field: "lines", fieldType: "subTable", fields: ["item", "quantity"] };
+    expect(list).toMatchObject({ type: "table", collection: "deliveries" });
+    expect(list!.fields).toEqual([...header, "status"]);
+    const popup = (spec: unknown) =>
+      (spec as { popup: { blocks: Array<{ type: string; fields: unknown[] }> } }).popup.blocks[0]!;
+    // The forms leave the status out: posting and cancelling set it.
+    expect(popup(list!.actions[0])).toMatchObject({
+      type: "createForm",
+      fields: [...header, lines],
+    });
+    expect(list!.recordActions.map((a) => (typeof a === "string" ? a : a.type))).toEqual([
+      "view",
+      "edit",
+      "delete",
+    ]);
+    expect(popup(list!.recordActions[0])).toMatchObject({
+      type: "details",
+      fields: [...header, "status", lines],
+    });
+    expect(popup(list!.recordActions[1])).toMatchObject({
+      type: "editForm",
+      fields: [...header, lines],
+    });
+  });
+
+  it("is only for collections with a profile, and only for those who configure inventory", async () => {
+    const none = await call(root, "documentPagePlan", { collection: "items", pageSchemaUid: "x" });
+    expect(none.error?.code).toBe("NO_PROFILE");
+    const denied = await call(viewer, "documentPagePlan", {
+      collection: "deliveries",
+      pageSchemaUid: "x",
+    });
+    expect(denied.status).toBe(403);
+    // Its page is recorded like the stock pages.
+    const saved = await call(root, "savePages", {
+      "doc:deliveries": "77",
+      pending: { "doc:deliveries": "g1" },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    expect((await call(root, "savePages", { "doc:no such": "1" })).error?.code).toBe(
+      "INVALID_INPUT",
+    );
+  });
+
+  it("starts a new document as a draft when it is given no status", async () => {
+    const repo = app.db.getRepository("deliveries");
+    const made = await repo.create({ values: { code: "DN-1" } });
+    expect((await repo.findOne({ filterByTk: made.get("id") as never }))?.get("status")).toBe(
+      "open",
+    );
+    const given = await repo.create({ values: { code: "DN-2", status: "open" } });
+    expect(given.get("status")).toBe("open");
+    // A posted or cancelled status still cannot be given to a new document.
+    await expect(repo.create({ values: { code: "DN-3", status: "done" } })).rejects.toThrow();
+    await expect(repo.create({ values: { code: "DN-4", status: "void" } })).rejects.toThrow();
+  });
+
+  it("lays out a document with more than ten fields in groups, as NocoBase asks", async () => {
+    // NocoBase refuses a page whose forms show more than ten fields without groups.
+    for (let i = 1; i <= 7; i++) {
+      await app.db.getRepository("collections.fields", "deliveries").create({
+        values: { name: `extra${i}`, type: "string", interface: "input" },
+        context: {},
+      });
+    }
+    const res = await call(root, "documentPagePlan", {
+      collection: "deliveries",
+      pageSchemaUid: "pg-wide",
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    type Block = Record<string, unknown> & { fields?: unknown[] };
+    type Action = { popup: { blocks: Block[] } };
+    const blueprint = (
+      res.data as {
+        blueprint: {
+          defaults?: unknown;
+          tabs: Array<{ blocks: Array<Block & { actions: Action[]; recordActions: Action[] }> }>;
+        };
+      }
+    ).blueprint;
+    const header = ["code", "doc_date", "warehouse", "notes"].concat(
+      [1, 2, 3, 4, 5, 6, 7].map((i) => `extra${i}`),
+    );
+    const lines = { field: "lines", fieldType: "subTable", fields: ["item", "quantity"] };
+    expect(blueprint.defaults).toEqual({
+      collections: {
+        deliveries: {
+          fieldGroups: [
+            { key: "document", title: "Deliveries", fields: [...header, "status"] },
+            { key: "lines", title: "Lines", fields: ["lines"] },
+          ],
+        },
+      },
+    });
+    const list = blueprint.tabs[0]!.blocks[0]!;
+    // The list keeps its first columns.
+    expect(list.fields).toEqual([...header.slice(0, 5), "status"]);
+    const groups = (fields: unknown[]) => [
+      { key: "document", title: "Deliveries", fields },
+      { key: "lines", title: "Lines", fields: [lines] },
+    ];
+    const add = list.actions[0]!.popup.blocks[0];
+    const [view, edit] = list.recordActions.slice(0, 2).map((a) => a.popup.blocks[0]);
+    expect(add).toMatchObject({ type: "createForm", fieldGroups: groups(header) });
+    expect(edit).toMatchObject({ type: "editForm", fieldGroups: groups(header) });
+    expect(view).toMatchObject({ type: "details", fieldGroups: groups([...header, "status"]) });
+    for (const block of [add, edit, view]) expect(block).not.toHaveProperty("fields");
+  });
+});

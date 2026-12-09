@@ -1,0 +1,199 @@
+import type { Database } from "@nocobase/database";
+import { InventoryError } from "./engine/errors";
+
+/** Fields NocoBase keeps on every record, shown on no document page. */
+const SYSTEM_INTERFACES = new Set([
+  "id",
+  "createdAt",
+  "updatedAt",
+  "createdBy",
+  "updatedBy",
+  "sort",
+  "snowflakeId",
+]);
+const SYSTEM_NAMES = new Set([
+  "id",
+  "createdAt",
+  "updatedAt",
+  "createdBy",
+  "updatedBy",
+  "createdById",
+  "updatedById",
+  "sort",
+]);
+/** Relations that list many records: only the lines field is shown, as a table. */
+const MANY = new Set(["hasMany", "belongsToMany", "belongsToArray"]);
+/** How many document fields the list shows, before the status. */
+const LIST_COLUMNS = 5;
+/** NocoBase asks for field groups on forms and views with more fields than this. */
+const MAX_UNGROUPED = 10;
+
+type FieldOptions = {
+  name: string;
+  type: string;
+  interface?: string;
+  target?: string;
+  foreignKey?: string;
+  isForeignKey?: boolean;
+};
+
+/** The fields of a collection a person fills in: those with a UI, less system fields. */
+function inputFields(
+  db: Database,
+  collection: string,
+  order: string[],
+  skip: (f: FieldOptions) => boolean,
+) {
+  // In the order the collection's fields are listed in NocoBase.
+  const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length);
+  const fields = [...db.getCollection(collection).fields.values()].map(
+    (f) => f.options as FieldOptions,
+  );
+  // The keys behind relations are filled in through the relation.
+  const keys = new Set(fields.filter((f) => f.type === "belongsTo").map((f) => f.foreignKey));
+  return fields
+    .filter((f) => !f.isForeignKey && !keys.has(f.name))
+    .filter(
+      (f) =>
+        !!f.interface &&
+        !SYSTEM_INTERFACES.has(f.interface) &&
+        !SYSTEM_NAMES.has(f.name) &&
+        !MANY.has(f.type) &&
+        !skip(f),
+    )
+    .map((f) => f.name)
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+/** The names of a collection's fields as NocoBase lists them (its `fields` sort). */
+async function fieldOrder(db: Database, collection: string): Promise<string[]> {
+  if (!db.hasCollection("fields")) return [];
+  const rows = await db
+    .getRepository("fields")
+    .find({ filter: { collectionName: collection }, sort: ["sort"], fields: ["name"] });
+  return rows.map((r: { get: (key: string) => unknown }) => String(r.get("name")));
+}
+
+export interface DocumentProfile {
+  collectionName: string;
+  title: string;
+  config: {
+    linesField: string;
+    statusField: string;
+    statuses: { draft: string; posted: string; cancelled: string };
+  };
+}
+
+/**
+ * The page of a document collection, as a NocoBase page blueprint (`flowSurfaces:
+ * applyBlueprint`, replace mode, for the page `pageSchemaUid`): a list of the documents
+ * with view, edit and delete for each, a form to add one, the same form to edit it, and
+ * a view of it with its lines. Forms leave the status out: only posting and cancelling
+ * change it, and a new document starts as a draft. The plugin's own parts (post, cancel,
+ * stock available, stock moves) are added by the client once the page is there. A
+ * document with more than ten fields is laid out in groups, as NocoBase asks.
+ */
+export async function documentPagePlan(
+  db: Database,
+  profile: DocumentProfile,
+  pageSchemaUid: string,
+) {
+  const { collectionName: collection, config } = profile;
+  if (!db.hasCollection(collection)) {
+    throw new InventoryError("NO_PROFILE", `${collection} is not a collection.`, 404);
+  }
+  const lines = db.getCollection(collection).getField(config.linesField)?.options as
+    FieldOptions | undefined;
+  const header = inputFields(
+    db,
+    collection,
+    await fieldOrder(db, collection),
+    (f) => f.name === config.linesField || f.name === config.statusField,
+  );
+  // The lines, less the link back to their document.
+  const lineFields =
+    lines?.target && db.hasCollection(lines.target)
+      ? inputFields(
+          db,
+          lines.target,
+          await fieldOrder(db, lines.target),
+          (f) => f.type === "belongsTo" && f.target === collection,
+        )
+      : [];
+  const linesTable = lineFields.length
+    ? [{ field: config.linesField, fieldType: "subTable", fields: lineFields }]
+    : [];
+  // Big documents are laid out in groups: the document's own fields, then its lines.
+  const grouped = header.length + 1 + linesTable.length > MAX_UNGROUPED;
+  const layout = (fields: string[]) =>
+    grouped
+      ? {
+          fieldGroups: [
+            { key: "document", title: profile.title, fields },
+            ...(linesTable.length ? [{ key: "lines", title: "Lines", fields: linesTable }] : []),
+          ],
+        }
+      : { fields: [...fields, ...linesTable] };
+  const form = (type: "createForm" | "editForm", binding: string) => ({
+    type,
+    binding,
+    ...layout(header),
+    actions: ["submit"],
+  });
+  const popup = (block: object) => ({ tryTemplate: false, blocks: [block] });
+  return {
+    title: profile.title,
+    statusField: config.statusField,
+    statuses: config.statuses,
+    linesField: lineFields.length ? config.linesField : null,
+    blueprint: {
+      version: "1",
+      mode: "replace",
+      target: { pageSchemaUid },
+      assets: {},
+      ...(grouped && {
+        defaults: {
+          collections: {
+            [collection]: {
+              fieldGroups: [
+                { key: "document", title: profile.title, fields: [...header, config.statusField] },
+                ...(linesTable.length
+                  ? [{ key: "lines", title: "Lines", fields: [config.linesField] }]
+                  : []),
+              ],
+            },
+          },
+        },
+      }),
+      tabs: [
+        {
+          key: "main",
+          blocks: [
+            {
+              key: "documents",
+              type: "table",
+              collection,
+              fields: [...header.slice(0, LIST_COLUMNS), config.statusField],
+              actions: [
+                { type: "addNew", popup: popup(form("createForm", "currentCollection")) },
+                "refresh",
+              ],
+              recordActions: [
+                {
+                  type: "view",
+                  popup: popup({
+                    type: "details",
+                    binding: "currentRecord",
+                    ...layout([...header, config.statusField]),
+                  }),
+                },
+                { type: "edit", popup: popup(form("editForm", "currentRecord")) },
+                "delete",
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
