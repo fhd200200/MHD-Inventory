@@ -39,6 +39,11 @@ export interface PostingRequest {
   action: Action;
   postingDate: string;
   lines: LineInput[];
+  /**
+   * The document has lines, but none of them moves stock (a profile's line condition
+   * left them all out): the posting is recorded with no moves.
+   */
+  noStockLines?: boolean;
 }
 
 /** Stock rules for a warehouse. */
@@ -146,7 +151,10 @@ export function planPosting(
   }
   const postingDate = checkDate(request.postingDate, "Posting date");
   checkPeriod(postingDate, rules);
-  if (!Array.isArray(request.lines) || request.lines.length === 0) {
+  if (!Array.isArray(request.lines)) {
+    throw new InventoryError("INVALID_INPUT", "The document has no lines.");
+  }
+  if (request.lines.length === 0 && !request.noStockLines) {
     throw new InventoryError("INVALID_INPUT", "The document has no lines.");
   }
 

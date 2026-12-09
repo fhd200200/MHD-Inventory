@@ -46,8 +46,24 @@ export const profileConfig = z
         /** Units of the base unit in one unit of the line (e.g. 1000 for t → kg). */
         factor: ref.nullish(),
         unitCost: ref.nullish(),
+        /**
+         * Base currency per unit of the document's currency (e.g. `doc.fx_rate`): the
+         * unit cost is multiplied by it. Without one, the unit cost is in base currency.
+         */
+        exchangeRate: ref.nullish(),
       })
       .strict(),
+    /**
+     * Only lines whose field has one of these values move stock (e.g. `stock_mode` is
+     * "stocked"); the others are left out, as ERPNext leaves out non-stock items.
+     */
+    lineCondition: z
+      .object({
+        field: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Invalid field name"),
+        values: z.array(z.string().min(1).max(200)).min(1).max(20),
+      })
+      .strict()
+      .nullish(),
     /** Stock dimensions: they split the balance. */
     dimensions: names.default({}),
     /** Move attributes, such as the project an issue is charged to. */
@@ -134,6 +150,8 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
   check(line.qty, "Quantity");
   check(line.factor, "Conversion factor");
   check(line.unitCost, "Unit cost");
+  check(line.exchangeRate, "Exchange rate");
+  if (config.lineCondition) check(config.lineCondition.field, "Line condition");
   for (const [name, reference] of Object.entries(config.dimensions)) check(reference, name);
   for (const [name, reference] of Object.entries(config.attributes)) check(reference, name);
   for (const target of [config.writeBack?.unitCost, config.writeBack?.value]) {
@@ -157,7 +175,15 @@ export interface LoadedDocument {
   postingDate: string | null;
   documentDate: string | null;
   lineCollection: string;
-  lines: Array<{ record: Model; factor: string | number | null; input: LineInput }>;
+  lines: Array<MappedLine & { record: Model }>;
+}
+
+/** A document line as the engine takes it. */
+export interface MappedLine {
+  factor: string | number | null;
+  /** False for a line the profile's line condition leaves out: it moves no stock. */
+  stock: boolean;
+  input: LineInput;
 }
 
 /** A saved record, or the values of a form that may not be saved yet. */
@@ -193,10 +219,20 @@ function lineMapper(db: Database, profile: Profile, lineCollection: string) {
   };
   const pick = (doc: Source, row: Source, map: Record<string, string>) =>
     Object.fromEntries(Object.entries(map).map(([name, ref]) => [name, value(doc, row, ref)]));
-  const { line } = config;
+  const { line, lineCondition } = config;
+  const stock = (doc: Source, row: Source) => {
+    if (!lineCondition) return true;
+    const v = value(doc, row, lineCondition.field);
+    return v !== null && v !== undefined && lineCondition.values.includes(String(v));
+  };
+  const cost = (doc: Source, row: Source) => {
+    const given = value(doc, row, line.unitCost as string);
+    return line.exchangeRate ? inBase(given, value(doc, row, line.exchangeRate)) : given;
+  };
   return (doc: Source, row: Source, lineId: string) => ({
     /** Base units in one line unit (null: 1). */
     factor: line.factor ? numeric(value(doc, row, line.factor)) : null,
+    stock: stock(doc, row),
     input: {
       lineId,
       item: value(doc, row, line.item) as string,
@@ -204,7 +240,7 @@ function lineMapper(db: Database, profile: Profile, lineCollection: string) {
       toWarehouse: line.toWarehouse ? (value(doc, row, line.toWarehouse) as string) : null,
       qty: scaled(value(doc, row, line.qty), line.factor ? value(doc, row, line.factor) : null),
       unitCost: line.unitCost
-        ? perBase(value(doc, row, line.unitCost), line.factor ? value(doc, row, line.factor) : null)
+        ? perBase(cost(doc, row), line.factor ? value(doc, row, line.factor) : null)
         : null,
       dimensions: pick(doc, row, config.dimensions),
       attributes: pick(doc, row, config.attributes),
@@ -275,7 +311,7 @@ export function documentFromValues(
   db: Database,
   profile: Profile,
   values: Record<string, unknown>,
-): { status: unknown; lines: Array<{ factor: string | number | null; input: LineInput }> } {
+): { status: unknown; lines: MappedLine[] } {
   const lineCollection = lineCollectionOf(db, profile).target;
   const pk = db.getCollection(lineCollection).model.primaryKeyAttribute;
   const raw = values[profile.config.linesField];
@@ -336,6 +372,23 @@ function scaled(qty: unknown, factor: unknown): string | number {
 export function perLine(cost: string, factor: string | number | null): string {
   if (isOne(factor)) return cost;
   return format(mulDiv(exact(cost), exact(factor as string | number), ONE, COST_SCALE), COST_SCALE);
+}
+
+/**
+ * A cost in the document's currency, in base currency: times the exchange rate. An
+ * empty rate is refused (NaN), so a cost is never posted in the wrong currency.
+ */
+function inBase(cost: unknown, rate: unknown): string | number | null {
+  const c = numeric(cost);
+  if (c === null || c === "") return null;
+  const r = numeric(rate);
+  if (r === null || r === "") return NaN;
+  if (Number(r) === 1) return c;
+  try {
+    return format(mulDiv(exact(c), exact(r), ONE, COST_SCALE), COST_SCALE);
+  } catch {
+    return NaN;
+  }
 }
 
 /** A cost per line unit, turned into a cost per base unit. */

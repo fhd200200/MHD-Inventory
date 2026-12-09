@@ -49,8 +49,10 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
     "toWarehouse": "doc.to_warehouse",
     "qty": "quantity",
     "factor": "conversion",
-    "unitCost": "unit_cost"
+    "unitCost": "unit_cost",
+    "exchangeRate": "doc.fx_rate"
   },
+  "lineCondition": { "field": "stock_mode", "values": ["stocked"] },
   "dimensions": {},
   "attributes": { "project": "doc.project", "cost_code": "cost_code" },
   "writeBack": { "unitCost": "unit_cost", "value": "amount" }
@@ -59,6 +61,8 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 
 - `factor` (**Conversion factor** in the UI): base units in one line unit; the quantity is multiplied by it and the unit cost divided by it.
 - `condition`: a NocoBase filter the document must match to be posted (`CONDITION_NOT_MET` otherwise).
+- `exchangeRate` (**Exchange rate**): base currency per unit of the document's currency; the unit cost is multiplied by it. A stocked line with no rate is refused.
+- `lineCondition` (**Line condition**): only lines whose field has one of the values move stock; the others are left out of the Post, the preview and the Available column (as ERPNext leaves out non-stock items). A document whose lines are all left out is posted with no moves; one with no lines at all is refused.
 - `dimensions` split the stock balance; `attributes` are stored on the moves only.
 - Receipts need `unitCost`; transfers need `toWarehouse`.
 

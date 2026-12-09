@@ -35,6 +35,8 @@ export interface PostInput {
   /** The date on the paper document, if different. */
   documentDate?: string | null;
   lines: LineInput[];
+  /** See `PostingRequest.noStockLines`. */
+  noStockLines?: boolean;
   userId?: string | number | null;
 }
 
@@ -126,7 +128,12 @@ export class Ledger {
       },
       transaction,
     );
-    const request = { action: type.action, postingDate, lines: input.lines };
+    const request = {
+      action: type.action,
+      postingDate,
+      lines: input.lines,
+      noStockLines: input.noStockLines === true,
+    };
     const balances = await this.lock(keysOf(request), transaction);
     const plan = planPosting(request, lookup(balances), await this.rules(transaction));
     // After the locks: no other posting on these items can slip in before the check.
@@ -220,7 +227,12 @@ export class Ledger {
     const transaction = await this.db.sequelize.transaction();
     try {
       const type = await this.type(String(input.transactionType), transaction);
-      const request = { action: type.action, postingDate: input.postingDate, lines: input.lines };
+      const request = {
+        action: type.action,
+        postingDate: input.postingDate,
+        lines: input.lines,
+        noStockLines: input.noStockLines === true,
+      };
       const balances = await this.read(keysOf(request), transaction);
       const plan = planPosting(request, lookup(balances), await this.rules(transaction));
       if (type.opening) {

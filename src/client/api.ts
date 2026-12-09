@@ -137,10 +137,12 @@ export interface ProfileConfig {
     qty: string;
     factor?: string | null;
     unitCost?: string | null;
+    exchangeRate?: string | null;
   };
   dimensions: Record<string, string>;
   attributes: Record<string, string>;
   writeBack?: { unitCost?: string | null; value?: string | null } | null;
+  lineCondition?: { field: string; values: string[] } | null;
 }
 
 export interface ProfileRow {

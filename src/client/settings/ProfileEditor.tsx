@@ -28,6 +28,9 @@ interface Values {
   qty: string;
   factor?: string;
   unitCost?: string;
+  exchangeRate?: string;
+  lineConditionField?: string;
+  lineConditionValues?: string[];
   attributes: Pair[];
   dimensions: Pair[];
   writeUnitCost?: string;
@@ -76,6 +79,9 @@ function initial(profile: ProfileRow | null): Partial<Values> {
     qty: c.line.qty,
     factor: c.line.factor ?? undefined,
     unitCost: c.line.unitCost ?? undefined,
+    exchangeRate: c.line.exchangeRate ?? undefined,
+    lineConditionField: c.lineCondition?.field ?? undefined,
+    lineConditionValues: c.lineCondition?.values ?? undefined,
     attributes: toPairs(c.attributes),
     dimensions: toPairs(c.dimensions),
     writeUnitCost: c.writeBack?.unitCost ?? undefined,
@@ -100,6 +106,7 @@ export function ProfileEditor(props: {
   const collectionName = Form.useWatch("collectionName", form) ?? profile?.collectionName;
   const linesField = Form.useWatch("linesField", form) ?? profile?.config.linesField;
   const typeCode = Form.useWatch("transactionType", form) ?? profile?.transactionType;
+  const lineConditionField = Form.useWatch("lineConditionField", form);
 
   const doc = metadata.collections.find((c) => c.name === collectionName);
   const linesTarget = doc?.fields.find((f) => f.name === linesField)?.target;
@@ -161,7 +168,12 @@ export function ProfileEditor(props: {
             qty: v.qty,
             factor: orNull(v.factor),
             unitCost: orNull(v.unitCost),
+            exchangeRate: orNull(v.exchangeRate),
           },
+          lineCondition:
+            v.lineConditionField && v.lineConditionValues?.length
+              ? { field: v.lineConditionField, values: v.lineConditionValues }
+              : null,
           dimensions: fromPairs(v.dimensions),
           attributes: fromPairs(v.attributes),
           writeBack:
@@ -393,6 +405,34 @@ export function ProfileEditor(props: {
             tooltip={t("Receipts need it; adjustments use it when given.")}
           >
             <Select options={refs} showSearch allowClear style={{ width: 260 }} />
+          </Form.Item>
+          <Form.Item
+            name="exchangeRate"
+            label={t("Exchange rate")}
+            tooltip={t(
+              "When the unit cost is in the document's currency: the field with base currency per unit of it, such as doc.fx_rate. The unit cost is multiplied by it.",
+            )}
+          >
+            <Select options={refs} showSearch allowClear style={{ width: 260 }} />
+          </Form.Item>
+        </Space>
+        <Space wrap>
+          <Form.Item
+            name="lineConditionField"
+            label={t("Line condition (optional)")}
+            tooltip={t(
+              "Only lines whose field has one of the values move stock, such as stock mode = stocked. The other lines are left out.",
+            )}
+          >
+            <Select options={lineFields} showSearch allowClear style={{ width: 260 }} />
+          </Form.Item>
+          <Form.Item
+            name="lineConditionValues"
+            label={t("Values")}
+            tooltip={t("The values of the field that make a line move stock.")}
+            rules={lineConditionField ? required : []}
+          >
+            <Select mode="tags" open={false} style={{ width: 260 }} placeholder="stocked" />
           </Form.Item>
         </Space>
         {pairs(
