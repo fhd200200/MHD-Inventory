@@ -128,6 +128,15 @@ function flowOf(
   return { out: plus, in: 0n, into };
 }
 
+/**
+ * The lines a Post sends to the ledger: those that move stock. A document whose lines
+ * are all left out by its line condition is posted with no moves.
+ */
+function stockLines(lines: Array<{ stock: boolean; input: LineInput }>) {
+  const stock = lines.filter((l) => l.stock).map((l) => l.input);
+  return { lines: stock, noStockLines: lines.length > 0 && stock.length === 0 };
+}
+
 /** A short fingerprint of a plan as the user sees it: date, moves, costs, values, stock after. */
 export function planKeyOf(moves: MoveResult[], postingDate: string): string {
   const parts = moves.map((m) => [
@@ -255,7 +264,7 @@ export class InventoryService {
         transactionType: profile.transactionType,
         postingDate,
         documentDate: doc.documentDate,
-        lines: doc.lines.map((l) => l.input),
+        ...stockLines(doc.lines),
         userId: actor.userId,
       });
       if (input.planKey && input.planKey !== planKeyOf(result.moves, postingDate)) {
@@ -348,7 +357,7 @@ export class InventoryService {
         sourceId: doc.key,
         transactionType: profile.transactionType,
         postingDate,
-        lines: doc.lines.map((l) => l.input),
+        ...stockLines(doc.lines),
       });
       const labels = await this.labels(result.moves as unknown as Row[]);
       return {
@@ -525,12 +534,13 @@ export class InventoryService {
       const open = doc.status === undefined || doc.status === null || doc.status === "";
       if (!open && String(doc.status) !== draft) return { open: false, lines: [] };
 
-      const lines = doc.lines.map(({ factor, input: line }, index) => ({
+      const lines = doc.lines.map(({ factor, stock, input: line }, index) => ({
         index,
         lineId: line.lineId || null,
         factor,
-        key: stockKeyOf(line),
-        ...flowOf(action, line),
+        // A line the line condition leaves out moves no stock: nothing to check.
+        key: stock ? stockKeyOf(line) : null,
+        ...(stock ? flowOf(action, line) : { out: 0n, in: 0n, into: null }),
       }));
       // Every balance the lines touch: where they take from, and where transfers put.
       const keys = lines.flatMap((l) => [l.key, l.into].filter((k): k is StockKey => !!k));

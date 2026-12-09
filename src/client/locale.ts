@@ -276,6 +276,14 @@ export const AR: Record<string, string> = {
   "Column title": "عنوان العمود",
   "Column width": "عرض العمود",
   // Help tips on fields and block controls.
+  "Exchange rate": "سعر الصرف",
+  "When the unit cost is in the document's currency: the field with base currency per unit of it, such as doc.fx_rate. The unit cost is multiplied by it.":
+    "إذا كانت تكلفة الوحدة بعملة المستند: الحقل الذي فيه قيمة الوحدة من تلك العملة بالعملة الأساسية، مثل doc.fx_rate. تُضرب تكلفة الوحدة فيه.",
+  "Line condition (optional)": "شرط البند (اختياري)",
+  "Only lines whose field has one of the values move stock, such as stock mode = stocked. The other lines are left out.":
+    "لا تُحرّك المخزون إلا البنود التي يحمل حقلها إحدى القيم، مثل طريقة التخزين = stocked. أما البنود الأخرى فتُترك.",
+  Values: "القيم",
+  "The values of the field that make a line move stock.": "قيم الحقل التي تجعل البند يُحرّك المخزون.",
   "The collection of the documents to post, such as goods receipts.":
     "جدول المستندات التي تُرحَّل، مثل أذون الاستلام.",
   "The name users see for this document type.":

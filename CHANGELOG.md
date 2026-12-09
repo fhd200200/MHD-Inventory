@@ -4,6 +4,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.4] - 2026-12-09
+
+### Added
+
+- **Line condition** on a document profile: only lines whose field has one of the given values move stock, such as a goods receipt's stocked lines, while lines that go straight to site are left out. A document whose lines are all left out is posted with no moves, so its status and its workflows (cost control) still run.
+- **Exchange rate** on a document profile: a field (such as `doc.fx_rate`) the unit cost is multiplied by, for documents in another currency.
+
 ## [0.1.0-alpha.3] - 2026-12-09
 
 ### Added
