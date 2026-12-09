@@ -225,10 +225,6 @@ function lineMapper(db: Database, profile: Profile, lineCollection: string) {
     const v = value(doc, row, lineCondition.field);
     return v !== null && v !== undefined && lineCondition.values.includes(String(v));
   };
-  const cost = (doc: Source, row: Source) => {
-    const given = value(doc, row, line.unitCost as string);
-    return line.exchangeRate ? inBase(given, value(doc, row, line.exchangeRate)) : given;
-  };
   return (doc: Source, row: Source, lineId: string) => ({
     /** Base units in one line unit (null: 1). */
     factor: line.factor ? numeric(value(doc, row, line.factor)) : null,
@@ -240,7 +236,11 @@ function lineMapper(db: Database, profile: Profile, lineCollection: string) {
       toWarehouse: line.toWarehouse ? (value(doc, row, line.toWarehouse) as string) : null,
       qty: scaled(value(doc, row, line.qty), line.factor ? value(doc, row, line.factor) : null),
       unitCost: line.unitCost
-        ? perBase(cost(doc, row), line.factor ? value(doc, row, line.factor) : null)
+        ? baseUnitCost(
+            value(doc, row, line.unitCost),
+            line.exchangeRate ? value(doc, row, line.exchangeRate) : undefined,
+            line.factor ? value(doc, row, line.factor) : null,
+          )
         : null,
       dimensions: pick(doc, row, config.dimensions),
       attributes: pick(doc, row, config.attributes),
@@ -375,30 +375,25 @@ export function perLine(cost: string, factor: string | number | null): string {
 }
 
 /**
- * A cost in the document's currency, in base currency: times the exchange rate. An
- * empty rate is refused (NaN), so a cost is never posted in the wrong currency.
+ * A line's unit cost as the engine takes it: in base currency (times the exchange rate,
+ * when the profile has one) and per base unit (divided by the conversion factor), in one
+ * step so it is rounded once. A profile with an exchange rate refuses an empty rate
+ * (NaN), so a cost is never posted in the wrong currency.
  */
-function inBase(cost: unknown, rate: unknown): string | number | null {
+export function baseUnitCost(
+  cost: unknown,
+  rate: unknown,
+  factor: unknown,
+): string | number | null {
   const c = numeric(cost);
   if (c === null || c === "") return null;
-  const r = numeric(rate);
+  const r = rate === undefined ? 1 : numeric(rate);
   if (r === null || r === "") return NaN;
-  if (Number(r) === 1) return c;
-  try {
-    return format(mulDiv(exact(c), exact(r), ONE, COST_SCALE), COST_SCALE);
-  } catch {
-    return NaN;
-  }
-}
-
-/** A cost per line unit, turned into a cost per base unit. */
-function perBase(cost: unknown, factor: unknown): string | number | null {
-  const c = numeric(cost);
   const f = numeric(factor);
-  if (c === null || c === "") return null;
-  if (isOne(f)) return c;
+  if (Number(r) === 1 && isOne(f)) return c;
   try {
-    return format(mulDiv(exact(c), ONE, exact(f as string | number), COST_SCALE), COST_SCALE);
+    const divisor = isOne(f) ? ONE : exact(f as string | number);
+    return format(mulDiv(exact(c), exact(r), divisor, COST_SCALE), COST_SCALE);
   } catch {
     return NaN;
   }
