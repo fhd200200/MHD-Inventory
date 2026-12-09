@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.3] - 2026-12-09
+
 ### Added
 
 - Help tips: every field in the plugin's settings, forms, workflow nodes and the Cancel posting dialog, and the controls of the Stock balances, Stock ledger and Stock consistency check blocks, have a (?) tip that says what the field is for and what it changes.
