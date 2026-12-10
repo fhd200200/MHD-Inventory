@@ -492,7 +492,31 @@ describe("permissions", () => {
     const names = (offered.body.data as Array<{ name: string }>).map((a) => a.name);
     expect(names).toEqual(expect.arrayContaining(["mhdInvPost", "mhdInvCancel"]));
     const info = await call(poster, "profileInfo", { collection: "receipts" });
-    expect(info.data).toMatchObject({ profile: { canPost: true, canCancel: false } });
+    expect(info.data).toMatchObject({
+      profile: { canPost: true, canCancel: false, postScoped: true, cancelScoped: false },
+    });
+    // The Post button shows only on the documents within the scope.
+    const allowed = (operation: string, keys: unknown[]) =>
+      call(poster, "allowedDocuments", { collection: "receipts", operation, keys });
+    expect((await allowed("post", [main, site])).data).toEqual({ keys: [main] });
+    expect((await allowed("cancel", [main, site])).data).toEqual({ keys: [] });
+    expect(
+      (
+        await call(keeper, "allowedDocuments", {
+          collection: "receipts",
+          operation: "post",
+          keys: [main, site],
+        })
+      ).data,
+    ).toMatchObject({ keys: expect.arrayContaining([main, site]) });
+    expect(
+      (
+        await allowed(
+          "post",
+          Array.from({ length: 201 }, (_, i) => i),
+        )
+      ).status,
+    ).toBe(400);
     expect(
       (await call(poster, "available", { collection: "receipts", filterByTk: main })).status,
     ).toBe(200);

@@ -158,6 +158,12 @@ joins the workflow's transaction. Refusals end the node as failed, with the erro
 (`postingId`, `kind`, `transactionType`, `moves`…). The posting raises its own Inventory
 event; a workflow that already ran in the chain is not started again.
 
+`allowedDocuments` (any signed-in user): input `collection`, `operation` (`post` or
+`cancel`) and `keys` (up to 200 record keys); returns `{ keys }`, those of the documents
+the user may view and post (or cancel) under the permission's data scope. `profileInfo`
+reports `postScoped` and `cancelScoped` when the permission has a scope, so the record
+buttons ask this for the rows shown and appear only where they work.
+
 ## Available stock of a document's lines
 
 `available` (permission `pm.mhd-inventory.view`, or **Post to stock** on the collection: with a data scope, only for a saved document within it): input `collection` (a profile's

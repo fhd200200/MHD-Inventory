@@ -4,10 +4,11 @@ import { z } from "zod";
 import {
   type Actor,
   type DocumentOperation,
-  mayOperate,
+  operationScope,
   requireDocumentAction,
   requireLineStock,
   requireVisibleRecord,
+  scopeOf,
 } from "./access";
 import {
   ACTIONS,
@@ -93,7 +94,9 @@ const availableInput = z
   });
 
 /** The most documents one run of "Rewrite after-posting values" goes through. */
-export const REWRITE_LIMIT = 500;
+export /** The most documents `allowedDocuments` checks at once: a page of a table. */
+const ALLOWED_KEYS_LIMIT = 200;
+const REWRITE_LIMIT = 500;
 
 const rewriteInput = z
   .object({
@@ -729,8 +732,10 @@ export class InventoryService {
       .findOne({ filter: { collectionName: collection } });
     if (!row) return { profile: null };
     const profile = toProfile(plain(row));
-    const can = (operation: DocumentOperation) =>
-      mayOperate(actor, profile.collectionName, operation, RESOURCE);
+    // Allowed on some documents only (a data scope): the buttons ask per document.
+    const scope = (operation: DocumentOperation) =>
+      operationScope(actor, this.db, profile.collectionName, operation, RESOURCE);
+    const [post, cancel] = await Promise.all([scope("post"), scope("cancel")]);
     return {
       profile: {
         collectionName: profile.collectionName,
@@ -739,10 +744,45 @@ export class InventoryService {
         statusField: profile.config.statusField,
         statuses: profile.config.statuses,
         linesField: profile.config.linesField,
-        canPost: can("post"),
-        canCancel: can("cancel"),
+        canPost: post !== null,
+        canCancel: cancel !== null,
+        postScoped: !!post,
+        cancelScoped: !!cancel,
       },
     };
+  }
+
+  /**
+   * Which of these documents the user may post (or cancel) under the permission's data
+   * scope, so the buttons show only where they work. Status is not checked here.
+   */
+  async allowedDocuments(actor: Actor, values: unknown) {
+    const input = parse(
+      z
+        .object({
+          collection: z.string().min(1),
+          operation: z.enum(["post", "cancel"]),
+          keys: z.array(z.union([z.string(), z.number()])).max(ALLOWED_KEYS_LIMIT),
+        })
+        .strict(),
+      values,
+    );
+    const row = await this.db
+      .getRepository("mhdInvDocumentProfiles")
+      .findOne({ filter: { collectionName: input.collection } });
+    if (!row)
+      throw new InventoryError("NO_PROFILE", `${input.collection} has no inventory profile.`, 404);
+    const name = input.collection;
+    const filter = await operationScope(actor, this.db, name, input.operation, RESOURCE);
+    if (filter === null || input.keys.length === 0) return { keys: [] };
+    const pk = this.db.getCollection(name).model.primaryKeyAttribute;
+    const viewable = await scopeOf(actor, this.db, name, "view");
+    if (viewable === null) return { keys: [] };
+    const and = [{ [pk]: { $in: input.keys } }, filter, viewable].filter(Boolean);
+    const rows = await this.db
+      .getRepository(name)
+      .find({ filter: { $and: and } as Filter, fields: [pk] });
+    return { keys: rows.map((r: Model) => r.get(pk) as string | number) };
   }
 
   /**

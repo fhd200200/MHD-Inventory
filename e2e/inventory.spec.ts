@@ -21,6 +21,7 @@ import {
 test.describe.configure({ mode: "serial" });
 
 const KEEPER = { username: "e2e_keeper", nickname: "Storekeeper" };
+const CLERK = { username: "e2e_main_clerk", nickname: "Main store clerk" };
 let adminToken = "";
 let receiptsUrl = "";
 let stockUrl = "";
@@ -159,6 +160,32 @@ test.beforeAll(async ({ request }) => {
     snippets: ["pm.mhd-inventory.view"],
   });
   await admin("users:create", { ...KEEPER, password: PASSWORD, roles: ["e2e_keeper"] });
+
+  // A clerk who may post the receipts of the main store only.
+  const scope = await admin<{ id: number }>("dataSourcesRolesResourcesScopes:create", {
+    dataSourceKey: "main",
+    resourceName: "e2e_receipts",
+    name: "Main store",
+    scope: { warehouse_id: main.id },
+  });
+  await admin("roles:create", {
+    name: "e2e_main_clerk",
+    title: "Main store clerk",
+    allowNewMenu: true,
+    strategy: { actions: ["view"] },
+    resources: [
+      {
+        dataSourceKey: "main",
+        name: "e2e_receipts",
+        usingActionsConfig: true,
+        actions: [
+          { name: "view", fields: ["code", "status", "doc_date", "warehouse", "lines"] },
+          { name: "mhdInvPost", scopeId: scope.id },
+        ],
+      },
+    ],
+  });
+  await admin("users:create", { ...CLERK, password: PASSWORD, roles: ["e2e_main_clerk"] });
 });
 
 test("an administrator sets up receipts for inventory", async ({ page }) => {
@@ -383,6 +410,43 @@ test("an administrator sees Post and Cancel among a role's collection permission
   await one.getByText("Individual", { exact: true }).click();
   await expect(one.locator("tr", { hasText: "Post to stock" })).toBeVisible();
   await docShot(page, "role-collection-actions");
+});
+
+test("a clerk sees Post only on the documents within their permission's scope", async ({
+  browser,
+  request,
+}) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  // Another store, removed at the end: later tests use the Site store.
+  const site = await admin<{ id: number }>("e2e_warehouses:create", { name: "Yard store" });
+  const [main] = await admin<Array<{ id: number }>>("e2e_warehouses:list?filter[name]=Main store");
+  if (!main) throw new Error("No Main store");
+  const inMain = await admin<{ id: number }>("e2e_receipts:create", {
+    code: "RCV-MAIN",
+    status: "draft",
+    doc_date: "2026-12-02",
+    warehouse: main.id,
+  });
+  const inSite = await admin<{ id: number }>("e2e_receipts:create", {
+    code: "RCV-SITE",
+    status: "draft",
+    doc_date: "2026-12-02",
+    warehouse: site.id,
+  });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await login(page, CLERK.username, PASSWORD);
+  await page.goto(receiptsUrl);
+  await expect(
+    row(page, "RCV-MAIN").getByRole("button", { name: "Post", exact: true }),
+  ).toBeVisible();
+  await expect(row(page, "RCV-SITE")).toBeVisible();
+  await expect(
+    row(page, "RCV-SITE").getByRole("button", { name: "Post", exact: true }),
+  ).toHaveCount(0);
+  await context.close();
+  for (const id of [inMain.id, inSite.id]) await admin(`e2e_receipts:destroy?filterByTk=${id}`);
+  await admin(`e2e_warehouses:destroy?filterByTk=${site.id}`);
 });
 
 test("an administrator builds a cost workflow on the Inventory event", async ({

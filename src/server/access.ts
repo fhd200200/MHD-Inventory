@@ -73,6 +73,23 @@ export const DOCUMENT_ACTIONS = { post: "mhdInvPost", cancel: "mhdInvCancel" } a
 export type DocumentOperation = keyof typeof DOCUMENT_ACTIONS;
 
 /**
+ * The documents of a collection the actor may post (or cancel): `null` for none,
+ * `undefined` for all, or the data scope's filter. The plugin-wide permission of earlier
+ * versions (`legacyAction` on the plugin's resource) allows all.
+ */
+export async function operationScope(
+  actor: Actor,
+  db: Database,
+  collectionName: string,
+  operation: DocumentOperation,
+  resource: string,
+  legacyAction: string = operation,
+): Promise<Filter | null | undefined> {
+  if (actor.ctx.can({ roles: actor.roleNames, resource, action: legacyAction })) return undefined;
+  return scopeOf(actor, db, collectionName, DOCUMENT_ACTIONS[operation]);
+}
+
+/**
  * Throws unless the actor may post (or cancel) this document: by the collection's
  * permission, within its data scope, or by the plugin-wide permission of earlier
  * versions (`pm.mhd-inventory.post`/`.cancel`), which covers every collection: its
@@ -88,7 +105,8 @@ export async function requireDocumentAction(
   transaction: Transaction,
   legacyAction: string = operation,
 ): Promise<void> {
-  if (actor.ctx.can({ roles: actor.roleNames, resource, action: legacyAction })) return;
+  const filter = await operationScope(actor, db, collectionName, operation, resource, legacyAction);
+  if (filter === undefined) return;
   const verb = operation === "post" ? "post" : "cancel the posting of";
   const forbidden = () =>
     new InventoryError(
@@ -97,9 +115,7 @@ export async function requireDocumentAction(
       403,
       { collection: collectionName, action: DOCUMENT_ACTIONS[operation] },
     );
-  const filter = await scopeOf(actor, db, collectionName, DOCUMENT_ACTIONS[operation]);
   if (filter === null) throw forbidden();
-  if (filter === undefined) return;
   const pk = db.getCollection(collectionName).model.primaryKeyAttribute;
   const found = await db
     .getRepository(collectionName)
@@ -134,18 +150,6 @@ export async function requireLineStock(
       : "Your permission to post covers some documents only: save the document to see the stock available to its lines.",
     403,
   );
-}
-
-/** Whether the actor may post (or cancel) some documents of the collection: for the buttons. */
-export function mayOperate(
-  actor: Actor,
-  collectionName: string,
-  operation: DocumentOperation,
-  resource: string,
-): boolean {
-  const can = (resourceName: string, action: string) =>
-    !!actor.ctx.can({ roles: actor.roleNames, resource: resourceName, action });
-  return can(resource, operation) || can(collectionName, DOCUMENT_ACTIONS[operation]);
 }
 
 /**

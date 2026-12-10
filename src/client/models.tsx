@@ -8,7 +8,7 @@ import {
 import { FlowsFloatContextMenu, tExpr, type FlowModelContext } from "@nocobase/flow-engine";
 import React from "react";
 import { InventoryApi, type RequestClient } from "./api";
-import { profileOf } from "./profileCache";
+import { allowedOn, profileOf } from "./profileCache";
 import { AvailableCell } from "./documents/Availability";
 import { AvailabilityStore, type AvailabilityQuery } from "./documents/availabilityStore";
 import { CancelDialog } from "./documents/CancelDialog";
@@ -87,16 +87,19 @@ async function applyVisibility(ctx: Ctx, kind: "post" | "cancel") {
   const record = ctx.record;
   const model = ctx.model as unknown as { setHidden?: (hidden: boolean) => void };
   if (!collection || !record) return;
-  const info = await profileOf(
-    new InventoryApi(ctx.api as unknown as RequestClient),
-    collection.name,
-  );
+  const api = new InventoryApi(ctx.api as unknown as RequestClient);
+  const info = await profileOf(api, collection.name);
   const status = record[info?.statusField ?? ""];
-  const visible =
+  let visible =
     !!info &&
     (kind === "post"
       ? info.enabled && info.canPost && status === info.statuses.draft
       : info.canCancel && status === info.statuses.posted);
+  // A permission with a data scope: only on the documents within it.
+  if (visible && info && (kind === "post" ? info.postScoped : info.cancelScoped)) {
+    const key = collection.getFilterByTK(record) as string | number;
+    visible = await allowedOn(api, collection.name, kind, key);
+  }
   model.setHidden?.(!visible);
 }
 

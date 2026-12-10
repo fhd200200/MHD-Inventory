@@ -128,6 +128,7 @@ export default class MhdInventoryServer extends Plugin {
         cancel: run((a, v) => s.cancel(a, v)),
         preview: run((a, v) => s.preview(a, v)),
         profileInfo: run((a, v) => s.profileInfo(a, v)),
+        allowedDocuments: run((a, v) => s.allowedDocuments(a, v)),
         balances: run((_a, v) => s.balances(v)),
         available: run((a, v) => s.available(a, v)),
         moves: run((_a, v) => s.moves(v)),
@@ -200,7 +201,7 @@ export default class MhdInventoryServer extends Plugin {
     // So does the Available column, also open to who may post the collection's documents.
     this.app.acl.allow(
       RESOURCE,
-      ["profileInfo", "post", "cancel", "preview", "available"],
+      ["profileInfo", "allowedDocuments", "post", "cancel", "preview", "available"],
       "loggedIn",
     );
   }
