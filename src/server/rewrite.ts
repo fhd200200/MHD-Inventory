@@ -1,5 +1,5 @@
 import type { Database } from "@nocobase/database";
-import { COST_SCALE, documentTotal, parse, VALUE_SCALE, type Action } from "./engine";
+import { COST_SCALE, documentTotal, MAX_SCALE, parse, VALUE_SCALE, type Action } from "./engine";
 import { perLine, type ProfileConfig } from "./profiles";
 
 type Row = Record<string, unknown>;
@@ -50,11 +50,15 @@ export function writeBackValues(
   return out;
 }
 
-/** A field's decimals, to compare a stored value with a computed one as the field keeps it. */
+/** A field's decimals (at most the engine's), to compare a stored value with a computed one as the field keeps it. */
 export function scaleOf(db: Database, collection: string, field: string, fallback: number) {
   const scale = (db.getCollection(collection)?.getField(field)?.options as { scale?: unknown })
     ?.scale;
-  return typeof scale === "number" && Number.isInteger(scale) && scale >= 0 ? scale : fallback;
+  // Past the engine's decimals, values are compared at its most: the computed ones have
+  // fewer, and a field keeps them with zeros after.
+  return typeof scale === "number" && Number.isInteger(scale) && scale >= 0
+    ? Math.min(scale, MAX_SCALE)
+    : fallback;
 }
 
 /** Whether a stored value already holds the computed one, at the field's decimals. */
