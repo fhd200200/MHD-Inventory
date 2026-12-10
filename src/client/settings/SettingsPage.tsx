@@ -33,6 +33,7 @@ import { clearProfileCache } from "../profileCache";
 import { PagesTab } from "./PagesTab";
 import { ProfileEditor } from "./ProfileEditor";
 import { ReconciliationTab } from "./ReconciliationTab";
+import { RewriteValues, writesBack } from "./RewriteValues";
 import { Tip } from "../Tip";
 
 const ACTIONS = ["receive", "issue", "transfer", "adjust"] as const;
@@ -84,6 +85,7 @@ function ProfilesTab({ api }: { api: InventoryApi }) {
   const [metadata, setMetadata] = useState<Metadata | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [editing, setEditing] = useState<ProfileRow | "new" | null>(null);
+  const [rewriting, setRewriting] = useState<ProfileRow | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -165,6 +167,16 @@ function ProfilesTab({ api }: { api: InventoryApi }) {
                 <Button type="link" onClick={() => void edit(row)}>
                   {t("Edit")}
                 </Button>
+                {writesBack(row) && (
+                  <Button
+                    type="link"
+                    disabled={!metadata}
+                    onClick={() => setRewriting(row)}
+                    data-testid="mhd-inv-rewrite"
+                  >
+                    {t("Rewrite after-posting values")}
+                  </Button>
+                )}
                 <Popconfirm
                   title={t("Delete this profile?")}
                   description={t(
@@ -181,6 +193,14 @@ function ProfilesTab({ api }: { api: InventoryApi }) {
           },
         ]}
       />
+      {rewriting && metadata && (
+        <RewriteValues
+          api={api}
+          metadata={metadata}
+          profile={rewriting}
+          onClose={() => setRewriting(null)}
+        />
+      )}
       {editing && metadata && (
         <ProfileEditor
           api={api}

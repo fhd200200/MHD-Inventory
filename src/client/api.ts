@@ -312,6 +312,38 @@ export interface Availability {
   lines: LineAvailability[];
 }
 
+/** "Rewrite after-posting values": posted documents of a profile, by posting date. */
+export interface RewriteInput {
+  collection: string;
+  filterByTk?: string | number | null;
+  from?: string | null;
+  to?: string | null;
+  /** False: only list what would change. */
+  apply?: boolean;
+}
+
+/** A value that differs from what the stock ledger gives. */
+export interface RewriteChange {
+  sourceId: string;
+  document: string;
+  /** A line's key; absent for a field of the document. */
+  lineId?: string;
+  field: string;
+  old: unknown;
+  new: string;
+}
+
+export interface RewriteResult {
+  applied: boolean;
+  /** Posted documents gone through. */
+  documents: number;
+  /** Documents with a value that differs. */
+  changed: number;
+  /** More documents than one run goes through (500): narrow the dates. */
+  truncated: boolean;
+  changes: RewriteChange[];
+}
+
 export class InventoryApi {
   constructor(private readonly client: RequestClient) {}
 
@@ -366,6 +398,7 @@ export class InventoryApi {
   savePages = (pages: PagesChange) => this.call<InventoryPages>("savePages", pages);
   documentPagePlan = (collection: string, pageSchemaUid: string) =>
     this.call<DocumentPagePlan>("documentPagePlan", { collection, pageSchemaUid });
+  rewriteValues = (input: RewriteInput) => this.call<RewriteResult>("rewriteValues", input);
 
   /** Any other NocoBase action, such as the menu and page builder (`flowSurfaces`). */
   async request<T>(url: string, data: unknown, method: "get" | "post" = "post"): Promise<T> {

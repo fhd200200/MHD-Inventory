@@ -30,6 +30,7 @@ const CONFIGURE_ACTIONS = [
   "getPages",
   "savePages",
   "documentPagePlan",
+  "rewriteValues",
 ];
 
 /** Reading stock: granted by `pm.mhd-inventory.view` and the other inventory permissions. */
@@ -163,6 +164,7 @@ export default class MhdInventoryServer extends Plugin {
         getPages: run(() => s.getPages()),
         savePages: run((_a, v) => s.savePages(v)),
         documentPagePlan: run((_a, v) => s.documentPagePlan(v)),
+        rewriteValues: run((a, v) => s.rewriteValues(a, v)),
       },
     });
 

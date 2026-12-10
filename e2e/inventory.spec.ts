@@ -685,6 +685,43 @@ test("an administrator brings in opening stock from Excel", async ({ page, reque
   ).toBe("OPENING_NOT_FIRST");
 });
 
+test("an administrator rewrites a total posted before it was set up", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  // The openings get a total after OPEN-1 was posted: it stays empty until rewritten.
+  await admin("collections/e2e_openings/fields:create", decimal("total", "Total", 2));
+  // Documents are listed by their title field.
+  await admin("collections:update?filterByTk=e2e_openings", { titleField: "code" });
+  await admin("mhdInventory:saveProfile", {
+    collectionName: "e2e_openings",
+    title: "Opening balances",
+    transactionType: "OPEN",
+    config: {
+      linesField: "lines",
+      statusField: "status",
+      statuses: { draft: "draft", posted: "posted", cancelled: "cancelled" },
+      postingDateField: "doc_date",
+      line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+      writeBack: { documentValue: "total" },
+    },
+  });
+
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.locator("tr", { hasText: "Opening balances" }).getByTestId("mhd-inv-rewrite").click();
+  const modal = page.locator(".ant-modal", { hasText: "Rewrite after-posting values" });
+  await modal.getByTestId("mhd-inv-rewrite-check").click();
+  await expect(modal).toContainText("1 posted documents checked; 1 with values that differ.");
+  await expect(modal.locator("tr", { hasText: "OPEN-1" })).toContainText("102000.00");
+  await docShot(page, "rewrite-values");
+  await modal.getByTestId("mhd-inv-rewrite-apply").click();
+  await page.locator(".ant-popconfirm").getByRole("button", { name: "OK" }).click();
+  await expect(page.getByText("Values rewritten in 1 documents.")).toBeVisible();
+  await expect(modal).toContainText("Every value matches the stock ledger.");
+
+  const openings = await admin<Array<{ code: string; total: string | null }>>("e2e_openings:list");
+  expect(openings.find((o) => o.code === "OPEN-1")?.total).toBe("102000.00");
+});
+
 /** Opens a page fresh (hidden blocks of the page before are gone), with the editor on or off. */
 async function openPage(page: Page, url: string, title: string, editor: boolean) {
   await page.goto(url);

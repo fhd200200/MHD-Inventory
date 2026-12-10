@@ -67,6 +67,27 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 - `writeBack` (**After posting**): line fields that receive each line's unit cost (per the line's unit) and stock value, and `documentValue`, a decimal number field of the document that receives the total stock value of its moves (for a transfer, the outgoing ones): the sum of the lines' values, so an adjustment's ins and outs add up rather than cancel out. The document total is set in the same update as the posted status. Cancelling leaves these fields as they are: the reversal is in the stock ledger, as in SAP and ERPNext.
 - Receipts need `unitCost`; transfers need `toWarehouse`.
 
+## Rewrite after-posting values
+
+Values written back after posting are copies of what the stock ledger holds: the moves
+are the record. When they are wrong (written by an earlier version, or missing because
+the profile's **After posting** fields were set after the document was posted), they are
+written again from the ledger, as ERPNext's Repost Item Valuation and SAP's correction
+reports do. The profile's **Rewrite after-posting values** button in the settings lists
+them first, then writes them.
+
+`rewriteValues` (permission `pm.mhd-inventory.configure`): input `collection`, and
+`filterByTk` (one document) or `from` and `to` (posting dates, inclusive; both optional),
+and `apply` (default `false`: only list). It goes through the posted documents of the
+collection (cancelled ones too: their values stay those of the posting), up to 500 a run
+(`truncated`), computes each value of `writeBack` from the document's posting moves, and
+returns `{ applied, documents, changed, truncated, changes }`, each change being
+`{ sourceId, document, lineId?, field, old, new }`. Values are compared at the field's
+decimals. With `apply`, the values that differ are written through the repository, as
+posting writes them (so workflows on the document run), and each document's changes are
+logged in `mhdInvValueRewrites` with the user. Moves, quantities and statuses are never
+changed. A profile with nothing in `writeBack` is refused (`NO_WRITE_BACK`).
+
 ## Workflows
 
 With the workflow plugin enabled, the plugin adds a trigger and a node.
@@ -327,3 +348,4 @@ A cost workflow on the Inventory event fills these fields from `sourceCollection
 | `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed                     |
 | `OPENING_NOT_FIRST`                                      | 409       | An opening balance after other moves of the item in the warehouse |
 | `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero            |
+| `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing     |

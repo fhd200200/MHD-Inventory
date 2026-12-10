@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.7] - 2026-12-10
+
+### Added
+
+- **Rewrite after-posting values** on a document profile (settings): computes again from the stock ledger what posting wrote back to posted documents (each line's unit cost and value, the document total), lists what differs, and on confirmation writes it, as ERPNext's Repost Item Valuation and SAP's correction reports do. For values written wrong by an earlier version, or a total added to a profile after its documents were posted. The moves, quantities and statuses stay as they are; posted documents stay locked to everyone else; each document's changes are logged with the user (`mhdInvValueRewrites`).
+
 ## [0.1.0-alpha.6] - 2026-12-10
 
 ### Added
