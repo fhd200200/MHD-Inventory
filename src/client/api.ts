@@ -141,7 +141,11 @@ export interface ProfileConfig {
   };
   dimensions: Record<string, string>;
   attributes: Record<string, string>;
-  writeBack?: { unitCost?: string | null; value?: string | null } | null;
+  writeBack?: {
+    unitCost?: string | null;
+    value?: string | null;
+    documentValue?: string | null;
+  } | null;
   lineCondition?: { field: string; values: string[] } | null;
 }
 

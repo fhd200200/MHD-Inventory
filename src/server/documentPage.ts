@@ -176,7 +176,14 @@ export async function documentPagePlan(
         )
       : [];
   const linesTable = lineFields.length
-    ? [{ field: config.linesField, fieldType: "subTable", fields: lineFields }]
+    ? [
+        {
+          key: config.linesField,
+          field: config.linesField,
+          fieldType: "subTable",
+          fields: lineFields,
+        },
+      ]
     : [];
   // Big documents are laid out in groups: the document's own fields, then its lines.
   const grouped = header.length + 1 + linesTable.length > MAX_UNGROUPED;
@@ -188,7 +195,18 @@ export async function documentPagePlan(
             ...(linesTable.length ? [{ key: "lines", title: "Lines", fields: linesTable }] : []),
           ],
         }
-      : { fields: [...fields, ...linesTable] };
+      : {
+          fields: [...fields, ...linesTable],
+          // Two fields a row, as NocoBase lays out a form, and the lines on a row of their own.
+          ...(linesTable.length && {
+            fieldsLayout: {
+              rows: [
+                ...fields.flatMap((f, i) => (i % 2 ? [] : [fields.slice(i, i + 2)])),
+                [config.linesField],
+              ],
+            },
+          }),
+        };
   const form = (type: "createForm" | "editForm", binding: string) => ({
     type,
     binding,

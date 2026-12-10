@@ -453,6 +453,16 @@ describe("The page of a document collection", () => {
       type: "editForm",
       fields: [...header, lines],
     });
+    // Two fields a row, and the lines on a row of their own, across the form.
+    const rows = [
+      ["code", "doc_date"],
+      ["warehouse", "notes"],
+    ];
+    const [add, view, edit] = [list!.actions[0], ...list!.recordActions.slice(0, 2)].map(popup);
+    for (const form of [add, edit]) {
+      expect(form).toMatchObject({ fieldsLayout: { rows: [...rows, ["lines"]] } });
+    }
+    expect(view).toMatchObject({ fieldsLayout: { rows: [...rows, ["status"], ["lines"]] } });
   });
 
   it("is only for collections with a profile, and only for those who configure inventory", async () => {
@@ -536,7 +546,11 @@ describe("The page of a document collection", () => {
     expect(add).toMatchObject({ type: "createForm", fieldGroups: groups(header) });
     expect(edit).toMatchObject({ type: "editForm", fieldGroups: groups(header) });
     expect(view).toMatchObject({ type: "details", fieldGroups: groups([...header, "status"]) });
-    for (const block of [add, edit, view]) expect(block).not.toHaveProperty("fields");
+    // Groups lay out the lines across the form already.
+    for (const block of [add, edit, view]) {
+      expect(block).not.toHaveProperty("fields");
+      expect(block).not.toHaveProperty("fieldsLayout");
+    }
   });
 
   it("lays out the popups of large linked records in groups, one link further too", async () => {

@@ -131,6 +131,7 @@ export const AR: Record<string, string> = {
   "Warehouses collection": "جدول المخازن",
   "Write the unit cost to": "اكتب تكلفة الوحدة في",
   "Write the value to": "اكتب القيمة في",
+  "Write the document total to": "اكتب إجمالي المستند في",
   Yes: "نعم",
   "You do not have permission to do this.": "ليس لديك صلاحية لتنفيذ هذا الإجراء.",
   "Inventory event": "حدث مخزني",
@@ -316,6 +317,8 @@ export const AR: Record<string, string> = {
     "بعد الترحيل تُكتب تكلفة الوحدة التي استخدمها الترحيل في حقل البند هذا.",
   "After posting, the line's stock value (quantity times unit cost) is written to this line field.":
     "بعد الترحيل تُكتب قيمة البند في المخزون (الكمية مضروبة في تكلفة الوحدة) في حقل البند هذا.",
+  "After posting, the total stock value of the document's moves is written to this document field. Cancelling leaves it as it is: the reversal is in the stock ledger.":
+    "بعد الترحيل، يُكتب إجمالي قيمة حركات المستند المخزنية في هذا الحقل من المستند. ولا يغيّره الإلغاء، لأن العكس يُسجَّل في دفتر المخزون.",
   "A short unique code, such as RCV-MAT, kept on each stock move. It cannot change later.":
     "رمز قصير فريد، مثل RCV-MAT، يُسجَّل على كل حركة مخزون. لا يمكن تغييره لاحقًا.",
   "The name users see for this transaction type.": "الاسم الذي يراه المستخدمون لنوع الحركة هذا.",

@@ -9,8 +9,10 @@ import {
   InventoryError,
   keyString,
   normalizeDimensions,
+  format as formatAmount,
   parse as parseAmount,
   QTY_SCALE,
+  VALUE_SCALE,
   type Action,
   type LineInput,
   type StockKey,
@@ -274,8 +276,8 @@ export class InventoryService {
           409,
         );
       }
-      await this.writeBack(profile, action, doc, result, transaction);
-      await this.setStatus(profile, doc.key, config.statuses.posted, actor, transaction);
+      const total = await this.writeBack(profile, action, doc, result, transaction);
+      await this.setStatus(profile, doc.key, config.statuses.posted, actor, transaction, total);
       const event = eventOf(result, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
@@ -428,34 +430,41 @@ export class InventoryService {
     }
   }
 
-  /** Writes each line's cost back to the line (issues), through the repository (hooks run). */
+  /**
+   * Writes each line's cost back to the line (issues), through the repository (hooks run),
+   * and gives the document's total value to set with its status.
+   */
   private async writeBack(
     profile: Profile,
     action: Action,
     doc: Awaited<ReturnType<typeof loadDocument>>,
     result: PostingResult,
     transaction: Transaction,
-  ) {
+  ): Promise<Row> {
     const target = profile.config.writeBack;
-    if (!target || (!target.unitCost && !target.value)) return;
-    const repo = this.db.getRepository(doc.lineCollection);
-    for (const line of doc.lines) {
-      // A transfer writes two moves per line: the cost is the outgoing one.
-      const move = result.moves.find(
-        (m) => m.lineId === line.input.lineId && (action !== "transfer" || m.qty.startsWith("-")),
-      );
-      if (!move) continue;
-      const values: Row = {};
-      // The move's cost is per base unit; the line's is per its own unit.
-      if (target.unitCost) values[target.unitCost] = perLine(move.unitCost, line.factor);
-      if (target.value) values[target.value] = move.value.replace(/^-/, "");
-      await repo.update({
-        filterByTk: line.input.lineId as never,
-        values,
-        transaction,
-        [OWN_WRITE]: true,
-      } as never);
+    if (!target) return {};
+    // A transfer writes two moves per line: the cost is the outgoing one.
+    const costMoves = result.moves.filter((m) => action !== "transfer" || m.qty.startsWith("-"));
+    if (target.unitCost || target.value) {
+      const repo = this.db.getRepository(doc.lineCollection);
+      for (const line of doc.lines) {
+        const move = costMoves.find((m) => m.lineId === line.input.lineId);
+        if (!move) continue;
+        const values: Row = {};
+        // The move's cost is per base unit; the line's is per its own unit.
+        if (target.unitCost) values[target.unitCost] = perLine(move.unitCost, line.factor);
+        if (target.value) values[target.value] = move.value.replace(/^-/, "");
+        await repo.update({
+          filterByTk: line.input.lineId as never,
+          values,
+          transaction,
+          [OWN_WRITE]: true,
+        } as never);
+      }
     }
+    if (!target.documentValue) return {};
+    const total = costMoves.reduce((sum, m) => sum + parseAmount(m.value, VALUE_SCALE), 0n);
+    return { [target.documentValue]: formatAmount(total < 0n ? -total : total, VALUE_SCALE) };
   }
 
   private async setStatus(
@@ -464,11 +473,13 @@ export class InventoryService {
     status: string,
     actor: Actor,
     transaction: Transaction,
+    values: Row = {},
   ) {
     // Through the repository, so "after record updated" workflows (cost control) run.
+    // Other values written by the posting go in the same update, so they run once.
     await this.db.getRepository(profile.collectionName).update({
       filterByTk: key as never,
-      values: { [profile.config.statusField]: status },
+      values: { ...values, [profile.config.statusField]: status },
       context: { state: { currentUser: { id: actor.userId } } },
       transaction,
       [OWN_WRITE]: true,

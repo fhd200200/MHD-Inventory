@@ -55,7 +55,7 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
   "lineCondition": { "field": "stock_mode", "values": ["stocked"] },
   "dimensions": {},
   "attributes": { "project": "doc.project", "cost_code": "cost_code" },
-  "writeBack": { "unitCost": "unit_cost", "value": "amount" }
+  "writeBack": { "unitCost": "unit_cost", "value": "amount", "documentValue": "total" }
 }
 ```
 
@@ -64,6 +64,7 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 - `exchangeRate` (**Exchange rate**): base currency per unit of the document's currency; the unit cost is multiplied by it. A stocked line with no rate is refused.
 - `lineCondition` (**Line condition**): only lines whose field has one of the values move stock; the others are left out of the Post, the preview and the Available column (as ERPNext leaves out non-stock items). A document whose lines are all left out is posted with no moves; one with no lines at all is refused.
 - `dimensions` split the stock balance; `attributes` are stored on the moves only.
+- `writeBack` (**After posting**): line fields that receive each line's unit cost (per the line's unit) and stock value, and `documentValue`, a number field of the document that receives the total stock value of its moves (for a transfer, the outgoing ones). The document total is set in the same update as the posted status. Cancelling leaves these fields as they are: the reversal is in the stock ledger, as in SAP and ERPNext.
 - Receipts need `unitCost`; transfers need `toWarehouse`.
 
 ## Workflows
@@ -229,6 +230,8 @@ UI, less system fields (id, created and updated at and by, sort), keys behind re
 lists of records other than the lines, and, in the lines, the link back to the document.
 A document with more than ten fields, counting its status and lines, is laid out in two
 groups, the document's own fields and its lines, as NocoBase asks of forms that size.
+A smaller one is laid out two fields a row, with the lines on a row of their own across
+the form (`fieldsLayout`).
 `documentPagePlan` (`{ collection, pageSchemaUid }`, permission
 `pm.mhd-inventory.configure`) returns this layout as a NocoBase page blueprint, with the
 status field, statuses and lines field; the client lays it out with
