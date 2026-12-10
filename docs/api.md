@@ -4,7 +4,7 @@ All actions are on the `mhdInventory` resource: `POST /api/mhdInventory:<action>
 
 ## Documents
 
-Permission: the collection action **Post to stock** (`mhdInvPost`: post, preview) or **Cancel posting** (`mhdInvCancel`: cancel) on the document's collection, within its data scope, and the right to view the document. They are set in a role's data source permissions, as general actions or per collection, like Add new or Edit; one role among the user's roles that allows it is enough. The plugin-wide `pm.mhd-inventory.post` and `pm.mhd-inventory.cancel` of earlier versions still allow them on every collection.
+Permission: the collection action **Post to stock** (`mhdInvPost`: post, preview) or **Cancel posting** (`mhdInvCancel`: cancel) on the document's collection, within its data scope, and the right to view the document. They are set in a role's data source permissions, as general actions or per collection, like Add new or Edit; one role among the user's roles that allows it is enough. The plugin-wide `pm.mhd-inventory.post` and `pm.mhd-inventory.cancel` of earlier versions still allow them on every collection (both with preview).
 
 | Action    | Input                                                  | Does                                                                                                                                                    |
 | --------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -160,7 +160,7 @@ event; a workflow that already ran in the chain is not started again.
 
 ## Available stock of a document's lines
 
-`available` (permission `pm.mhd-inventory.view`, or **Post to stock** on the collection): input `collection` (a profile's
+`available` (permission `pm.mhd-inventory.view`, or **Post to stock** on the collection: with a data scope, only for a saved document within it): input `collection` (a profile's
 document collection) and either `filterByTk` (a saved document: its saved lines; the
 user must be able to view it) or `values` (a form's values, saved or not, with the
 lines field as an array; a many-to-one field may be the chosen record, `{ id, ... }`).

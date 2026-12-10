@@ -75,7 +75,8 @@ export type DocumentOperation = keyof typeof DOCUMENT_ACTIONS;
 /**
  * Throws unless the actor may post (or cancel) this document: by the collection's
  * permission, within its data scope, or by the plugin-wide permission of earlier
- * versions (`pm.mhd-inventory.post`/`.cancel`), which covers every collection.
+ * versions (`pm.mhd-inventory.post`/`.cancel`), which covers every collection: its
+ * `legacyAction` on the plugin's resource (the operation, or `preview`, which both had).
  */
 export async function requireDocumentAction(
   actor: Actor,
@@ -85,8 +86,9 @@ export async function requireDocumentAction(
   operation: DocumentOperation,
   resource: string,
   transaction: Transaction,
+  legacyAction: string = operation,
 ): Promise<void> {
-  if (actor.ctx.can({ roles: actor.roleNames, resource, action: operation })) return;
+  if (actor.ctx.can({ roles: actor.roleNames, resource, action: legacyAction })) return;
   const verb = operation === "post" ? "post" : "cancel the posting of";
   const forbidden = () =>
     new InventoryError(
@@ -103,6 +105,35 @@ export async function requireDocumentAction(
     .getRepository(collectionName)
     .findOne({ filterByTk: key, filter, fields: [pk], transaction });
   if (!found) throw forbidden();
+}
+
+/**
+ * Throws unless the actor may read the stock of this collection's document lines: by
+ * the permission to read stock, or by Post to stock on the collection. A saved document
+ * (`key`) must be in that permission's data scope; a form's values cannot be checked
+ * against a scope, so with a scoped permission only saved documents can be read.
+ */
+export async function requireLineStock(
+  actor: Actor,
+  db: Database,
+  collectionName: string,
+  key: string | number | undefined,
+  resource: string,
+  transaction: Transaction,
+): Promise<void> {
+  if (actor.ctx.can({ roles: actor.roleNames, resource, action: "available" })) return;
+  if (key !== undefined) {
+    return requireDocumentAction(actor, db, collectionName, key, "post", resource, transaction);
+  }
+  const filter = await scopeOf(actor, db, collectionName, DOCUMENT_ACTIONS.post);
+  if (filter === undefined) return;
+  throw new InventoryError(
+    "FORBIDDEN",
+    filter === null
+      ? "You may not read stock."
+      : "Your permission to post covers some documents only: save the document to see the stock available to its lines.",
+    403,
+  );
 }
 
 /** Whether the actor may post (or cancel) some documents of the collection: for the buttons. */

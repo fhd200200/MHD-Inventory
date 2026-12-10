@@ -6,6 +6,7 @@ import {
   type DocumentOperation,
   mayOperate,
   requireDocumentAction,
+  requireLineStock,
   requireVisibleRecord,
 } from "./access";
 import {
@@ -399,12 +400,14 @@ export class InventoryService {
         input.filterByTk,
         transaction,
       );
+      // Earlier versions' plugin-wide Post and Cancel permissions both allowed previews.
       await this.requireAction(
         actor,
         profile.collectionName,
         input.filterByTk,
         "post",
         transaction,
+        "preview",
       );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
@@ -702,6 +705,7 @@ export class InventoryService {
     key: string | number,
     operation: DocumentOperation,
     transaction: Transaction,
+    legacyAction?: string,
   ): Promise<void> {
     return requireDocumentAction(
       actor,
@@ -711,6 +715,7 @@ export class InventoryService {
       operation,
       RESOURCE,
       transaction,
+      legacyAction,
     );
   }
 
@@ -755,14 +760,14 @@ export class InventoryService {
         any: true,
       });
       // Who may read stock, or post this collection's documents, sees what lines can take.
-      const reads = !!actor.ctx.can({
-        roles: actor.roleNames,
-        resource: RESOURCE,
-        action: "available",
-      });
-      if (!reads && !mayOperate(actor, profile.collectionName, "post", RESOURCE)) {
-        throw new InventoryError("FORBIDDEN", "You may not read stock.", 403);
-      }
+      await requireLineStock(
+        actor,
+        this.db,
+        profile.collectionName,
+        input.filterByTk,
+        RESOURCE,
+        transaction,
+      );
       let doc: ReturnType<typeof documentFromValues>;
       if (input.filterByTk !== undefined) {
         await requireVisibleRecord(

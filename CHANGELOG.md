@@ -9,7 +9,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Changed
 
 - **Post to stock** and **Cancel posting** are now permissions of each document collection, in a role's data source permissions next to Add new and Edit, as Submit and Cancel are per document type in ERPNext. They can be given for every collection (general actions) or per collection, each with a data scope, so a storekeeper can post only their warehouse's documents. Before, they were plugin-wide permissions that the role screen did not show, so they could only be set through the API. Roles set up that way keep working: `pm.mhd-inventory.post` and `.cancel` still allow posting and cancelling on every collection.
-- A user who may post a collection's documents sees the **Available** column on its lines without the stock-reading permission.
+- A user who may post a collection's documents sees the **Available** column on its lines without the stock-reading permission. With a data scope on that permission, only on saved documents within the scope: a form not yet saved cannot be checked against it.
 
 ## [0.1.0-alpha.7] - 2026-12-10
 

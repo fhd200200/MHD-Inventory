@@ -496,6 +496,13 @@ describe("permissions", () => {
     expect(
       (await call(poster, "available", { collection: "receipts", filterByTk: main })).status,
     ).toBe(200);
+    // The scope holds for the stock of the lines too: outside it, or a form not yet
+    // saved (which a scope cannot be checked against), is refused.
+    const stockOf = (values: object) =>
+      call(poster, "available", { collection: "receipts", ...values });
+    expect((await stockOf({ filterByTk: site })).status).toBe(403);
+    const unsaved = { warehouse: { id: 2 }, lines: [{ item: { id: 2 }, quantity: "1" }] };
+    expect((await stockOf({ values: unsaved })).status).toBe(403);
 
     const outside = await call(poster, "post", { collection: "receipts", filterByTk: site });
     expect([outside.status, outside.error?.code]).toEqual([403, "FORBIDDEN"]);
@@ -513,6 +520,29 @@ describe("permissions", () => {
     expect((await call(poster, "profileInfo", { collection: "issues" })).data).toMatchObject({
       profile: { canPost: false, canCancel: false },
     });
+    // Earlier versions' plugin-wide permissions still cover every collection; the
+    // cancel one allowed previews too.
+    await app.db.getRepository("roles").create({
+      values: {
+        name: "canceller",
+        strategy: { actions: ["view"] },
+        snippets: ["pm.mhd-inventory.cancel"],
+      },
+    });
+    const canceller = await app
+      .agent()
+      .login(
+        (await app.db
+          .getRepository("users")
+          .create({ values: { username: "canceller", roles: ["canceller"] } })) as Model,
+        "canceller",
+      );
+    expect(
+      (await call(canceller, "preview", { collection: "receipts", filterByTk: site })).status,
+    ).toBe(200);
+    expect(
+      (await call(canceller, "post", { collection: "receipts", filterByTk: site })).status,
+    ).toBe(403);
     // Earlier versions' plugin-wide permission still covers every collection.
     expect((await call(keeper, "post", { collection: "receipts", filterByTk: site })).status).toBe(
       200,
