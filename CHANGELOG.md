@@ -8,7 +8,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
-- **Write the document total to** (After posting) on a document profile: a number field of the document, such as an issue's total cost, that receives the total stock value of the document's moves when it is posted. It is set in the same update as the posted status, so workflows on the document run once. Cancelling leaves it as it is: the reversal is in the stock ledger, as in SAP and ERPNext. Workflows can no longer write such a total themselves, since a posted document is locked.
+- **Write the document total to** (After posting) on a document profile: a decimal number field of the document, such as an issue's total cost, that receives the total stock value of the document's moves when it is posted. It is set in the same update as the posted status, so workflows on the document run once. Cancelling leaves it as it is: the reversal is in the stock ledger, as in SAP and ERPNext. Workflows can no longer write such a total themselves, since a posted document is locked.
 
 ### Changed
 

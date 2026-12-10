@@ -58,6 +58,7 @@ beforeAll(async () => {
       m2o("to_warehouse", "warehouses"),
       m2o("project", "projects"),
       field("total", "decimal", { precision: 20, scale: 2 }),
+      field("pages", "integer"),
     ]);
     await collection(`${doc}_lines`, [
       m2o("item", "items"),
@@ -172,6 +173,8 @@ describe("profiles", () => {
       // The document total goes to a number field of the document.
       { config: config({ writeBack: { documentValue: "code" } }) },
       { config: config({ writeBack: { documentValue: "missing" } }) },
+      // A value has cents: a whole-number field cannot hold it.
+      { config: config({ writeBack: { documentValue: "pages" } }) },
     ];
     for (const values of bad) {
       const res = await save(values);

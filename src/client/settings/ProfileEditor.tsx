@@ -41,7 +41,7 @@ interface Values {
 
 const MANY = new Set(["hasMany", "belongsToMany", "hasOne"]);
 const DATE_TYPES = new Set(["date", "dateOnly", "datetime", "datetimeTz", "datetimeNoTz"]);
-const NUMBER_TYPES = new Set(["decimal", "float", "double", "real", "integer", "bigInt"]);
+const NUMBER_TYPES = new Set(["decimal", "float", "double", "real"]);
 
 const toPairs = (map: Record<string, string> | undefined): Pair[] =>
   Object.entries(map ?? {}).map(([name, field]) => ({ name, field }));

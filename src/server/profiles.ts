@@ -172,7 +172,7 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
     const field = fieldOf(db, collectionName, total);
     if (!field) throw fail(`Document total: ${collectionName} has no field ${total}.`);
     if (!NUMBER_TYPES.has(field.type)) {
-      throw fail(`Document total: ${total} must be a number field.`);
+      throw fail(`Document total: ${total} must be a decimal number field.`);
     }
   }
   if (action === "transfer" && !line.toWarehouse) {
@@ -357,7 +357,7 @@ export function inLineUnit(qty: bigint, factor: string | number | null): string 
 }
 
 /** Date fields a profile may read; a Unix timestamp has no calendar day by itself. */
-const NUMBER_TYPES = new Set(["decimal", "float", "double", "real", "integer", "bigInt"]);
+const NUMBER_TYPES = new Set(["decimal", "float", "double", "real"]);
 const DATE_TYPES = new Set(["date", "dateOnly", "datetime", "datetimeTz", "datetimeNoTz"]);
 
 /** "YYYY-MM-DD" from a date-only string or a date-time; null when empty. */

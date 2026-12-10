@@ -64,7 +64,7 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 - `exchangeRate` (**Exchange rate**): base currency per unit of the document's currency; the unit cost is multiplied by it. A stocked line with no rate is refused.
 - `lineCondition` (**Line condition**): only lines whose field has one of the values move stock; the others are left out of the Post, the preview and the Available column (as ERPNext leaves out non-stock items). A document whose lines are all left out is posted with no moves; one with no lines at all is refused.
 - `dimensions` split the stock balance; `attributes` are stored on the moves only.
-- `writeBack` (**After posting**): line fields that receive each line's unit cost (per the line's unit) and stock value, and `documentValue`, a number field of the document that receives the total stock value of its moves (for a transfer, the outgoing ones). The document total is set in the same update as the posted status. Cancelling leaves these fields as they are: the reversal is in the stock ledger, as in SAP and ERPNext.
+- `writeBack` (**After posting**): line fields that receive each line's unit cost (per the line's unit) and stock value, and `documentValue`, a decimal number field of the document that receives the total stock value of its moves (for a transfer, the outgoing ones). The document total is set in the same update as the posted status. Cancelling leaves these fields as they are: the reversal is in the stock ledger, as in SAP and ERPNext.
 - Receipts need `unitCost`; transfers need `toWarehouse`.
 
 ## Workflows
