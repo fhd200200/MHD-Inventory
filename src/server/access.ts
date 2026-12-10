@@ -67,6 +67,56 @@ export async function requireVisibleRecord(
   if (!found) throw forbidden();
 }
 
+/** The per-collection permissions, set in Data sources permissions like Add new or Edit. */
+export const DOCUMENT_ACTIONS = { post: "mhdInvPost", cancel: "mhdInvCancel" } as const;
+
+export type DocumentOperation = keyof typeof DOCUMENT_ACTIONS;
+
+/**
+ * Throws unless the actor may post (or cancel) this document: by the collection's
+ * permission, within its data scope, or by the plugin-wide permission of earlier
+ * versions (`pm.mhd-inventory.post`/`.cancel`), which covers every collection.
+ */
+export async function requireDocumentAction(
+  actor: Actor,
+  db: Database,
+  collectionName: string,
+  key: string | number,
+  operation: DocumentOperation,
+  resource: string,
+  transaction: Transaction,
+): Promise<void> {
+  if (actor.ctx.can({ roles: actor.roleNames, resource, action: operation })) return;
+  const verb = operation === "post" ? "post" : "cancel the posting of";
+  const forbidden = () =>
+    new InventoryError(
+      "FORBIDDEN",
+      `You may not ${verb} this document. Ask an administrator for the permission in the collection's permissions.`,
+      403,
+      { collection: collectionName, action: DOCUMENT_ACTIONS[operation] },
+    );
+  const filter = await scopeOf(actor, db, collectionName, DOCUMENT_ACTIONS[operation]);
+  if (filter === null) throw forbidden();
+  if (filter === undefined) return;
+  const pk = db.getCollection(collectionName).model.primaryKeyAttribute;
+  const found = await db
+    .getRepository(collectionName)
+    .findOne({ filterByTk: key, filter, fields: [pk], transaction });
+  if (!found) throw forbidden();
+}
+
+/** Whether the actor may post (or cancel) some documents of the collection: for the buttons. */
+export function mayOperate(
+  actor: Actor,
+  collectionName: string,
+  operation: DocumentOperation,
+  resource: string,
+): boolean {
+  const can = (resourceName: string, action: string) =>
+    !!actor.ctx.can({ roles: actor.roleNames, resource: resourceName, action });
+  return can(resource, operation) || can(collectionName, DOCUMENT_ACTIONS[operation]);
+}
+
 /**
  * A user acting outside a request (a workflow node), with all of their roles: what
  * they may do is what they could do by switching to any role they have.

@@ -154,8 +154,9 @@ test.beforeAll(async ({ request }) => {
     name: "e2e_keeper",
     title: "Storekeeper",
     allowNewMenu: true,
-    strategy: { actions: ["view", "create", "update"] },
-    snippets: ["pm.mhd-inventory.post", "pm.mhd-inventory.cancel", "pm.mhd-inventory.view"],
+    // Post and Cancel on every collection, as general actions of the role.
+    strategy: { actions: ["view", "create", "update", "mhdInvPost", "mhdInvCancel"] },
+    snippets: ["pm.mhd-inventory.view"],
   });
   await admin("users:create", { ...KEEPER, password: PASSWORD, roles: ["e2e_keeper"] });
 });
@@ -357,6 +358,32 @@ async function newReceipt(request: Parameters<typeof call>[0], code: string) {
     lines: [{ item: item.id, quantity: 4, unit_cost: 30 }],
   });
 }
+
+test("an administrator sees Post and Cancel among a role's collection permissions", async ({
+  page,
+}) => {
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/users-permissions/roles");
+  await page.getByText("Storekeeper", { exact: true }).click();
+  await page.getByRole("tab", { name: "Data sources" }).click();
+  await page.locator("tr", { hasText: "main" }).getByText("Configure").click();
+  const drawer = page.locator(".ant-drawer").last();
+  // As general actions of the role: every collection, with a data scope.
+  await expect(drawer.locator("tr", { hasText: "Post to stock" })).toBeVisible();
+  await expect(drawer.locator("tr", { hasText: "Cancel posting" })).toBeVisible();
+  await docShot(page, "role-general-actions");
+  // And per collection, in its individual permissions.
+  await drawer.getByText("Action permissions", { exact: true }).click();
+  await drawer
+    .locator("tr", { hasText: "Receipts" })
+    .first()
+    .locator("a", { hasText: "Configure" })
+    .click();
+  const one = page.locator(".ant-drawer").last();
+  await one.getByText("Individual", { exact: true }).click();
+  await expect(one.locator("tr", { hasText: "Post to stock" })).toBeVisible();
+  await docShot(page, "role-collection-actions");
+});
 
 test("an administrator builds a cost workflow on the Inventory event", async ({
   page,

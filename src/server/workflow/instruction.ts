@@ -3,7 +3,6 @@ import type PluginWorkflowServer from "@nocobase/plugin-workflow";
 import { z } from "zod";
 import { actorForUser } from "../access";
 import { InventoryError } from "../engine";
-import { RESOURCE } from "../schema";
 import type { InventoryService } from "../service";
 
 /** The node's type, as stored on workflow nodes. */
@@ -57,13 +56,7 @@ export class PostDocumentInstruction extends Instruction {
     const stack = [...((execution.stack as Array<string | number>) ?? []), execution.id];
     try {
       const actor = await actorForUser(plugin.db, plugin.app.acl, c.userId, transaction);
-      if (!actor.ctx.can({ resource: RESOURCE, action: c.operation })) {
-        throw new InventoryError(
-          "FORBIDDEN",
-          `User ${c.userId} may not ${c.operation} inventory documents.`,
-          403,
-        );
-      }
+      // The service checks the user's permission on the document's collection.
       const values = {
         collection: c.collection,
         filterByTk: c.recordId,

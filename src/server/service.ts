@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { type Database, type Filter, type Model, Op, type Transaction } from "@nocobase/database";
 import { z } from "zod";
-import { type Actor, requireVisibleRecord } from "./access";
+import {
+  type Actor,
+  type DocumentOperation,
+  mayOperate,
+  requireDocumentAction,
+  requireVisibleRecord,
+} from "./access";
 import {
   ACTIONS,
   checkDate,
@@ -16,6 +22,7 @@ import {
   type StockKey,
 } from "./engine";
 import { documentPagePlan } from "./documentPage";
+import { RESOURCE } from "./schema";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
 import { consistencyWorkbook, workbookTexts } from "./reportXlsx";
 import { eventOf, type EventSink } from "./events";
@@ -274,6 +281,13 @@ export class InventoryService {
         input.filterByTk,
         transaction,
       );
+      await this.requireAction(
+        actor,
+        profile.collectionName,
+        input.filterByTk,
+        "post",
+        transaction,
+      );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
       const { config } = profile;
       if (String(doc.status ?? "") !== config.statuses.draft) {
@@ -329,6 +343,13 @@ export class InventoryService {
         input.filterByTk,
         transaction,
       );
+      await this.requireAction(
+        actor,
+        profile.collectionName,
+        input.filterByTk,
+        "cancel",
+        transaction,
+      );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
       const { config } = profile;
       if (String(doc.status ?? "") !== config.statuses.posted) {
@@ -376,6 +397,13 @@ export class InventoryService {
         this.db,
         profile.collectionName,
         input.filterByTk,
+        transaction,
+      );
+      await this.requireAction(
+        actor,
+        profile.collectionName,
+        input.filterByTk,
+        "post",
         transaction,
       );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
@@ -667,6 +695,25 @@ export class InventoryService {
     } as never);
   }
 
+  /** Throws unless the actor may post (or cancel) this document. */
+  private requireAction(
+    actor: Actor,
+    collectionName: string,
+    key: string | number,
+    operation: DocumentOperation,
+    transaction: Transaction,
+  ): Promise<void> {
+    return requireDocumentAction(
+      actor,
+      this.db,
+      collectionName,
+      key,
+      operation,
+      RESOURCE,
+      transaction,
+    );
+  }
+
   // ---- Reading ---------------------------------------------------------------
 
   /** What the Post and Cancel buttons need: the collection's profile and the user's rights. */
@@ -677,8 +724,8 @@ export class InventoryService {
       .findOne({ filter: { collectionName: collection } });
     if (!row) return { profile: null };
     const profile = toProfile(plain(row));
-    const can = (action: string) =>
-      !!actor.ctx.can({ roles: actor.roleNames, resource: "mhdInventory", action });
+    const can = (operation: DocumentOperation) =>
+      mayOperate(actor, profile.collectionName, operation, RESOURCE);
     return {
       profile: {
         collectionName: profile.collectionName,
@@ -707,6 +754,15 @@ export class InventoryService {
       const { profile, action } = await this.profile(input.collection, transaction, {
         any: true,
       });
+      // Who may read stock, or post this collection's documents, sees what lines can take.
+      const reads = !!actor.ctx.can({
+        roles: actor.roleNames,
+        resource: RESOURCE,
+        action: "available",
+      });
+      if (!reads && !mayOperate(actor, profile.collectionName, "post", RESOURCE)) {
+        throw new InventoryError("FORBIDDEN", "You may not read stock.", 403);
+      }
       let doc: ReturnType<typeof documentFromValues>;
       if (input.filterByTk !== undefined) {
         await requireVisibleRecord(

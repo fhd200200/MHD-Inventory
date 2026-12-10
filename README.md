@@ -28,8 +28,12 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    Post and Cancel posting, the add and edit forms with the lines and **Available**, and
    the view with the document's stock moves.
    They are ordinary pages, to change in the UI editor.
-4. Give roles the permissions they need: `pm.mhd-inventory.post`, `.cancel`, `.view`
-   or `.configure` (Users & Permissions > a role > System settings / plugin permissions).
+4. Give roles the permissions they need. **Post to stock** and **Cancel posting** are
+   collection actions, next to Add new and Edit (Users & Permissions > a role >
+   Data sources > Configure): as general actions of the role, or per collection under
+   Action permissions, each with a data scope (for example, only one warehouse's
+   documents). Reading stock is `pm.mhd-inventory.view`, the settings
+   `pm.mhd-inventory.configure`.
 
 5. For cost control, add a workflow on the **Inventory event** trigger in synchronous
    mode: it writes the cost entries inside the posting, and if it fails nothing is
