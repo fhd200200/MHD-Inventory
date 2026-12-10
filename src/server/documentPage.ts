@@ -115,6 +115,7 @@ async function linkedFieldGroups(db: Database, collection: string, header: strin
   // A document that links to its own kind (through any of these) has such a popup too:
   // its fields are given back for the document's own groups.
   const own = views.get(collection);
+  const collections = [...views.keys()];
   views.delete(collection);
   const large = ([, fields]: [string, string[]]) => fields.length > MAX_UNGROUPED;
   return {
@@ -125,7 +126,19 @@ async function linkedFieldGroups(db: Database, collection: string, header: strin
       }),
     ),
     own: own && large([collection, own]) ? own : undefined,
+    collections,
   };
+}
+
+/** Formula results NocoBase stores as numbers. */
+const NUMBER_DATA_TYPES = new Set(["decimal", "number", "double", "integer", "bigInt"]);
+
+/** A collection's formula fields with a number result, each as `prefix` + its name. */
+function numberFormulas(db: Database, collection: string, prefix = "") {
+  return [...db.getCollection(collection).fields.values()]
+    .map((f) => f.options as FieldOptions & { dataType?: string })
+    .filter((f) => f.interface === "formula" && NUMBER_DATA_TYPES.has(String(f.dataType)))
+    .map((f) => `${prefix}${f.name}`);
 }
 
 export interface DocumentProfile {
@@ -214,7 +227,7 @@ export async function documentPagePlan(
     actions: ["submit"],
   });
   const popup = (block: object) => ({ tryTemplate: false, blocks: [block] });
-  const { linked, own } = await linkedFieldGroups(db, collection, header);
+  const { linked, own, collections: linkedNames } = await linkedFieldGroups(db, collection, header);
   const documentFields = [...new Set([...(own ?? []), ...header, config.statusField])];
   const collections = {
     ...linked,
@@ -234,6 +247,23 @@ export async function documentPagePlan(
     statusField: config.statusField,
     statuses: config.statuses,
     linesField: lineFields.length ? config.linesField : null,
+    /**
+     * The formula fields with a number result that the page may show, as
+     * `collection:fieldPath`. NocoBase 2.2 shows a decimal one as a date in a details
+     * block; the client shows them as numbers once the page is made.
+     */
+    numberFormulas: [
+      ...numberFormulas(db, collection).map((f) => `${collection}:${f}`),
+      ...(lines?.target && db.hasCollection(lines.target)
+        ? [
+            ...numberFormulas(db, lines.target, `${config.linesField}.`).map(
+              (f) => `${collection}:${f}`,
+            ),
+            ...numberFormulas(db, lines.target).map((f) => `${lines.target}:${f}`),
+          ]
+        : []),
+      ...linkedNames.flatMap((c) => numberFormulas(db, c).map((f) => `${c}:${f}`)),
+    ],
     blueprint: {
       version: "1",
       mode: "replace",

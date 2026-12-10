@@ -14,6 +14,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - Document pages: in a form or view whose fields are not in groups, the lines take a row of their own across the form, instead of half its width.
 
+### Fixed
+
+- Document pages: a formula field with a decimal result, such as a line's amount, was shown as a date in the view (a NocoBase display rule for formulas covers whole numbers and doubles only). **Make page** now shows such fields as numbers.
+
 ## [0.1.0-alpha.5] - 2026-12-09
 
 ### Fixed

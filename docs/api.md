@@ -241,6 +241,10 @@ resumed and made again like the stock pages; after that it is an ordinary page.
 Records the document links to (one record each), and those they link to in turn, get
 field groups in `defaults.collections` when they have more than ten fields: NocoBase
 builds their popups and refuses such a popup without groups.
+The plan also lists the formula fields whose result is a number (`numberFormulas`, as
+`collection:path`), across the document, its lines and the records it links to: NocoBase
+shows a formula field of the decimal type as a date in a view, so the client shows each
+of them as a number.
 
 ## Opening balances
 

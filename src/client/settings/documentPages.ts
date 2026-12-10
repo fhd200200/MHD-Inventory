@@ -5,6 +5,9 @@ import { makePages, tabUid } from "./pages";
 export interface FlowNode {
   uid: string;
   use: string;
+  subKey?: string;
+  subType?: string;
+  sortIndex?: number;
   stepParams?: Record<string, unknown>;
   subModels?: Record<string, FlowNode | FlowNode[]>;
 }
@@ -19,6 +22,10 @@ export const findAll = (node: FlowNode, match: (n: FlowNode) => boolean): FlowNo
   ...(match(node) ? [node] : []),
   ...children(node).flatMap((c) => findAll(c, match)),
 ];
+
+/** Every model under `node` with its parent, in tree order. */
+const withParents = (node: FlowNode): Array<[FlowNode, FlowNode]> =>
+  children(node).flatMap((c) => [[c, node] as [FlowNode, FlowNode], ...withParents(c)]);
 
 const ofUse = (use: string) => (n: FlowNode) => n.use === use;
 
@@ -98,6 +105,25 @@ export async function fillDocumentPage(api: InventoryApi, collection: string, pa
         sortIndex: 100,
       });
     }
+  }
+
+  // NocoBase 2.2 binds a formula with a decimal result to the date display in details
+  // blocks (its number rule leaves out "decimal"): bind those to the number display.
+  const formulas = new Set(plan.numberFormulas);
+  const shown = (node: FlowNode) => {
+    const init = (node.stepParams?.fieldSettings as { init?: Record<string, string> })?.init;
+    return init ? `${init.collectionName}:${init.fieldPath}` : "";
+  };
+  for (const [node, parent] of withParents(tree)) {
+    if (node.use !== "DisplayDateTimeFieldModel" || !formulas.has(shown(node))) continue;
+    await save(node.uid, {
+      use: "DisplayNumberFieldModel",
+      parentId: parent.uid,
+      subKey: node.subKey ?? "field",
+      subType: node.subType ?? "object",
+      sortIndex: node.sortIndex ?? 1,
+      stepParams: { ...node.stepParams, fieldBinding: { use: "DisplayNumberFieldModel" } },
+    });
   }
 
   const { posted, cancelled } = plan.statuses;

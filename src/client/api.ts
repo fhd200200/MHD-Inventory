@@ -120,6 +120,8 @@ export interface DocumentPagePlan {
   statusField: string;
   statuses: { draft: string; posted: string; cancelled: string };
   linesField: string | null;
+  /** Formula fields with a number result, as `collection:fieldPath`. */
+  numberFormulas: string[];
   blueprint: Record<string, unknown>;
 }
 

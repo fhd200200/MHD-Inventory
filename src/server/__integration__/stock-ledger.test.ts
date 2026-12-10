@@ -605,6 +605,9 @@ describe("The page of a document collection", () => {
       m2o("item", "items"),
       m2o("doc", "transfers"),
       ui("quantity", "decimal", "number"),
+      // Formulas: one with a number result, one with a date.
+      field("value", "decimal", { interface: "formula", dataType: "decimal" }),
+      field("due", "date", { interface: "formula", dataType: "date" }),
     ]);
     await app.db.getRepository("collections.fields", "transfers").create({
       values: {
@@ -663,6 +666,12 @@ describe("The page of a document collection", () => {
         { key: "lines", title: "Lines", fields: ["lines"] },
       ],
     });
+    // The formulas with a number result, as the page shows them: through the lines,
+    // and in the lines' own collection.
+    expect((res.data as { numberFormulas: string[] }).numberFormulas).toEqual([
+      "transfers:lines.value",
+      "transfers_lines:value",
+    ]);
     // Its own forms stay without groups.
     expect(tabs[0]!.blocks[0]!.actions[0]!.popup.blocks[0]).toHaveProperty("fields");
   });
