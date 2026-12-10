@@ -9,10 +9,9 @@ import {
   InventoryError,
   keyString,
   normalizeDimensions,
-  format as formatAmount,
   parse as parseAmount,
   QTY_SCALE,
-  VALUE_SCALE,
+  documentTotal,
   type Action,
   type LineInput,
   type StockKey,
@@ -463,8 +462,7 @@ export class InventoryService {
       }
     }
     if (!target.documentValue) return {};
-    const total = costMoves.reduce((sum, m) => sum + parseAmount(m.value, VALUE_SCALE), 0n);
-    return { [target.documentValue]: formatAmount(total < 0n ? -total : total, VALUE_SCALE) };
+    return { [target.documentValue]: documentTotal(costMoves.map((m) => m.value)) };
   }
 
   private async setStatus(

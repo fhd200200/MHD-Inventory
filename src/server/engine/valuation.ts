@@ -1,4 +1,4 @@
-import { mulDiv } from "./decimal";
+import { format, mulDiv, parse } from "./decimal";
 
 /** Decimals kept for quantities, values (base currency) and unit costs. */
 export const QTY_SCALE = 4;
@@ -69,4 +69,16 @@ export function applyMove(
     variance: intendedValue - value,
     after: { qty: qtyAfter, value: valueAfter, unitCost, lastPostingDate: postingDate },
   };
+}
+
+/**
+ * A document's total value: the sum of its moves' values without their sign, as each
+ * line shows its value, so an adjustment's ins and outs do not cancel out.
+ */
+export function documentTotal(values: string[]): string {
+  const total = values.reduce((sum, v) => {
+    const value = parse(v, VALUE_SCALE);
+    return sum + (value < 0n ? -value : value);
+  }, 0n);
+  return format(total, VALUE_SCALE);
 }
