@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import { type Database, type Filter, type Model, Op, type Transaction } from "@nocobase/database";
 import { z } from "zod";
-import { type Actor, requireVisibleRecord } from "./access";
+import {
+  type Actor,
+  type DocumentOperation,
+  operationScope,
+  requireDocumentAction,
+  requireLineStock,
+  requireVisibleRecord,
+  scopeOf,
+} from "./access";
 import {
   ACTIONS,
   checkDate,
@@ -16,6 +24,7 @@ import {
   type StockKey,
 } from "./engine";
 import { documentPagePlan } from "./documentPage";
+import { RESOURCE } from "./schema";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
 import { consistencyWorkbook, workbookTexts } from "./reportXlsx";
 import { eventOf, type EventSink } from "./events";
@@ -85,7 +94,9 @@ const availableInput = z
   });
 
 /** The most documents one run of "Rewrite after-posting values" goes through. */
-export const REWRITE_LIMIT = 500;
+export /** The most documents `allowedDocuments` checks at once: a page of a table. */
+const ALLOWED_KEYS_LIMIT = 200;
+const REWRITE_LIMIT = 500;
 
 const rewriteInput = z
   .object({
@@ -274,6 +285,13 @@ export class InventoryService {
         input.filterByTk,
         transaction,
       );
+      await this.requireAction(
+        actor,
+        profile.collectionName,
+        input.filterByTk,
+        "post",
+        transaction,
+      );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
       const { config } = profile;
       if (String(doc.status ?? "") !== config.statuses.draft) {
@@ -329,6 +347,13 @@ export class InventoryService {
         input.filterByTk,
         transaction,
       );
+      await this.requireAction(
+        actor,
+        profile.collectionName,
+        input.filterByTk,
+        "cancel",
+        transaction,
+      );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
       const { config } = profile;
       if (String(doc.status ?? "") !== config.statuses.posted) {
@@ -377,6 +402,15 @@ export class InventoryService {
         profile.collectionName,
         input.filterByTk,
         transaction,
+      );
+      // Earlier versions' plugin-wide Post and Cancel permissions both allowed previews.
+      await this.requireAction(
+        actor,
+        profile.collectionName,
+        input.filterByTk,
+        "post",
+        transaction,
+        "preview",
       );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
@@ -667,6 +701,27 @@ export class InventoryService {
     } as never);
   }
 
+  /** Throws unless the actor may post (or cancel) this document. */
+  private requireAction(
+    actor: Actor,
+    collectionName: string,
+    key: string | number,
+    operation: DocumentOperation,
+    transaction: Transaction,
+    legacyAction?: string,
+  ): Promise<void> {
+    return requireDocumentAction(
+      actor,
+      this.db,
+      collectionName,
+      key,
+      operation,
+      RESOURCE,
+      transaction,
+      legacyAction,
+    );
+  }
+
   // ---- Reading ---------------------------------------------------------------
 
   /** What the Post and Cancel buttons need: the collection's profile and the user's rights. */
@@ -677,8 +732,10 @@ export class InventoryService {
       .findOne({ filter: { collectionName: collection } });
     if (!row) return { profile: null };
     const profile = toProfile(plain(row));
-    const can = (action: string) =>
-      !!actor.ctx.can({ roles: actor.roleNames, resource: "mhdInventory", action });
+    // Allowed on some documents only (a data scope): the buttons ask per document.
+    const scope = (operation: DocumentOperation) =>
+      operationScope(actor, this.db, profile.collectionName, operation, RESOURCE);
+    const [post, cancel] = await Promise.all([scope("post"), scope("cancel")]);
     return {
       profile: {
         collectionName: profile.collectionName,
@@ -687,10 +744,45 @@ export class InventoryService {
         statusField: profile.config.statusField,
         statuses: profile.config.statuses,
         linesField: profile.config.linesField,
-        canPost: can("post"),
-        canCancel: can("cancel"),
+        canPost: post !== null,
+        canCancel: cancel !== null,
+        postScoped: !!post,
+        cancelScoped: !!cancel,
       },
     };
+  }
+
+  /**
+   * Which of these documents the user may post (or cancel) under the permission's data
+   * scope, so the buttons show only where they work. Status is not checked here.
+   */
+  async allowedDocuments(actor: Actor, values: unknown) {
+    const input = parse(
+      z
+        .object({
+          collection: z.string().min(1),
+          operation: z.enum(["post", "cancel"]),
+          keys: z.array(z.union([z.string(), z.number()])).max(ALLOWED_KEYS_LIMIT),
+        })
+        .strict(),
+      values,
+    );
+    const row = await this.db
+      .getRepository("mhdInvDocumentProfiles")
+      .findOne({ filter: { collectionName: input.collection } });
+    if (!row)
+      throw new InventoryError("NO_PROFILE", `${input.collection} has no inventory profile.`, 404);
+    const name = input.collection;
+    const filter = await operationScope(actor, this.db, name, input.operation, RESOURCE);
+    if (filter === null || input.keys.length === 0) return { keys: [] };
+    const pk = this.db.getCollection(name).model.primaryKeyAttribute;
+    const viewable = await scopeOf(actor, this.db, name, "view");
+    if (viewable === null) return { keys: [] };
+    const and = [{ [pk]: { $in: input.keys } }, filter, viewable].filter(Boolean);
+    const rows = await this.db
+      .getRepository(name)
+      .find({ filter: { $and: and } as Filter, fields: [pk] });
+    return { keys: rows.map((r: Model) => r.get(pk) as string | number) };
   }
 
   /**
@@ -707,6 +799,15 @@ export class InventoryService {
       const { profile, action } = await this.profile(input.collection, transaction, {
         any: true,
       });
+      // Who may read stock, or post this collection's documents, sees what lines can take.
+      await requireLineStock(
+        actor,
+        this.db,
+        profile.collectionName,
+        input.filterByTk,
+        RESOURCE,
+        transaction,
+      );
       let doc: ReturnType<typeof documentFromValues>;
       if (input.filterByTk !== undefined) {
         await requireVisibleRecord(

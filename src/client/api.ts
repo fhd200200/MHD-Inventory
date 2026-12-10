@@ -55,6 +55,9 @@ export interface ProfileInfo {
   linesField: string;
   canPost: boolean;
   canCancel: boolean;
+  /** Allowed on the documents of a data scope only: ask with `allowedDocuments`. */
+  postScoped?: boolean;
+  cancelScoped?: boolean;
 }
 
 export interface BalanceRow {
@@ -363,6 +366,18 @@ export class InventoryApi {
 
   profileInfo = async (collection: string) =>
     (await this.call<{ profile: ProfileInfo | null }>("profileInfo", { collection })).profile;
+  allowedDocuments = async (
+    collection: string,
+    operation: "post" | "cancel",
+    keys: Array<string | number>,
+  ) =>
+    (
+      await this.call<{ keys: Array<string | number> }>("allowedDocuments", {
+        collection,
+        operation,
+        keys,
+      })
+    ).keys;
   preview = (collection: string, filterByTk: string | number) =>
     this.call<PostingResult>("preview", { collection, filterByTk });
   post = (collection: string, filterByTk: string | number, planKey?: string) =>

@@ -4,7 +4,7 @@ All actions are on the `mhdInventory` resource: `POST /api/mhdInventory:<action>
 
 ## Documents
 
-Permission: `pm.mhd-inventory.post` (post, preview) or `pm.mhd-inventory.cancel` (cancel, preview), and the right to view the document under the user's roles and data scope.
+Permission: the collection action **Post to stock** (`mhdInvPost`: post, preview) or **Cancel posting** (`mhdInvCancel`: cancel) on the document's collection, within its data scope, and the right to view the document. They are set in a role's data source permissions, as general actions or per collection, like Add new or Edit; one role among the user's roles that allows it is enough. The plugin-wide `pm.mhd-inventory.post` and `pm.mhd-inventory.cancel` of earlier versions still allow them on every collection (both with preview).
 
 | Action    | Input                                                  | Does                                                                                                                                                    |
 | --------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -158,9 +158,15 @@ joins the workflow's transaction. Refusals end the node as failed, with the erro
 (`postingId`, `kind`, `transactionType`, `moves`…). The posting raises its own Inventory
 event; a workflow that already ran in the chain is not started again.
 
+`allowedDocuments` (any signed-in user): input `collection`, `operation` (`post` or
+`cancel`) and `keys` (up to 200 record keys); returns `{ keys }`, those of the documents
+the user may view and post (or cancel) under the permission's data scope. `profileInfo`
+reports `postScoped` and `cancelScoped` when the permission has a scope, so the record
+buttons ask this for the rows shown and appear only where they work.
+
 ## Available stock of a document's lines
 
-`available` (permission `pm.mhd-inventory.view`): input `collection` (a profile's
+`available` (permission `pm.mhd-inventory.view`, or **Post to stock** on the collection: with a data scope, only for a saved document within it): input `collection` (a profile's
 document collection) and either `filterByTk` (a saved document: its saved lines; the
 user must be able to view it) or `values` (a form's values, saved or not, with the
 lines field as an array; a many-to-one field may be the chosen record, `{ id, ... }`).
@@ -335,20 +341,20 @@ A cost workflow on the Inventory event fills these fields from `sourceCollection
 
 ## Error codes
 
-| Code                                                     | Status    | Meaning                                                           |
-| -------------------------------------------------------- | --------- | ----------------------------------------------------------------- |
-| `INVALID_INPUT`                                          | 400       | Bad input or profile                                              |
-| `FORBIDDEN`                                              | 403       | The document is not visible to the user                           |
-| `NO_PROFILE`                                             | 404       | The collection has no enabled profile                             |
-| `NOT_FOUND`                                              | 404       | The document does not exist                                       |
-| `WRONG_STATUS`                                           | 409       | Not a draft (post) or not posted (cancel)                         |
-| `CONDITION_NOT_MET`                                      | 409       | The profile's condition is not met                                |
-| `INSUFFICIENT_STOCK`                                     | 409       | An issue above the stock                                          |
-| `BACKDATED`                                              | 409       | Dated before the item's last move in the warehouse                |
-| `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                                          |
-| `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                                           |
-| `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                                         |
-| `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed                     |
-| `OPENING_NOT_FIRST`                                      | 409       | An opening balance after other moves of the item in the warehouse |
-| `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero            |
-| `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing     |
+| Code                                                     | Status    | Meaning                                                                |
+| -------------------------------------------------------- | --------- | ---------------------------------------------------------------------- |
+| `INVALID_INPUT`                                          | 400       | Bad input or profile                                                   |
+| `FORBIDDEN`                                              | 403       | The document is not visible to the user, or outside the action's scope |
+| `NO_PROFILE`                                             | 404       | The collection has no enabled profile                                  |
+| `NOT_FOUND`                                              | 404       | The document does not exist                                            |
+| `WRONG_STATUS`                                           | 409       | Not a draft (post) or not posted (cancel)                              |
+| `CONDITION_NOT_MET`                                      | 409       | The profile's condition is not met                                     |
+| `INSUFFICIENT_STOCK`                                     | 409       | An issue above the stock                                               |
+| `BACKDATED`                                              | 409       | Dated before the item's last move in the warehouse                     |
+| `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                                               |
+| `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                                                |
+| `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                                              |
+| `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed                          |
+| `OPENING_NOT_FIRST`                                      | 409       | An opening balance after other moves of the item in the warehouse      |
+| `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero                 |
+| `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing          |

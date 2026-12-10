@@ -451,6 +451,127 @@ describe("permissions", () => {
     const none = await call(keeper, "post", { collection: "projects", filterByTk: 1 });
     expect(none.error?.code).toBe("NO_PROFILE");
   });
+
+  it("post and cancel per collection, within the action's data scope", async () => {
+    // Post to stock on receipts of warehouse 1 only; Cancel posting on no collection.
+    const scope = await app.db.getRepository("dataSourcesRolesResourcesScopes").create({
+      values: {
+        dataSourceKey: "main",
+        resourceName: "receipts",
+        name: "Main",
+        scope: { warehouse_id: 1 },
+      },
+    });
+    await app.db.getRepository("roles").create({
+      values: {
+        name: "poster",
+        strategy: { actions: ["view"] },
+        resources: [
+          {
+            dataSourceKey: "main",
+            name: "receipts",
+            usingActionsConfig: true,
+            actions: [{ name: "view" }, { name: "mhdInvPost", scopeId: scope.get("id") }],
+          },
+        ],
+      },
+    });
+    const user = await app.db.getRepository("users").create({
+      values: { username: "poster", roles: ["poster"] },
+    });
+    const poster = await app.agent().login(user as Model, "poster");
+    const doc = (warehouse: number) =>
+      createDoc("receipts", { warehouse_id: warehouse, doc_date: "2026-12-05" }, [
+        { item_id: 2, quantity: "1", unit_cost: "1" },
+      ]);
+    const main = await doc(1);
+    const site = await doc(2);
+
+    // The action is offered in the collection's permissions, and the buttons know it.
+    const offered = await root.resource("availableActions").list();
+    const names = (offered.body.data as Array<{ name: string }>).map((a) => a.name);
+    expect(names).toEqual(expect.arrayContaining(["mhdInvPost", "mhdInvCancel"]));
+    const info = await call(poster, "profileInfo", { collection: "receipts" });
+    expect(info.data).toMatchObject({
+      profile: { canPost: true, canCancel: false, postScoped: true, cancelScoped: false },
+    });
+    // The Post button shows only on the documents within the scope.
+    const allowed = (operation: string, keys: unknown[]) =>
+      call(poster, "allowedDocuments", { collection: "receipts", operation, keys });
+    expect((await allowed("post", [main, site])).data).toEqual({ keys: [main] });
+    expect((await allowed("cancel", [main, site])).data).toEqual({ keys: [] });
+    expect(
+      (
+        await call(keeper, "allowedDocuments", {
+          collection: "receipts",
+          operation: "post",
+          keys: [main, site],
+        })
+      ).data,
+    ).toMatchObject({ keys: expect.arrayContaining([main, site]) });
+    expect(
+      (
+        await allowed(
+          "post",
+          Array.from({ length: 201 }, (_, i) => i),
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (await call(poster, "available", { collection: "receipts", filterByTk: main })).status,
+    ).toBe(200);
+    // The scope holds for the stock of the lines too: outside it, or a form not yet
+    // saved (which a scope cannot be checked against), is refused.
+    const stockOf = (values: object) =>
+      call(poster, "available", { collection: "receipts", ...values });
+    expect((await stockOf({ filterByTk: site })).status).toBe(403);
+    const unsaved = { warehouse: { id: 2 }, lines: [{ item: { id: 2 }, quantity: "1" }] };
+    expect((await stockOf({ values: unsaved })).status).toBe(403);
+
+    const outside = await call(poster, "post", { collection: "receipts", filterByTk: site });
+    expect([outside.status, outside.error?.code]).toEqual([403, "FORBIDDEN"]);
+    expect(
+      (await call(poster, "preview", { collection: "receipts", filterByTk: site })).status,
+    ).toBe(403);
+    expect(
+      (await call(poster, "preview", { collection: "receipts", filterByTk: main })).status,
+    ).toBe(200);
+    const posted = await call(poster, "post", { collection: "receipts", filterByTk: main });
+    expect(posted.status, JSON.stringify(posted.error)).toBe(200);
+    const cancel = await call(poster, "cancel", { collection: "receipts", filterByTk: main });
+    expect([cancel.status, cancel.error?.code]).toEqual([403, "FORBIDDEN"]);
+    // Another collection's documents stay out of reach.
+    expect((await call(poster, "profileInfo", { collection: "issues" })).data).toMatchObject({
+      profile: { canPost: false, canCancel: false },
+    });
+    // Earlier versions' plugin-wide permissions still cover every collection; the
+    // cancel one allowed previews too.
+    await app.db.getRepository("roles").create({
+      values: {
+        name: "canceller",
+        strategy: { actions: ["view"] },
+        snippets: ["pm.mhd-inventory.cancel"],
+      },
+    });
+    const canceller = await app
+      .agent()
+      .login(
+        (await app.db
+          .getRepository("users")
+          .create({ values: { username: "canceller", roles: ["canceller"] } })) as Model,
+        "canceller",
+      );
+    expect(
+      (await call(canceller, "preview", { collection: "receipts", filterByTk: site })).status,
+    ).toBe(200);
+    expect(
+      (await call(canceller, "post", { collection: "receipts", filterByTk: site })).status,
+    ).toBe(403);
+    // Earlier versions' plugin-wide permission still covers every collection.
+    expect((await call(keeper, "post", { collection: "receipts", filterByTk: site })).status).toBe(
+      200,
+    );
+  });
 });
 
 describe("settings", () => {

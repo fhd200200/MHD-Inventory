@@ -1,6 +1,6 @@
 import type { Context, Next } from "@nocobase/actions";
 import { Plugin } from "@nocobase/server";
-import { actorOf, type Actor } from "./access";
+import { actorOf, type Actor, DOCUMENT_ACTIONS } from "./access";
 import { InventoryError } from "./engine";
 import { DocumentGuards } from "./guards";
 import { Ledger } from "./ledger";
@@ -44,6 +44,8 @@ const READ_STOCK = [
 ];
 /** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
 const SNIPPET = "pm.mhd-inventory";
+/** The client's translation namespace. */
+const PACKAGE = "@mhd/plugin-inventory";
 
 /**
  * MHD Inventory server plugin: the stock ledger and balances, the Post/Cancel engine
@@ -126,6 +128,7 @@ export default class MhdInventoryServer extends Plugin {
         cancel: run((a, v) => s.cancel(a, v)),
         preview: run((a, v) => s.preview(a, v)),
         profileInfo: run((a, v) => s.profileInfo(a, v)),
+        allowedDocuments: run((a, v) => s.allowedDocuments(a, v)),
         balances: run((_a, v) => s.balances(v)),
         available: run((a, v) => s.available(a, v)),
         moves: run((_a, v) => s.moves(v)),
@@ -183,8 +186,24 @@ export default class MhdInventoryServer extends Plugin {
       actions: actions(["cancel", "preview", ...READ_STOCK]),
     });
     this.app.acl.registerSnippet({ name: `${SNIPPET}.view`, actions: actions(READ_STOCK) });
+    // Post and Cancel per collection, in Data sources permissions next to Add new and Edit
+    // (like Submit and Cancel per document type in ERPNext); a data scope limits them.
+    this.app.acl.setAvailableAction(DOCUMENT_ACTIONS.post, {
+      displayName: `{{t("Post to stock", { ns: "${PACKAGE}" })}}`,
+      type: "old-data",
+    });
+    this.app.acl.setAvailableAction(DOCUMENT_ACTIONS.cancel, {
+      displayName: `{{t("Cancel posting", { ns: "${PACKAGE}" })}}`,
+      type: "old-data",
+    });
     // Whether a collection has a profile, and whether the user may post: for the buttons.
-    this.app.acl.allow(RESOURCE, ["profileInfo"], "loggedIn");
+    // Post, Cancel and their preview check the document's collection permission themselves.
+    // So does the Available column, also open to who may post the collection's documents.
+    this.app.acl.allow(
+      RESOURCE,
+      ["profileInfo", "allowedDocuments", "post", "cancel", "preview", "available"],
+      "loggedIn",
+    );
   }
 
   override async handleSyncMessage(message: { type?: string }) {
