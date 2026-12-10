@@ -11,12 +11,12 @@ import {
   normalizeDimensions,
   parse as parseAmount,
   QTY_SCALE,
-  documentTotal,
   type Action,
   type LineInput,
   type StockKey,
 } from "./engine";
 import { documentPagePlan } from "./documentPage";
+import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
 import { consistencyWorkbook, workbookTexts } from "./reportXlsx";
 import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
@@ -25,7 +25,6 @@ import {
   documentFromValues,
   inLineUnit,
   loadDocument,
-  perLine,
   profileConfig,
   validateProfile,
   type Profile,
@@ -84,6 +83,34 @@ const availableInput = z
   .refine((v) => (v.filterByTk === undefined) !== (v.values === undefined), {
     message: "Give either filterByTk or values.",
   });
+
+/** The most documents one run of "Rewrite after-posting values" goes through. */
+export const REWRITE_LIMIT = 500;
+
+const rewriteInput = z
+  .object({
+    collection: z.string().min(1),
+    /** One document; else every posted document of the collection in the dates. */
+    filterByTk: z.union([z.string().min(1), z.number()]).nullish(),
+    /** Posting dates, inclusive. */
+    from: z.string().nullish(),
+    to: z.string().nullish(),
+    /** False (default): only list what would change. */
+    apply: z.boolean().optional(),
+  })
+  .strict();
+
+/** A value that "Rewrite after-posting values" changes, or would change. */
+export interface RewriteChange {
+  sourceId: string;
+  /** The document's title field, or its key. */
+  document: string;
+  /** A line's key; absent for a field of the document. */
+  lineId?: string;
+  field: string;
+  old: unknown;
+  new: string;
+}
 
 /** The balance a line takes stock from, or null when it is not filled in enough. */
 function stockKeyOf(line: LineInput): StockKey | null {
@@ -377,6 +404,167 @@ export class InventoryService {
   }
 
   /**
+   * "Rewrite after-posting values": computes again what posting wrote back to posted
+   * documents (each line's unit cost and value, the document's total) from their moves
+   * in the stock ledger, and lists what differs; with `apply`, writes it, as posting
+   * does, and logs each document's changes. The moves, quantities and statuses stay as
+   * they are. For values written wrong by an earlier version, or by a profile changed
+   * since (as ERPNext's Repost Item Valuation and SAP's correction reports).
+   */
+  async rewriteValues(actor: Actor, values: unknown) {
+    const input = parse(rewriteInput, values);
+    const from = input.from ? checkDate(input.from, "From") : null;
+    const to = input.to ? checkDate(input.to, "To") : null;
+    const work = async (transaction: Transaction) => {
+      const { profile } = await this.profile(input.collection, transaction, { any: true });
+      const target = profile.config.writeBack;
+      if (!target || !(target.unitCost || target.value || target.documentValue)) {
+        throw new InventoryError(
+          "NO_WRITE_BACK",
+          "The profile writes nothing back after posting.",
+          400,
+        );
+      }
+      const dates = {
+        ...(from ? { [Op.gte]: from } : {}),
+        ...(to ? { [Op.lte]: to } : {}),
+      };
+      const postings = await this.db.getModel("mhdInvPostings").findAll({
+        where: {
+          kind: "post",
+          sourceCollection: profile.collectionName,
+          ...(input.filterByTk === null || input.filterByTk === undefined
+            ? {}
+            : { sourceId: String(input.filterByTk) }),
+          ...(from || to ? { postingDate: dates } : {}),
+        },
+        order: [["id", "ASC"]],
+        limit: REWRITE_LIMIT + 1,
+        transaction,
+      });
+      const collection = this.db.getCollection(profile.collectionName);
+      const titleField = (collection.options as { titleField?: string }).titleField;
+      const changes: RewriteChange[] = [];
+      let documents = 0;
+      for (const posting of postings.slice(0, REWRITE_LIMIT)) {
+        const sourceId = String(posting.get("sourceId"));
+        const doc = await loadDocument(this.db, profile, sourceId, transaction, {
+          lock: input.apply === true,
+        }).catch((error: unknown) => {
+          if (error instanceof InventoryError && error.code === "NOT_FOUND") return null;
+          throw error;
+        });
+        if (!doc) continue;
+        documents++;
+        const moves = await this.db.getModel("mhdInvMoves").findAll({
+          where: { postingId: posting.get("id") as string },
+          order: [["id", "ASC"]],
+          transaction,
+        });
+        const computed = writeBackValues(
+          target,
+          String(posting.get("action")),
+          doc.lines.map((l) => ({ lineId: l.input.lineId, factor: l.factor })),
+          moves.map((m) => ({
+            lineId: String(m.get("sourceLineId")),
+            qty: String(m.get("qty")),
+            unitCost: String(m.get("unitCost")),
+            value: String(m.get("value")),
+          })),
+        );
+        const label = String((titleField && doc.record.get(titleField)) ?? sourceId);
+        const differ = (collectionName: string, record: Model, wanted: Row) =>
+          Object.entries(wanted).filter(
+            ([field, value]) =>
+              !sameValue(
+                record.get(field),
+                value as string,
+                scaleOf(this.db, collectionName, field, fallbackScale(target, field)),
+              ),
+          );
+        const docChanges: RewriteChange[] = [];
+        const lineWrites: Array<[string, Row]> = [];
+        for (const line of computed.lines) {
+          const record = doc.lines.find((l) => l.input.lineId === line.lineId)?.record;
+          if (!record) continue;
+          const diff = differ(doc.lineCollection, record, line.values);
+          if (diff.length === 0) continue;
+          lineWrites.push([line.lineId, Object.fromEntries(diff)]);
+          for (const [field, value] of diff) {
+            docChanges.push({
+              sourceId,
+              document: label,
+              lineId: line.lineId,
+              field,
+              old: record.get(field) ?? null,
+              new: value as string,
+            });
+          }
+        }
+        const docDiff = differ(profile.collectionName, doc.record, computed.document);
+        for (const [field, value] of docDiff) {
+          docChanges.push({
+            sourceId,
+            document: label,
+            field,
+            old: doc.record.get(field) ?? null,
+            new: value as string,
+          });
+        }
+        changes.push(...docChanges);
+        if (!input.apply || docChanges.length === 0) continue;
+        const lineRepo = this.db.getRepository(doc.lineCollection);
+        for (const [lineId, lineValues] of lineWrites) {
+          await lineRepo.update({
+            filterByTk: lineId as never,
+            values: lineValues,
+            transaction,
+            [OWN_WRITE]: true,
+          } as never);
+        }
+        if (docDiff.length > 0) {
+          await this.db.getRepository(profile.collectionName).update({
+            filterByTk: sourceId as never,
+            values: Object.fromEntries(docDiff),
+            context: { state: { currentUser: { id: actor.userId } } },
+            transaction,
+            [OWN_WRITE]: true,
+          } as never);
+        }
+        await this.db.getRepository("mhdInvValueRewrites").create({
+          values: {
+            sourceCollection: profile.collectionName,
+            sourceId,
+            userId:
+              actor.userId === null || actor.userId === undefined ? null : String(actor.userId),
+            changes: docChanges.map(({ lineId, field, old, new: value }) => ({
+              lineId: lineId ?? null,
+              field,
+              old: old === null ? null : String(old),
+              new: value,
+            })),
+          },
+          transaction,
+        });
+      }
+      return {
+        applied: input.apply === true,
+        documents,
+        changed: new Set(changes.map((c) => c.sourceId)).size,
+        truncated: postings.length > REWRITE_LIMIT,
+        changes,
+      };
+    };
+    if (input.apply) return this.ledger.run(work);
+    const transaction = await this.db.sequelize.transaction();
+    try {
+      return await work(transaction);
+    } finally {
+      await transaction.rollback();
+    }
+  }
+
+  /**
    * Runs a Post or Cancel in its own transaction (retried on deadlocks), or inside
    * the caller's under a savepoint, so a refusal leaves the caller's usable.
    */
@@ -442,27 +630,22 @@ export class InventoryService {
   ): Promise<Row> {
     const target = profile.config.writeBack;
     if (!target) return {};
-    // A transfer writes two moves per line: the cost is the outgoing one.
-    const costMoves = result.moves.filter((m) => action !== "transfer" || m.qty.startsWith("-"));
-    if (target.unitCost || target.value) {
-      const repo = this.db.getRepository(doc.lineCollection);
-      for (const line of doc.lines) {
-        const move = costMoves.find((m) => m.lineId === line.input.lineId);
-        if (!move) continue;
-        const values: Row = {};
-        // The move's cost is per base unit; the line's is per its own unit.
-        if (target.unitCost) values[target.unitCost] = perLine(move.unitCost, line.factor);
-        if (target.value) values[target.value] = move.value.replace(/^-/, "");
-        await repo.update({
-          filterByTk: line.input.lineId as never,
-          values,
-          transaction,
-          [OWN_WRITE]: true,
-        } as never);
-      }
+    const values = writeBackValues(
+      target,
+      action,
+      doc.lines.map((l) => ({ lineId: l.input.lineId, factor: l.factor })),
+      result.moves,
+    );
+    const repo = this.db.getRepository(doc.lineCollection);
+    for (const line of values.lines) {
+      await repo.update({
+        filterByTk: line.lineId as never,
+        values: line.values,
+        transaction,
+        [OWN_WRITE]: true,
+      } as never);
     }
-    if (!target.documentValue) return {};
-    return { [target.documentValue]: documentTotal(costMoves.map((m) => m.value)) };
+    return values.document;
   }
 
   private async setStatus(

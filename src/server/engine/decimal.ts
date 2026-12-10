@@ -13,7 +13,7 @@ export class DecimalError extends Error {
   }
 }
 
-const MAX_SCALE = 12;
+export const MAX_SCALE = 12;
 
 function checkScale(scale: number): void {
   if (!Number.isInteger(scale) || scale < 0 || scale > MAX_SCALE) {

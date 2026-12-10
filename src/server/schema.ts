@@ -69,6 +69,20 @@ export const COLLECTIONS: CollectionOptions[] = [
   },
   {
     ...base,
+    // A log of "Rewrite after-posting values": one row per document it changed.
+    name: "mhdInvValueRewrites",
+    fields: [
+      id,
+      { name: "sourceCollection", type: "string", allowNull: false },
+      { name: "sourceId", type: "string", allowNull: false },
+      { name: "userId", type: "string" },
+      // [{ lineId, field, old, new }]
+      { name: "changes", type: "json", allowNull: false, defaultValue: [] },
+    ],
+    indexes: [{ fields: ["sourceCollection", "sourceId"] }],
+  },
+  {
+    ...base,
     // The stock ledger. Rows are never updated or deleted.
     name: "mhdInvMoves",
     fields: [

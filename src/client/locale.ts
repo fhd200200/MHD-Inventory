@@ -359,6 +359,24 @@ export const AR: Record<string, string> = {
     "افتراضيًا لا يُسمح لأي مخزن بالنزول تحت الصفر. المخزن المدرج هنا مسموح له: يمكن صرف أكثر من الرصيد المتوفر فيه.",
   "The warehouse's key, as stored in the documents' warehouse field.":
     "مفتاح المخزن كما هو مخزّن في حقل المخزن بالمستندات.",
+  "Rewrite after-posting values": "إعادة كتابة قيم ما بعد الترحيل",
+  "Computes again what posting wrote back (unit costs, line values, the document total) from the stock ledger, for posted documents, and lists what differs. Rewriting changes only those values: the moves, quantities and statuses stay as they are, and each change is logged.":
+    "يعيد حساب ما كتبه الترحيل (تكلفة الوحدة وقيمة السطر وإجمالي المستند) من دفتر حركات المخزون للمستندات المرحّلة، ويعرض ما يختلف. إعادة الكتابة تغيّر هذه القيم فقط: تبقى الحركات والكميات والحالات كما هي، وتُسجَّل كل تغيير.",
+  "Leave empty for every posted document of this profile.":
+    "اتركه فارغًا لكل المستندات المرحّلة في هذا الملف.",
+  Check: "فحص",
+  Rewrite: "إعادة الكتابة",
+  "Rewrite the values of {{count}} documents?": "إعادة كتابة قيم {{count}} من المستندات؟",
+  "Workflows on the documents and lines whose values change run as after any update.":
+    "تعمل سير العمل المرتبطة بالمستندات والبنود التي تتغيّر قيمها كما بعد أي تحديث.",
+  "Values rewritten in {{count}} documents.": "أُعيدت كتابة القيم في {{count}} من المستندات.",
+  "More than 500 documents: only the first 500 were checked. Narrow the dates.":
+    "أكثر من 500 مستند: فُحص أول 500 فقط. ضيّق نطاق التواريخ.",
+  "{{documents}} posted documents checked; {{changed}} with values that differ.":
+    "فُحص {{documents}} من المستندات المرحّلة؛ {{changed}} منها بقيم مختلفة.",
+  "Every value matches the stock ledger.": "كل القيم مطابقة لدفتر حركات المخزون.",
+  "Current value": "القيمة الحالية",
+  "From the stock ledger": "من دفتر حركات المخزون",
 };
 
 export function registerLocale(i18n: {

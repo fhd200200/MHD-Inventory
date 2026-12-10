@@ -279,6 +279,58 @@ describe("posting documents", () => {
     expect(await balance(1, 1)).toMatchObject({ qty: "25.0000", value: "57500.00" });
   });
 
+  it("rewrites after-posting values from the ledger: lists, then writes and logs", async () => {
+    // Values written wrong (as by a bug): straight in the database, past the lock.
+    await app.db
+      .getModel("issues_lines")
+      .update({ unit_cost: 1, amount: 1 }, { where: { doc_id: issue }, hooks: false });
+    await app.db.getModel("issues").update({ total: 0 }, { where: { id: issue }, hooks: false });
+    const values = { collection: "issues", filterByTk: issue };
+    expect((await call(keeper, "rewriteValues", values)).status).toBe(403);
+
+    const preview = await call(root, "rewriteValues", values);
+    expect(preview.status, JSON.stringify(preview.error)).toBe(200);
+    const listed = preview.data as {
+      applied: boolean;
+      documents: number;
+      changed: number;
+      changes: Array<{ lineId?: string; field: string; old: unknown; new: string }>;
+    };
+    expect([listed.applied, listed.documents, listed.changed]).toEqual([false, 1, 1]);
+    expect(listed.changes.map((c) => [c.field, Number(c.old), c.new, !!c.lineId])).toEqual([
+      ["unit_cost", 1, "2300.000000", true],
+      ["amount", 1, "34500.00", true],
+      ["total", 0, "34500.00", false],
+    ]);
+    // Listing writes nothing.
+    let doc = await app.db.getRepository("issues").findOne({ filterByTk: issue });
+    expect(Number(doc!.get("total"))).toBe(0);
+
+    const applied = await call(root, "rewriteValues", { ...values, apply: true });
+    expect(applied.status, JSON.stringify(applied.error)).toBe(200);
+    expect((applied.data as { applied: boolean }).applied).toBe(true);
+    doc = await app.db.getRepository("issues").findOne({ filterByTk: issue });
+    expect([doc!.get("status"), Number(doc!.get("total"))]).toEqual(["posted", 34500]);
+    const line = await app.db.getRepository("issues_lines").findOne({ filter: { doc_id: issue } });
+    expect([Number(line!.get("unit_cost")), Number(line!.get("amount"))]).toEqual([2300, 34500]);
+    const log = await app.db
+      .getRepository("mhdInvValueRewrites")
+      .find({ filter: { sourceCollection: "issues" } });
+    expect(log).toHaveLength(1);
+    expect(log[0].get("sourceId")).toBe(String(issue));
+    expect(log[0].get("changes")).toHaveLength(3);
+    expect(log[0].get("userId")).toBeTruthy();
+
+    // Nothing left to change, and nothing in other dates.
+    const again = await call(root, "rewriteValues", { collection: "issues" });
+    expect((again.data as { changed: number; documents: number }).changed).toBe(0);
+    const later = await call(root, "rewriteValues", { collection: "issues", from: "2027-01-01" });
+    expect((later.data as { documents: number }).documents).toBe(0);
+    // A profile that writes nothing back.
+    const none = await call(root, "rewriteValues", { collection: "receipts" });
+    expect([none.status, none.error?.code]).toEqual([400, "NO_WRITE_BACK"]);
+  });
+
   it("cancels: reversing moves, status cancelled, once", async () => {
     const res = await call(keeper, "cancel", {
       collection: "issues",
