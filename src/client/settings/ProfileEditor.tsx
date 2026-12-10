@@ -35,11 +35,13 @@ interface Values {
   dimensions: Pair[];
   writeUnitCost?: string;
   writeValue?: string;
+  writeDocumentValue?: string;
   condition?: string;
 }
 
 const MANY = new Set(["hasMany", "belongsToMany", "hasOne"]);
 const DATE_TYPES = new Set(["date", "dateOnly", "datetime", "datetimeTz", "datetimeNoTz"]);
+const NUMBER_TYPES = new Set(["decimal", "float", "double", "real"]);
 
 const toPairs = (map: Record<string, string> | undefined): Pair[] =>
   Object.entries(map ?? {}).map(([name, field]) => ({ name, field }));
@@ -86,6 +88,7 @@ function initial(profile: ProfileRow | null): Partial<Values> {
     dimensions: toPairs(c.dimensions),
     writeUnitCost: c.writeBack?.unitCost ?? undefined,
     writeValue: c.writeBack?.value ?? undefined,
+    writeDocumentValue: c.writeBack?.documentValue ?? undefined,
     condition: c.condition ? JSON.stringify(c.condition, null, 2) : undefined,
   };
 }
@@ -128,6 +131,9 @@ export function ProfileEditor(props: {
     .filter((f) => DATE_TYPES.has(f.type))
     .map((f) => option(f));
   const lineFields = valueFields(lines).map((f) => option(f));
+  const numberFields = valueFields(doc)
+    .filter((f) => NUMBER_TYPES.has(f.type))
+    .map((f) => option(f));
   const required = [{ required: true, message: t("Required") }];
 
   const save = async () => {
@@ -177,8 +183,12 @@ export function ProfileEditor(props: {
           dimensions: fromPairs(v.dimensions),
           attributes: fromPairs(v.attributes),
           writeBack:
-            v.writeUnitCost || v.writeValue
-              ? { unitCost: orNull(v.writeUnitCost), value: orNull(v.writeValue) }
+            v.writeUnitCost || v.writeValue || v.writeDocumentValue
+              ? {
+                  unitCost: orNull(v.writeUnitCost),
+                  value: orNull(v.writeValue),
+                  documentValue: orNull(v.writeDocumentValue),
+                }
               : null,
         },
       });
@@ -465,6 +475,15 @@ export function ProfileEditor(props: {
             )}
           >
             <Select options={lineFields} allowClear style={{ width: 260 }} />
+          </Form.Item>
+          <Form.Item
+            name="writeDocumentValue"
+            label={t("Write the document total to")}
+            tooltip={t(
+              "After posting, the total stock value of the document's moves is written to this document field. Cancelling leaves it as it is: the reversal is in the stock ledger.",
+            )}
+          >
+            <Select options={numberFields} allowClear style={{ width: 260 }} />
           </Form.Item>
         </Space>
       </Form>

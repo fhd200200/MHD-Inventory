@@ -120,6 +120,8 @@ export interface DocumentPagePlan {
   statusField: string;
   statuses: { draft: string; posted: string; cancelled: string };
   linesField: string | null;
+  /** Formula fields with a number result, as `collection:fieldPath`. */
+  numberFormulas: string[];
   blueprint: Record<string, unknown>;
 }
 
@@ -141,7 +143,11 @@ export interface ProfileConfig {
   };
   dimensions: Record<string, string>;
   attributes: Record<string, string>;
-  writeBack?: { unitCost?: string | null; value?: string | null } | null;
+  writeBack?: {
+    unitCost?: string | null;
+    value?: string | null;
+    documentValue?: string | null;
+  } | null;
   lineCondition?: { field: string; values: string[] } | null;
 }
 

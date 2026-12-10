@@ -68,9 +68,17 @@ export const profileConfig = z
     dimensions: names.default({}),
     /** Move attributes, such as the project an issue is charged to. */
     attributes: names.default({}),
-    /** Line fields that receive the cost of each line after posting (issues). */
+    /**
+     * Fields that receive what the posting used: each line's unit cost and value, and the
+     * document's total value (the stock value of its moves). Cancelling leaves them as they
+     * are: the reversal is in the ledger, as in SAP and ERPNext.
+     */
     writeBack: z
-      .object({ unitCost: z.string().min(1).nullish(), value: z.string().min(1).nullish() })
+      .object({
+        unitCost: z.string().min(1).nullish(),
+        value: z.string().min(1).nullish(),
+        documentValue: z.string().min(1).nullish(),
+      })
       .strict()
       .nullish(),
   })
@@ -157,6 +165,14 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
   for (const target of [config.writeBack?.unitCost, config.writeBack?.value]) {
     if (target && !fieldOf(db, lineCollection, target)) {
       throw fail(`Write-back: ${lineCollection} has no field ${target}.`);
+    }
+  }
+  const total = config.writeBack?.documentValue;
+  if (total) {
+    const field = fieldOf(db, collectionName, total);
+    if (!field) throw fail(`Document total: ${collectionName} has no field ${total}.`);
+    if (!NUMBER_TYPES.has(field.type)) {
+      throw fail(`Document total: ${total} must be a decimal number field.`);
     }
   }
   if (action === "transfer" && !line.toWarehouse) {
@@ -341,6 +357,7 @@ export function inLineUnit(qty: bigint, factor: string | number | null): string 
 }
 
 /** Date fields a profile may read; a Unix timestamp has no calendar day by itself. */
+const NUMBER_TYPES = new Set(["decimal", "float", "double", "real"]);
 const DATE_TYPES = new Set(["date", "dateOnly", "datetime", "datetimeTz", "datetimeNoTz"]);
 
 /** "YYYY-MM-DD" from a date-only string or a date-time; null when empty. */

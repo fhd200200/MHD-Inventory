@@ -453,6 +453,16 @@ describe("The page of a document collection", () => {
       type: "editForm",
       fields: [...header, lines],
     });
+    // Two fields a row, and the lines on a row of their own, across the form.
+    const rows = [
+      ["code", "doc_date"],
+      ["warehouse", "notes"],
+    ];
+    const [add, view, edit] = [list!.actions[0], ...list!.recordActions.slice(0, 2)].map(popup);
+    for (const form of [add, edit]) {
+      expect(form).toMatchObject({ fieldsLayout: { rows: [...rows, ["lines"]] } });
+    }
+    expect(view).toMatchObject({ fieldsLayout: { rows: [...rows, ["status"], ["lines"]] } });
   });
 
   it("is only for collections with a profile, and only for those who configure inventory", async () => {
@@ -536,7 +546,11 @@ describe("The page of a document collection", () => {
     expect(add).toMatchObject({ type: "createForm", fieldGroups: groups(header) });
     expect(edit).toMatchObject({ type: "editForm", fieldGroups: groups(header) });
     expect(view).toMatchObject({ type: "details", fieldGroups: groups([...header, "status"]) });
-    for (const block of [add, edit, view]) expect(block).not.toHaveProperty("fields");
+    // Groups lay out the lines across the form already.
+    for (const block of [add, edit, view]) {
+      expect(block).not.toHaveProperty("fields");
+      expect(block).not.toHaveProperty("fieldsLayout");
+    }
   });
 
   it("lays out the popups of large linked records in groups, one link further too", async () => {
@@ -591,6 +605,9 @@ describe("The page of a document collection", () => {
       m2o("item", "items"),
       m2o("doc", "transfers"),
       ui("quantity", "decimal", "number"),
+      // Formulas: one with a number result, one with a date.
+      field("value", "decimal", { interface: "formula", dataType: "decimal" }),
+      field("due", "date", { interface: "formula", dataType: "date" }),
     ]);
     await app.db.getRepository("collections.fields", "transfers").create({
       values: {
@@ -649,6 +666,12 @@ describe("The page of a document collection", () => {
         { key: "lines", title: "Lines", fields: ["lines"] },
       ],
     });
+    // The formulas with a number result, as the page shows them: through the lines,
+    // and in the lines' own collection.
+    expect((res.data as { numberFormulas: string[] }).numberFormulas).toEqual([
+      "transfers:lines.value",
+      "transfers_lines:value",
+    ]);
     // Its own forms stay without groups.
     expect(tabs[0]!.blocks[0]!.actions[0]!.popup.blocks[0]).toHaveProperty("fields");
   });

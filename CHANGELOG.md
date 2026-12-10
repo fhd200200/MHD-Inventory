@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.6] - 2026-12-10
+
+### Added
+
+- **Write the document total to** (After posting) on a document profile: a decimal number field of the document, such as an issue's total cost, that receives the total stock value of the document's moves when it is posted: the sum of the lines' values, so an adjustment's ins and outs add up rather than cancel out. It is set in the same update as the posted status, so workflows on the document run once. Cancelling leaves it as it is: the reversal is in the stock ledger, as in SAP and ERPNext. Workflows can no longer write such a total themselves, since a posted document is locked.
+
+### Changed
+
+- Document pages: in a form or view whose fields are not in groups, the lines take a row of their own across the form, instead of half its width.
+
+### Fixed
+
+- Document pages: a formula field with a decimal result, such as a line's amount, was shown as a date in the view (a NocoBase display rule for formulas covers whole numbers and doubles only). **Make page** now shows such fields as numbers.
+
 ## [0.1.0-alpha.5] - 2026-12-09
 
 ### Fixed

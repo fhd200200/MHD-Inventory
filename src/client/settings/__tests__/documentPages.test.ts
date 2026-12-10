@@ -16,6 +16,15 @@ const popup = (uid: string, ...blocks: FlowNode[]) => ({
     ],
   }),
 });
+/** A field shown read-only: NocoBase picks its display model. */
+const shown = (uid: string, use: string, fieldPath: string): FlowNode => ({
+  uid,
+  use,
+  subKey: "field",
+  subType: "object",
+  sortIndex: 1,
+  stepParams: { fieldSettings: { init: { collectionName: "receipts", fieldPath } } },
+});
 const form = (uid: string, use: string) =>
   node(uid, use, {
     grid: node(`${uid}-grid`, "FormGridModel", {
@@ -50,6 +59,16 @@ const tree = node("page-tab", "RootPageTabModel", {
                   "view",
                   node("details", "DetailsBlockModel", {
                     actions: [node("details-edit", "EditActionModel")],
+                    grid: node("details-grid", "DetailsGridModel", {
+                      items: [
+                        node("date-item", "DetailsItemModel", {
+                          field: shown("date-field", "DisplayDateTimeFieldModel", "doc_date"),
+                        }),
+                        node("amount-col", "TableColumnModel", {
+                          field: shown("amount-field", "DisplayDateTimeFieldModel", "lines.amount"),
+                        }),
+                      ],
+                    }),
                   }),
                 ),
               ),
@@ -69,6 +88,7 @@ const plan: DocumentPagePlan = {
   statusField: "state",
   statuses: { draft: "open", posted: "done", cancelled: "void" },
   linesField: "lines",
+  numberFormulas: ["receipts:lines.amount"],
   blueprint: { mode: "replace" },
 };
 
@@ -129,7 +149,17 @@ describe("fillDocumentPage", () => {
       // The lines of both forms.
       ["AvailableStockSubTableColumnModel", "create-sub", "columns", "create-sub-mhdinv-available"],
       ["AvailableStockSubTableColumnModel", "update-sub", "columns", "update-sub-mhdinv-available"],
+      // A formula with a number result, shown as a date by NocoBase: the date stays.
+      ["DisplayNumberFieldModel", "amount-col", "field", "amount-field"],
     ]);
+    const fix = requests.find((r) => r.data.uid === "amount-field")!.data;
+    expect(fix).toMatchObject({
+      subType: "object",
+      stepParams: {
+        fieldSettings: { init: { collectionName: "receipts", fieldPath: "lines.amount" } },
+        fieldBinding: { use: "DisplayNumberFieldModel" },
+      },
+    });
   });
 
   it("hides Edit and Delete on a posted or cancelled document, and drops Bulk delete", async () => {

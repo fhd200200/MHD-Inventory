@@ -57,6 +57,8 @@ beforeAll(async () => {
       m2o("warehouse", "warehouses"),
       m2o("to_warehouse", "warehouses"),
       m2o("project", "projects"),
+      field("total", "decimal", { precision: 20, scale: 2 }),
+      field("pages", "integer"),
     ]);
     await collection(`${doc}_lines`, [
       m2o("item", "items"),
@@ -168,6 +170,11 @@ describe("profiles", () => {
       { config: config({ statuses: { draft: "draft", posted: "draft", cancelled: "cancelled" } }) },
       { collectionName: "mhdInvMoves", config: config() },
       { config: { ...config(), extra: 1 } },
+      // The document total goes to a number field of the document.
+      { config: config({ writeBack: { documentValue: "code" } }) },
+      { config: config({ writeBack: { documentValue: "missing" } }) },
+      // A value has cents: a whole-number field cannot hold it.
+      { config: config({ writeBack: { documentValue: "pages" } }) },
     ];
     for (const values of bad) {
       const res = await save(values);
@@ -195,7 +202,7 @@ describe("profiles", () => {
       config: config({
         condition: { approval_status: "approved" },
         attributes: { project: "doc.project" },
-        writeBack: { unitCost: "unit_cost", value: "amount" },
+        writeBack: { unitCost: "unit_cost", value: "amount", documentValue: "total" },
       }),
     });
     expect(issue.status, JSON.stringify(issue.error)).toBe(200);
@@ -262,6 +269,9 @@ describe("posting documents", () => {
     const line = await app.db.getRepository("issues_lines").findOne({ filter: { doc_id: issue } });
     expect(Number(line!.get("unit_cost"))).toBe(2300);
     expect(Number(line!.get("amount"))).toBe(34500);
+    // The document's total value, set with its status.
+    const doc = await app.db.getRepository("issues").findOne({ filterByTk: issue });
+    expect([doc!.get("status"), Number(doc!.get("total"))]).toEqual(["posted", 34500]);
     const move = await app.db
       .getRepository("mhdInvMoves")
       .findOne({ filter: { sourceCollection: "issues" } });
@@ -280,6 +290,8 @@ describe("posting documents", () => {
     expect(await balance(1, 1)).toMatchObject({ qty: "40.0000", value: "92000.00" });
     const doc = await app.db.getRepository("issues").findOne({ filterByTk: issue });
     expect(doc!.get("status")).toBe("cancelled");
+    // The total stays: the reversal is in the ledger.
+    expect(Number(doc!.get("total"))).toBe(34500);
     const again = await call(keeper, "cancel", {
       collection: "issues",
       filterByTk: issue,

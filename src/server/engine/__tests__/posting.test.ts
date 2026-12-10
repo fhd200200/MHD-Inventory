@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  documentTotal,
   format,
   InventoryError,
   keyString,
@@ -426,5 +427,14 @@ describe("invariants", () => {
 
   it("parses what it formats", () => {
     expect(parse(format(123456789n, 4), 4)).toBe(123456789n);
+  });
+});
+
+describe("documentTotal", () => {
+  it("adds the moves' values without their sign", () => {
+    expect(documentTotal(["-34500.00"])).toBe("34500.00");
+    // An adjustment's in and out do not cancel out.
+    expect(documentTotal(["500.00", "-300.00"])).toBe("800.00");
+    expect(documentTotal([])).toBe("0.00");
   });
 });
