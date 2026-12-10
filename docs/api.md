@@ -84,9 +84,12 @@ collection (cancelled ones too: their values stay those of the posting), up to 5
 returns `{ applied, documents, changed, truncated, changes }`, each change being
 `{ sourceId, document, lineId?, field, old, new }`. Values are compared at the field's
 decimals. With `apply`, the values that differ are written through the repository, as
-posting writes them (so workflows on the document run), and each document's changes are
+posting writes them, and each document's changes are
 logged in `mhdInvValueRewrites` with the user. Moves, quantities and statuses are never
-changed. A profile with nothing in `writeBack` is refused (`NO_WRITE_BACK`).
+changed. Workflows run on the records written: the lines whose values change, and the
+document when one of its own fields (the total) changes; a document whose lines alone
+change is not updated itself. A profile with nothing in `writeBack` is refused
+(`NO_WRITE_BACK`).
 
 ## Workflows
 

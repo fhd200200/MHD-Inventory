@@ -367,8 +367,8 @@ export const AR: Record<string, string> = {
   Check: "فحص",
   Rewrite: "إعادة الكتابة",
   "Rewrite the values of {{count}} documents?": "إعادة كتابة قيم {{count}} من المستندات؟",
-  "Workflows on these documents run as after any update.":
-    "تعمل سير العمل المرتبطة بهذه المستندات كما بعد أي تحديث.",
+  "Workflows on the documents and lines whose values change run as after any update.":
+    "تعمل سير العمل المرتبطة بالمستندات والبنود التي تتغيّر قيمها كما بعد أي تحديث.",
   "Values rewritten in {{count}} documents.": "أُعيدت كتابة القيم في {{count}} من المستندات.",
   "More than 500 documents: only the first 500 were checked. Narrow the dates.":
     "أكثر من 500 مستند: فُحص أول 500 فقط. ضيّق نطاق التواريخ.",

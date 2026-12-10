@@ -105,7 +105,9 @@ export function RewriteValues({
           title={t("Rewrite the values of {{count}} documents?", {
             count: result?.changed ?? 0,
           })}
-          description={t("Workflows on these documents run as after any update.")}
+          description={t(
+            "Workflows on the documents and lines whose values change run as after any update.",
+          )}
           disabled={!result || result.changed === 0}
           onConfirm={() => void run(true)}
         >
