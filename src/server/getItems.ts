@@ -247,7 +247,12 @@ export class ItemsFetcher {
     const left = sourceLines
       .map((line: Model) => {
         const id = String(line.get(linePk));
-        const f = sourceFactor ? line.get(sourceFactor) : null;
+        // A factor copied from the source document (`doc.x`) is read from it.
+        const f = !sourceFactor
+          ? null
+          : sourceFactor.startsWith("doc.")
+            ? doc.get(sourceFactor.slice(4))
+            : line.get(sourceFactor);
         const qty = parse(String(line.get(source.qty) ?? 0), QTY_SCALE);
         const leftBase = toBase(qty, f) - (taken.get(id) ?? 0n);
         const left = leftBase === toBase(qty, f) ? qty : fromBase(leftBase, f);
