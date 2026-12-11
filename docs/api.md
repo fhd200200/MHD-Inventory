@@ -220,6 +220,45 @@ a balance, and the transaction types, each as `{ value, label }`.
 In the UI, the **Stock ledger** block shows it, with those filters (as ERPNext's Stock
 Ledger and SAP's material documents list).
 
+## Stock movement summary
+
+`movementSummary` (permission `pm.mhd-inventory.view`, like the stock ledger): the stock
+at the start of a period, what came in, what went out, and the stock at the end, in
+quantity and value (as SAP's MB5B, ERPNext's Stock Balance and Dynamics 365's Inventory
+value report).
+
+| Input             | Meaning                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `fromDate`        | First day of the period (`YYYY-MM-DD`, required)                                   |
+| `toDate`          | Last day of the period (required, on or after `fromDate`)                          |
+| `groupBy`         | `itemWarehouse` (default), `item` or `warehouse`                                   |
+| `item`            | Only this item                                                                     |
+| `warehouse`       | Only this warehouse                                                                |
+| `transactionType` | Only this transaction type in In and Out; opening and closing stay the whole stock |
+
+It returns `{ fromDate, toDate, groupBy, transfersLeftOut, transactionType, items, totals,
+total, truncated }`. Each item has `item`, `warehouse` (empty when the grouping leaves it
+out), their labels, `opening`, `in`, `out` and `closing` (each `{ qty, value }`, In and
+Out as positive amounts) and `averageCost` (closing value ÷ closing quantity, or null).
+`totals` has the same figures for all rows; its `averageCost` only for one item. Up to
+2,000 rows are listed (`truncated`); `total` and `totals` cover all.
+
+- The figures are the moves' own, at their cost when posted, so the closing stock
+  agrees with the stock ledger. Dimensions are added together.
+- A move into stock is In, a move out is Out. A cancellation's reversing move counts
+  against the column of the move it reverses, as a negative amount: a receipt posted and
+  cancelled lowers In rather than adding to Out (as ERPNext leaves cancelled entries out).
+- With `groupBy: "item"` and no warehouse, transfers between warehouses are left out of
+  In and Out (`transfersLeftOut`): they move nothing in or out of the company's stock.
+  Per warehouse they count, out of one and into the other.
+
+`movementSummaryExport`: the same input, plus `labels` and `rtl` as for
+`reconcileExport`. It answers an Excel file, `stock-movement-summary-<from>-<to>.xlsx`,
+with a total row.
+
+In the UI, the **Stock movement summary** block shows it, with those filters; a row opens
+its moves in the stock ledger. **Create inventory pages** adds a page for it.
+
 ## Stock collections
 
 Two read-only collections show the stock. They are database views over the balances

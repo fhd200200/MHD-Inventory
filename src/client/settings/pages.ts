@@ -32,6 +32,12 @@ export const DEFAULT_PAGES = [
     icon: "AuditOutlined",
     block: "StockReconciliationBlockModel",
   },
+  {
+    key: "summary",
+    title: "Stock movement summary",
+    icon: "BarChartOutlined",
+    block: "StockMovementSummaryBlockModel",
+  },
 ] as const;
 
 export type DefaultPageKey = (typeof DEFAULT_PAGES)[number]["key"];

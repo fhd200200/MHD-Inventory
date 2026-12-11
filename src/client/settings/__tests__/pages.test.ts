@@ -9,6 +9,7 @@ function server(saved: Partial<InventoryPages> = {}) {
     balances: null,
     ledger: null,
     reconciliation: null,
+    summary: null,
     pending: {},
     planned: {},
     ...saved,
@@ -30,7 +31,7 @@ function server(saved: Partial<InventoryPages> = {}) {
     // As the plugin's server: a page made with its planned key is found by it.
     getPages: async () => {
       const found = { ...pages };
-      for (const key of ["balances", "ledger", "reconciliation"] as const) {
+      for (const key of ["balances", "ledger", "reconciliation", "summary"] as const) {
         const uid = pages.planned?.[key];
         if (!found[key] && uid && made.has(uid)) found[key] = made.get(uid)?.route ?? null;
       }
@@ -139,7 +140,7 @@ describe("createInventoryPages", () => {
   it("makes the menu and a page for each block, and records them", async () => {
     const { api, requests, pages } = server();
     expect(await createInventoryPages(api, t)).toEqual({
-      created: ["balances", "ledger", "reconciliation"],
+      created: ["balances", "ledger", "reconciliation", "summary"],
       kept: [],
     });
     expect(requests[0]).toEqual({
@@ -180,22 +181,29 @@ describe("createInventoryPages", () => {
     expect(requests.filter((r) => r.url === "flowModels:save").map((r) => r.data.use)).toEqual([
       "StockLedgerBlockModel",
       "StockReconciliationBlockModel",
+      "StockMovementSummaryBlockModel",
     ]);
     expect(pages()).toEqual({
       group: "101",
       balances: "102",
       ledger: "103",
       reconciliation: "104",
+      summary: "105",
       pending: {},
       planned: {},
     });
   });
 
   it("makes only what is missing, in the menu that is there", async () => {
-    const { api, requests, pages } = server({ group: "7", balances: "8", reconciliation: "9" });
+    const { api, requests, pages } = server({
+      group: "7",
+      balances: "8",
+      reconciliation: "9",
+      summary: "10",
+    });
     expect(await createInventoryPages(api, t)).toEqual({
       created: ["ledger"],
-      kept: ["balances", "reconciliation"],
+      kept: ["balances", "reconciliation", "summary"],
     });
     expect(requests.map((r) => r.url)).toEqual(["flowSurfaces:createPage", "flowModels:save"]);
     expect(requests[0]?.data.parentMenuRouteId).toBe("7");
@@ -208,10 +216,11 @@ describe("createInventoryPages", () => {
       balances: "2",
       ledger: "3",
       reconciliation: "4",
+      summary: "5",
     });
     expect(await createInventoryPages(api, t)).toEqual({
       created: [],
-      kept: ["balances", "ledger", "reconciliation"],
+      kept: ["balances", "ledger", "reconciliation", "summary"],
     });
     expect(requests).toEqual([]);
   });
@@ -224,7 +233,11 @@ describe("createInventoryPages", () => {
     );
     await expect(createInventoryPages(broken, t)).rejects.toThrow("offline");
     expect(pages()).toMatchObject({ group: "101", balances: "102", ledger: null });
-    expect((await createInventoryPages(api, t)).created).toEqual(["ledger", "reconciliation"]);
+    expect((await createInventoryPages(api, t)).created).toEqual([
+      "ledger",
+      "reconciliation",
+      "summary",
+    ]);
   });
 
   it("adds the block to a page made before its block was saved, not a second page", async () => {
@@ -238,13 +251,15 @@ describe("createInventoryPages", () => {
     expect(pages()).toMatchObject({ ledger: "103", pending: { ledger: "grid103" } });
     requests.length = 0;
     expect(await createInventoryPages(api, t)).toEqual({
-      created: ["ledger", "reconciliation"],
+      created: ["ledger", "reconciliation", "summary"],
       kept: ["balances"],
     });
     expect(requests.map((r) => [r.url, r.data.parentId ?? r.data.title])).toEqual([
       ["flowModels:save", "grid103"],
       ["flowSurfaces:createPage", "«Stock consistency check»"],
       ["flowModels:save", "grid104"],
+      ["flowSurfaces:createPage", "«Stock movement summary»"],
+      ["flowModels:save", "grid105"],
     ]);
     expect(pages()).toMatchObject({ ledger: "103", pending: {} });
   });
@@ -258,7 +273,7 @@ describe("createInventoryPages", () => {
     const uid = pages().planned?.ledger;
     requests.length = 0;
     expect(await createInventoryPages(api, t)).toEqual({
-      created: ["ledger", "reconciliation"],
+      created: ["ledger", "reconciliation", "summary"],
       kept: ["balances"],
     });
     expect(requests.map((r) => [r.url, r.data.parentId ?? r.data.title])).toEqual([
@@ -266,6 +281,8 @@ describe("createInventoryPages", () => {
       ["flowModels:save", "grid103"],
       ["flowSurfaces:createPage", "«Stock consistency check»"],
       ["flowModels:save", "grid104"],
+      ["flowSurfaces:createPage", "«Stock movement summary»"],
+      ["flowModels:save", "grid105"],
     ]);
     expect(pages()).toMatchObject({ ledger: "103", pending: {}, planned: {} });
   });
@@ -280,7 +297,7 @@ describe("createInventoryPages", () => {
     });
     await createInventoryPages(first, t);
     await expect(second).rejects.toMatchObject({ code: "PAGES_BUSY" });
-    expect(requests.filter((r) => r.url === "flowSurfaces:createPage")).toHaveLength(3);
+    expect(requests.filter((r) => r.url === "flowSurfaces:createPage")).toHaveLength(4);
     expect(holder()).toBeUndefined();
     // A run that fails lets go too, so the next one can start at once.
     const { api: other } = server();
@@ -291,7 +308,7 @@ describe("createInventoryPages", () => {
       ),
     ).rejects.toThrow("offline");
     await expect(createInventoryPages(other, t)).resolves.toMatchObject({
-      created: ["balances", "ledger", "reconciliation"],
+      created: ["balances", "ledger", "reconciliation", "summary"],
     });
   });
 

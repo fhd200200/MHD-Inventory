@@ -49,7 +49,7 @@ export function workbookLabels(t: T): Record<string, string> {
   return Object.fromEntries(WORKBOOK_TEXTS.map((key) => [key, t(key)]));
 }
 
-function download(name: string, file: Blob) {
+export function download(name: string, file: Blob) {
   const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;

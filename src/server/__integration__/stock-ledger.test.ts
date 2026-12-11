@@ -233,6 +233,7 @@ describe("The pages that Create inventory pages made", () => {
       balances: null,
       ledger: null,
       reconciliation: null,
+      summary: null,
       pending: {},
       planned: {},
     });
@@ -242,6 +243,7 @@ describe("The pages that Create inventory pages made", () => {
       balances: "8",
       ledger: "9",
       reconciliation: null,
+      summary: null,
       pending: {},
       planned: {},
     });
@@ -269,6 +271,7 @@ describe("The pages that Create inventory pages made", () => {
       balances: null,
       ledger: null,
       reconciliation: null,
+      summary: null,
       pending: {},
       planned: {},
     });

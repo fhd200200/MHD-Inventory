@@ -27,7 +27,8 @@ import { documentPagePlan } from "./documentPage";
 import { RESOURCE } from "./schema";
 import { addStockFields, stockBalancesBlueprint, syncStockViews } from "./stockViews";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
-import { consistencyWorkbook, workbookTexts } from "./reportXlsx";
+import { consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
+import { MovementSummarizer } from "./movements";
 import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
@@ -48,7 +49,7 @@ import {
 } from "./reconcile";
 
 /** The pages "Create inventory pages" makes: a menu group and the stock pages in it. */
-export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation"] as const;
+export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation", "summary"] as const;
 /** How long a run of "Create inventory pages" holds the pages after each of its calls. */
 export const PAGES_RUN_MS = 2 * 60 * 1000;
 /**
@@ -56,7 +57,7 @@ export const PAGES_RUN_MS = 2 * 60 * 1000;
  * document collection with a profile, as `doc:<collection>`.
  */
 export type PageKey = (typeof PAGE_KEYS)[number] | `doc:${string}`;
-const PAGE_KEY = /^(group|balances|ledger|reconciliation|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$/;
+const PAGE_KEY = /^(group|balances|summary|ledger|reconciliation|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$/;
 const isPageKey = (key: string): key is PageKey => PAGE_KEY.test(key);
 /** The pages recorded: the fixed ones, and each document page saved so far. */
 const pageKeys = (saved: Row): PageKey[] => [
@@ -1148,6 +1149,24 @@ export class InventoryService {
     return {
       fileName: `stock-consistency-check-${report.asOf}.xlsx`,
       content: await consistencyWorkbook(report, texts),
+    };
+  }
+
+  // ---- Stock movement summary ------------------------------------------------
+
+  /** Opening, In, Out and closing stock of a period (see movements.ts). */
+  async movementSummary(values: unknown) {
+    return new MovementSummarizer(this.db, (rows) => this.labels(rows)).run(values);
+  }
+
+  /** The same summary as an Excel workbook, named for its period. */
+  async movementSummaryExport(values: unknown) {
+    const { labels, rtl, ...query } = (values ?? {}) as Record<string, unknown>;
+    const texts = parse(workbookTexts, { labels, rtl });
+    const summary = await this.movementSummary(query);
+    return {
+      fileName: `stock-movement-summary-${summary.fromDate}-${summary.toDate}.xlsx`,
+      content: await movementWorkbook(summary, texts),
     };
   }
 

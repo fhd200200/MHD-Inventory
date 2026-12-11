@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { z } from "zod";
+import type { MovementSummary } from "./movements";
 import type { Reconciliation } from "./reconcile";
 
 /**
@@ -40,7 +41,8 @@ function addSheet(
   book: ExcelJS.Workbook,
   texts: Texts,
   title: string,
-  asOf: string,
+  /** The line under the title: a label (translated) and its value, such as the date. */
+  subtitle: [string, string],
   columns: Array<{ header: string; width: number; format?: string }>,
   rows: unknown[][],
   notes: string[],
@@ -50,7 +52,7 @@ function addSheet(
     views: [{ rightToLeft: texts.rtl, state: "frozen", ySplit: 3 }],
   });
   sheet.addRow([t(title)]).font = { bold: true, size: 13 };
-  sheet.addRow([t("As of"), asOf]);
+  sheet.addRow([t(subtitle[0]), subtitle[1]]);
   const header = sheet.addRow(columns.map((c) => t(c.header)));
   header.font = { bold: true };
   header.eachCell((cell) => {
@@ -70,6 +72,7 @@ function addSheet(
     };
   }
   for (const note of notes) sheet.addRow([t(note)]).font = { italic: true };
+  return sheet;
 }
 
 /**
@@ -91,7 +94,7 @@ export async function consistencyWorkbook(report: Reconciliation, texts: Texts):
     book,
     texts,
     "Stock against its moves",
-    report.asOf,
+    ["As of", report.asOf],
     [
       { header: "Item", width: 28 },
       { header: "Warehouse", width: 22 },
@@ -125,7 +128,7 @@ export async function consistencyWorkbook(report: Reconciliation, texts: Texts):
       book,
       texts,
       "Stock against cost",
-      report.asOf,
+      ["As of", report.asOf],
       [
         { header: "Document collection", width: 24 },
         { header: "Document key", width: 14 },
@@ -156,5 +159,82 @@ export async function consistencyWorkbook(report: Reconciliation, texts: Texts):
       ],
     );
   }
+  return Buffer.from(await book.xlsx.writeBuffer());
+}
+
+const COST = "#,##0.00####";
+
+/**
+ * The stock movement summary as an Excel workbook: one sheet, a row per item and
+ * warehouse (or per item, or per warehouse) and a total row.
+ */
+export async function movementWorkbook(summary: MovementSummary, texts: Texts): Promise<Buffer> {
+  const t = (key: string) => texts.labels[key] ?? key;
+  const book = new ExcelJS.Workbook();
+  book.created = new Date();
+  const withItem = summary.groupBy !== "warehouse";
+  const withWarehouse = summary.groupBy !== "item";
+  const figures = (
+    r: Omit<
+      MovementSummary["items"][number],
+      "item" | "warehouse" | "itemLabel" | "warehouseLabel"
+    >,
+  ) => [
+    num(r.opening.qty),
+    num(r.opening.value),
+    num(r.in.qty),
+    num(r.in.value),
+    num(r.out.qty),
+    num(r.out.value),
+    num(r.closing.qty),
+    num(r.closing.value),
+    r.averageCost === null ? null : num(r.averageCost),
+  ];
+  const rows: unknown[][] = summary.items.map((r) => [
+    ...(withItem ? [r.itemLabel] : []),
+    ...(withWarehouse ? [r.warehouseLabel] : []),
+    ...figures(r),
+  ]);
+  const keyColumns = (withItem ? 1 : 0) + (withWarehouse ? 1 : 0);
+  rows.push([t("Total"), ...Array(keyColumns - 1).fill(null), ...figures(summary.totals)]);
+  const sheet = addSheet(
+    book,
+    texts,
+    "Stock movement summary",
+    ["Period", `${summary.fromDate} – ${summary.toDate}`],
+    [
+      ...(withItem ? [{ header: "Item", width: 28 }] : []),
+      ...(withWarehouse ? [{ header: "Warehouse", width: 22 }] : []),
+      { header: "Opening quantity", width: 14, format: QTY },
+      { header: "Opening value", width: 16, format: MONEY },
+      { header: "In quantity", width: 14, format: QTY },
+      { header: "In value", width: 16, format: MONEY },
+      { header: "Out quantity", width: 14, format: QTY },
+      { header: "Out value", width: 16, format: MONEY },
+      { header: "Closing quantity", width: 14, format: QTY },
+      { header: "Closing value", width: 16, format: MONEY },
+      { header: "Average cost", width: 14, format: COST },
+    ],
+    rows,
+    [
+      ...(summary.truncated ? ["Only the first 2,000 rows are listed; the total covers all."] : []),
+      ...(summary.transfersLeftOut
+        ? ["Transfers between warehouses are left out of In and Out."]
+        : []),
+      ...(summary.transactionType
+        ? [
+            "In and Out hold only the chosen transaction type; opening and closing are the whole stock.",
+          ]
+        : []),
+    ],
+  );
+  const totalRow = sheet.getRow(3 + rows.length);
+  totalRow.font = { bold: true };
+  totalRow.eachCell((cell) => (cell.border = { top: { style: "thin" } }));
+  // The total row is not a data row of the filter.
+  sheet.autoFilter = {
+    from: { row: 3, column: 1 },
+    to: { row: 2 + rows.length, column: keyColumns + 9 },
+  };
   return Buffer.from(await book.xlsx.writeBuffer());
 }

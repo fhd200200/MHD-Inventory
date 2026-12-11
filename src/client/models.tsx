@@ -17,6 +17,7 @@ import { Direction } from "./Direction";
 import { NS } from "./locale";
 import { BalancesTable } from "./stock/BalancesTable";
 import { LedgerTable } from "./stock/LedgerTable";
+import { MovementSummaryReport } from "./stock/MovementSummary";
 import { ReconciliationReport } from "./stock/ReconciliationReport";
 import { StockLedger } from "./stock/StockLedger";
 
@@ -262,6 +263,24 @@ export class StockReconciliationBlockModel extends BlockModel {
   }
 }
 StockReconciliationBlockModel.define({ label: tExpr("Stock consistency check", { ns: NS }) });
+
+function Summary({ api }: { api: InventoryApi }) {
+  const n = useChanged();
+  return <MovementSummaryReport key={n} api={api} />;
+}
+
+/** Block: opening, in, out and closing stock of a period. */
+export class StockMovementSummaryBlockModel extends BlockModel {
+  override renderComponent() {
+    const api = new InventoryApi(this.context.api as unknown as RequestClient);
+    return (
+      <Direction>
+        <Summary api={api} />
+      </Direction>
+    );
+  }
+}
+StockMovementSummaryBlockModel.define({ label: tExpr("Stock movement summary", { ns: NS }) });
 
 // ---- "Available" columns -------------------------------------------------------
 

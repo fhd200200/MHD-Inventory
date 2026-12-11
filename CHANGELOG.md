@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- **Stock movement summary**: the stock at the start of a period, what came in, what went out and the stock at the end, in quantity and value, per item and warehouse, per item or per warehouse (as SAP's MB5B and ERPNext's Stock Balance). A cancellation lowers the column of what it reverses; per item across all warehouses, transfers are left out. A row opens its moves in the stock ledger, and the summary exports to Excel. **Create inventory pages** adds its page ([docs/api.md](docs/api.md#stock-movement-summary)).
 - A user guide in Arabic, with screenshots: install, settings, pages, permissions, daily work, reports and workflows ([docs/guide-ar](docs/guide-ar/README.md)). The browser tests take its screenshots (`e2e/screens.spec.ts`, with `E2E_SCREENSHOTS=1`).
 
 ## [0.1.0-alpha.10] - 2026-12-11

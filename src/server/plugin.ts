@@ -43,6 +43,8 @@ const READ_STOCK = [
   "ledgerFilters",
   "reconcile",
   "reconcileExport",
+  "movementSummary",
+  "movementSummaryExport",
   "available",
 ];
 /** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
@@ -141,6 +143,27 @@ export default class MhdInventoryServer extends Plugin {
         }
         await next();
       };
+    // An action that answers an Excel file.
+    const file =
+      (fn: (actor: Actor, values: unknown) => Promise<{ fileName: string; content: Buffer }>) =>
+      async (ctx: Context, next: Next) => {
+        try {
+          const result = await fn(actorOf(ctx), ctx.action.params.values ?? {});
+          ctx.withoutDataWrapping = true;
+          ctx.set(
+            "Content-Type",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          );
+          ctx.set("Content-Disposition", `attachment; filename="${result.fileName}"`);
+          ctx.body = result.content;
+        } catch (error) {
+          if (error instanceof InventoryError && !rendered) {
+            ctx.throw(error.status, error.message, { code: error.code, details: error.details });
+          }
+          throw error;
+        }
+        await next();
+      };
     const s = this.service;
     this.app.resourceManager.define({
       name: RESOURCE,
@@ -165,24 +188,9 @@ export default class MhdInventoryServer extends Plugin {
         listWarehouseRules: run(() => s.listWarehouseRules()),
         saveWarehouseRule: run((_a, v) => s.saveWarehouseRule(v)),
         reconcile: run((a, v) => s.reconcile(a, v)),
-        reconcileExport: async (ctx: Context, next: Next) => {
-          try {
-            const file = await s.reconcileExport(actorOf(ctx), ctx.action.params.values ?? {});
-            ctx.withoutDataWrapping = true;
-            ctx.set(
-              "Content-Type",
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            );
-            ctx.set("Content-Disposition", `attachment; filename="${file.fileName}"`);
-            ctx.body = file.content;
-          } catch (error) {
-            if (error instanceof InventoryError && !rendered) {
-              ctx.throw(error.status, error.message, { code: error.code, details: error.details });
-            }
-            throw error;
-          }
-          await next();
-        },
+        reconcileExport: file((a, v) => s.reconcileExport(a, v)),
+        movementSummary: run((_a, v) => s.movementSummary(v)),
+        movementSummaryExport: file((_a, v) => s.movementSummaryExport(v)),
         getReconciliation: run(() => s.getReconciliation()),
         saveReconciliation: run((_a, v) => s.saveReconciliation(v)),
         getPages: run(() => s.getPages()),

@@ -26,7 +26,9 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    Or let the plugin make the stock pages: **Settings > MHD Inventory > Pages > Create
    inventory pages** adds an **Inventory** menu with **Stock balances** (a table of the
    Stock balances collection), **Stock ledger**
-   (every move, by item, warehouse, type and dates) and **Stock consistency check**.
+   (every move, by item, warehouse, type and dates), **Stock consistency check** and
+   **Stock movement summary** (opening, in, out and closing stock of a period, per item
+   and warehouse, with an Excel export).
    On the same tab, **Make page** next to a document type makes its page: the list with
    Post and Cancel posting, the add and edit forms with the lines and **Available**, and
    the view with the document's stock moves.

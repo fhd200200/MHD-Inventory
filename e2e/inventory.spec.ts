@@ -1074,16 +1074,16 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   await page.getByRole("tab", { name: "Pages" }).click();
   const tab = page.getByTestId("mhd-inv-stock-pages");
   const create = page.getByRole("button", { name: "Create inventory pages" });
-  await expect(tab.getByText("Not made")).toHaveCount(4);
+  await expect(tab.getByText("Not made")).toHaveCount(5);
   await create.click();
-  await expect(page.getByText("Pages made: 3.", { exact: false })).toBeVisible();
-  await expect(tab.getByText("Made", { exact: true })).toHaveCount(4);
+  await expect(page.getByText("Pages made: 4.", { exact: false })).toBeVisible();
+  await expect(tab.getByText("Made", { exact: true })).toHaveCount(5);
   await expect(create).toBeDisabled();
 
   // Ordinary pages in an "Inventory" menu, each with its block.
   await page.reload();
   await expect(page.getByRole("menuitem", { name: "Inventory" }).first()).toBeVisible();
-  const made = await call<Record<"balances" | "ledger" | "reconciliation", string>>(
+  const made = await call<Record<"balances" | "ledger" | "reconciliation" | "summary", string>>(
     request,
     adminToken,
     "mhdInventory:getPages",
@@ -1111,6 +1111,23 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   await expect(page.getByRole("menuitem", { name: "Stock ledger" }).first()).toBeVisible();
   await open("reconciliation", "Stock consistency check");
   await expect(page.getByTestId("mhd-inv-reconciliation")).toBeVisible();
+  await open("summary", "Stock movement summary");
+  // This month's stock per item and warehouse, with a total row.
+  const summary = page.getByTestId("mhd-inv-movement-summary");
+  await expect(summary.locator(".ant-table-tbody")).toContainText("Rebar 16");
+  await expect(summary.locator(".ant-table-thead")).toContainText("Opening");
+  await expect(summary.locator(".ant-table-summary")).toContainText("Total");
+  await docShot(page, "movement-summary");
+  // A row opens its moves in the stock ledger.
+  await summary.locator(".ant-table-row-expand-icon").first().click();
+  await expect(summary.getByTestId("mhd-inv-stock-ledger")).toBeVisible();
+  const [summaryFile] = await Promise.all([
+    page.waitForEvent("download"),
+    summary.getByRole("button", { name: "Export to Excel" }).click(),
+  ]);
+  expect(summaryFile.suggestedFilename()).toMatch(
+    /^stock-movement-summary-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.xlsx$/,
+  );
   await open("ledger", "Stock ledger");
   const ledger = page.getByTestId("mhd-inv-stock-ledger");
   const rows = ledger.locator(".ant-table-tbody tr.ant-table-row");
