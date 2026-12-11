@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.12] - 2026-12-11
+
 ### Added
 
 - **Physical inventory**: a document on a transaction type with the new `count` action (built-in **CNT**) gives the quantity found of each item; posting compares it with the stock on the books and posts only the difference, a shortage at the moving average and stock found at the average or the line's unit cost, as ERPNext's Stock Reconciliation and Odoo's inventory adjustment. The **Available** column shows the stock on the books and the difference beside each counted line. An installation from before adds the type under Transaction types ([docs/api.md](docs/api.md#physical-inventory)).
