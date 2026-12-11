@@ -977,6 +977,11 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   const columns = lines().getByRole("button", { name: "Fields" }).first();
   for (const c of [/^Item$/, /^Quantity$/, /^Available stock$/]) await addFrom(page, columns, c);
   // The column moves like the others: drag it by its handle in front of "Item".
+  // Opened again, the new column has its full width and its toolbar clear of "Fields".
+  await openPage(page, issuesUrl, "Issues", true);
+  await page.getByRole("button", { name: "Add new" }).first().click();
+  drawer = page.locator(".ant-drawer").last();
+  await expect(lines().locator("thead th", { hasText: "Available" })).toBeVisible();
   const heads = () => lines().locator("thead th");
   const moveColumn = async (from: string, to: string) => {
     const head = heads().filter({ hasText: from }).first();
@@ -1006,6 +1011,9 @@ test("the storekeeper sees the stock available while typing an issue", async ({
       .filter((t) => /Item|Quantity|Available/.test(t));
   await moveColumn("Available", "Item");
   await expect.poll(order).toEqual(["Available", "Item", "Quantity"]);
+  // And back to the end, as the guide's screenshots show it.
+  await moveColumn("Available", "Quantity");
+  await expect.poll(order).toEqual(["Item", "Quantity", "Available"]);
 
   // The storekeeper's view: the column follows the lines and the warehouse as they are typed.
   await openPage(page, issuesUrl, "Issues", false);
