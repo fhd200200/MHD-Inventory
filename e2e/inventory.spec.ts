@@ -1380,6 +1380,7 @@ test("the storekeeper counts the stock and posts the differences", async ({ page
   const form = page.locator(".ant-drawer-open").last();
   await expect(form.getByTestId("mhd-inv-book")).toHaveText(["10", "40"]);
   await expect(form.getByTestId("mhd-inv-difference")).toHaveText(["(-2)", "(+5)"]);
+  await form.getByTestId("mhd-inv-difference").first().scrollIntoViewIfNeeded();
   await docShot(page, "count-form");
   await page.keyboard.press("Escape");
   await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
