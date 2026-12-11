@@ -998,8 +998,8 @@ test("the storekeeper sees the stock available while typing an issue", async ({
     (await heads().allInnerTexts())
       .map((t) => t.trim())
       .filter((t) => /Item|Quantity|Available/.test(t));
-  await moveColumn("Available stock", "Item");
-  await expect.poll(order).toEqual(["Available stock", "Item", "Quantity"]);
+  await moveColumn("Available", "Item");
+  await expect.poll(order).toEqual(["Available", "Item", "Quantity"]);
 
   // The storekeeper's view: the column follows the lines and the warehouse as they are typed.
   await openPage(page, issuesUrl, "Issues", false);
