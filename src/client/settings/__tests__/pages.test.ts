@@ -15,8 +15,12 @@ function server(saved: Partial<InventoryPages> = {}) {
     ...saved,
   };
   const requests: Array<{ url: string; data: Record<string, unknown> }> = [];
+  // What lets a page's header follow its menu entry, apart from the rest.
+  const titles: Array<{ url: string; data: Record<string, unknown> }> = [];
+  const isTitle = (url: string, data: Record<string, unknown>) =>
+    url === "desktopRoutes:get" || data.subKey === "page";
   // The pages made, by their key: route and the grid of their first tab.
-  const made = new Map<string, { route: string; tab: string; grid: string }>();
+  const made = new Map<string, { route: string; tab: string; grid: string; title: string }>();
   let route = 100;
   let holder: string | undefined;
   const strings = (map: Record<string, string | null | undefined>) =>
@@ -53,13 +57,19 @@ function server(saved: Partial<InventoryPages> = {}) {
       return { ...pages };
     },
     request: async (url: string, data: Record<string, unknown>) => {
-      requests.push({ url, data });
+      (isTitle(url, data) ? titles : requests).push({ url, data });
+      if (url === "desktopRoutes:get") {
+        // A page made by an earlier version, still with its title in its settings.
+        const page = [...made.entries()].find(([, p]) => p.route === String(data.filterByTk));
+        return page ? { schemaUid: page[0] } : null;
+      }
       if (url === "flowSurfaces:createMenu") return { routeId: ++route };
       if (url === "flowSurfaces:createPage") {
         const page = {
           route: String(++route),
           tab: String(data.tabSchemaUid),
           grid: `grid${route}`,
+          title: String(data.title),
         };
         made.set(String(data.pageSchemaUid), page);
         return { routeId: route, gridUid: page.grid };
@@ -107,6 +117,19 @@ function server(saved: Partial<InventoryPages> = {}) {
           },
         };
       }
+      if (url === "flowModels:findOne" && data.subKey === "page") {
+        // As NocoBase's page builder leaves it: the title in the page's own settings.
+        const page = made.get(String(data.parentId));
+        const general = { title: page?.title, displayTitle: true };
+        return page
+          ? {
+              uid: `page-${page.route}`,
+              use: "RootPageModel",
+              props: { title: page.title, displayTitle: true },
+              stepParams: { pageSettings: { general } },
+            }
+          : null;
+      }
       if (url === "flowModels:findOne") {
         const page = [...made.values()].find((p) => p.tab === data.parentId);
         return page && data.subKey === "grid" ? { uid: page.grid } : null;
@@ -114,7 +137,7 @@ function server(saved: Partial<InventoryPages> = {}) {
       return url;
     },
   } as unknown as InventoryApi;
-  return { api, requests, pages: () => pages, holder: () => holder };
+  return { api, requests, titles, pages: () => pages, holder: () => holder };
 }
 
 /** The same server, failing the requests `fails` picks. */
@@ -137,6 +160,45 @@ function failing(
 const t = (text: string) => `«${text}»`;
 
 describe("createInventoryPages", () => {
+  it("lets each page's header follow its menu entry, made now or before", async () => {
+    const { api, titles } = server();
+    await createInventoryPages(api, t);
+    const saves = titles.filter((r) => r.url === "flowModels:save");
+    expect(saves).toHaveLength(4);
+    expect(saves[0]?.data).toMatchObject({
+      uid: "page-102",
+      use: "RootPageModel",
+      subKey: "page",
+      subType: "object",
+      props: { displayTitle: true },
+      stepParams: { pageSettings: { general: { displayTitle: true } } },
+    });
+    for (const save of saves) {
+      expect(save.data.props).not.toHaveProperty("title");
+      expect(JSON.stringify(save.data.stepParams)).not.toContain("title");
+    }
+    // Run again: pages made before are put right the same way, once.
+    titles.length = 0;
+    await createInventoryPages(api, t);
+    expect(titles.filter((r) => r.url === "desktopRoutes:get")).toHaveLength(4);
+  });
+
+  it("leaves a page title the administrator chose", async () => {
+    const { api, titles } = server();
+    const own = Object.assign(Object.create(api) as object, {
+      request: async (url: string, data: Record<string, unknown>, method?: "get" | "post") =>
+        url === "flowModels:findOne" && data.subKey === "page"
+          ? {
+              uid: "p",
+              use: "RootPageModel",
+              stepParams: { pageSettings: { general: { title: "Mine" } } },
+            }
+          : api.request(url, data, method),
+    }) as InventoryApi;
+    await createInventoryPages(own, t);
+    expect(titles.filter((r) => r.url === "flowModels:save")).toEqual([]);
+  });
+
   it("makes the menu and a page for each block, and records them", async () => {
     const { api, requests, pages } = server();
     expect(await createInventoryPages(api, t)).toEqual({
