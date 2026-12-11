@@ -17,12 +17,14 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    stock lists), and optionally a closed period.
 3. On a page with a table of those documents, add the record actions **Post to stock**
    and **Cancel posting**. In the record popup, add the block **Stock moves of this
-   document**. On any page, add the block **Stock balances**. In a document's form,
+   document**. For stock on any page, add a table of the **Stock balances** collection
+   (see [Stock collections](#stock-collections)). In a document's form,
    add the column **Available stock** to its lines (a sub-table): it shows the stock of
    each line's item in its warehouse while the lines are typed, after the lines above it,
    red when a line takes more than is left. The same column works in a table of a document's lines.
    Or let the plugin make the stock pages: **Settings > MHD Inventory > Pages > Create
-   inventory pages** adds an **Inventory** menu with **Stock balances**, **Stock ledger**
+   inventory pages** adds an **Inventory** menu with **Stock balances** (a table of the
+   Stock balances collection), **Stock ledger**
    (every move, by item, warehouse, type and dates) and **Stock consistency check**.
    On the same tab, **Make page** next to a document type makes its page: the list with
    Post and Cancel posting, the add and edit forms with the lines and **Available**, and
@@ -32,7 +34,8 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    collection actions, next to Add new and Edit (Users & Permissions > a role >
    Data sources > Configure): as general actions of the role, or per collection under
    Action permissions, each with a data scope (for example, only one warehouse's
-   documents). Reading stock is `pm.mhd-inventory.view`, the settings
+   documents). Reading stock is **View** on the **Stock balances** collection, with its
+   value field (or `pm.mhd-inventory.view`); the settings are
    `pm.mhd-inventory.configure`.
 
 5. For cost control, add a workflow on the **Inventory event** trigger in synchronous
@@ -49,6 +52,31 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    balance that does not match its moves and any document whose stock value does not
    match its cost entries, with an export for Excel. See
    [docs/api.md](docs/api.md#reconciliation).
+
+## Stock collections
+
+The stock is also in two read-only collections, database views over the plugin's
+balances, so it can be used like any other data: in tables, filters, charts, exports,
+and in the relations of the items and warehouses.
+
+- **Stock balances** (`mhd_stock_balances`), like ERPNext's Bin: one row per item,
+  warehouse and dimensions, with the quantity, value, unit cost and last posting date.
+- **Item stock** (`mhd_item_stock`), like Odoo's quantity on hand: one row per item, the
+  totals of all warehouses and the average cost.
+
+Once the items and warehouses collections are set in **Stock settings**, both link to
+them (fields `item` and `warehouse`). **Add stock fields** on the same tab adds the
+reverse links: `stock` (balances) and `stock_on_hand` (item stock) to the items, and
+`stock` to the warehouses, so an item's table can show its stock on hand or filter by it.
+A field of that name made by someone else is left as it is.
+
+Roles read them with the **View** permission given on each of them (Action permissions
+of the role's data sources), data scope and fields included. A View on every collection
+(the role's general actions) does not include them, so stock stays hidden from roles
+that were not given it; `pm.mhd-inventory.view` and the other inventory permissions
+include them. A View on Stock balances that includes the value field also opens the
+plugin's blocks (Stock ledger, Stock consistency check) and the Available column. See
+[docs/api.md](docs/api.md#stock-collections).
 
 A posted document is read-only. To undo it, cancel the posting: reversing moves are
 written at the original cost.

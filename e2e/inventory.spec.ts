@@ -257,6 +257,11 @@ test("an administrator sets up receipts for inventory", async ({ page }) => {
   await choose(panel, page, "Warehouses collection", "Warehouses (e2e_warehouses)");
   await panel.getByRole("button", { name: "Save" }).first().click();
   await expect(page.getByText("Saved.").first()).toBeVisible();
+  // The stock collections, linked from the items and warehouses.
+  await page.getByTestId("mhd-inv-add-stock-fields").click();
+  await expect(page.getByTestId("mhd-inv-stock-fields-result")).toContainText(
+    "Added: e2e_items.stock, e2e_items.stock_on_hand, e2e_warehouses.stock",
+  );
   await docShot(page, "stock-settings");
 });
 
@@ -289,10 +294,27 @@ test("an administrator adds the inventory actions and blocks to pages", async ({
   await page.mouse.click(50, 700);
   await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
 
+  // The stock: an ordinary table of the Stock balances collection.
   stockUrl = await createPage(page, "Stock");
   await page.waitForTimeout(1500);
-  await addFrom(page, page.getByRole("button", { name: "Add block" }).first(), "Stock balances");
-  await expect(page.getByTestId("mhd-inv-balances")).toContainText("No stock yet.");
+  await page.mouse.move(5, 880);
+  await page.getByRole("button", { name: "Add block" }).first().hover();
+  await page.waitForTimeout(1500);
+  await page.locator(".ant-dropdown-menu-submenu-title", { hasText: "Table" }).last().hover();
+  await page.waitForTimeout(1500);
+  await page.getByRole("menuitem", { name: "Stock balances", exact: true }).last().click();
+  await page.mouse.move(5, 880);
+  const stockFields = page.getByRole("button", { name: "Fields" }).first();
+  // The item and warehouse by name, through their links.
+  for (const link of ["Item", "Warehouse"]) {
+    await stockFields.hover();
+    await page.locator(".ant-dropdown-menu-submenu-title", { hasText: link }).last().hover();
+    await page.waitForTimeout(800);
+    await page.getByRole("menuitem", { name: "Name" }).last().click();
+    await page.mouse.move(5, 880);
+    await page.waitForTimeout(800);
+  }
+  for (const f of ["Quantity", "Value"]) await addFrom(page, stockFields, f);
 
   await page.goto(receiptsUrl);
   await expect(row(page, "RCV-1").getByRole("button", { name: "Post", exact: true })).toBeVisible();
@@ -326,10 +348,11 @@ test("the storekeeper posts a receipt and sees the stock", async ({ browser }) =
   await docShot(page, "document-moves");
 
   await page.goto(stockUrl);
-  const balances = page.getByTestId("mhd-inv-balances");
+  const balances = page.locator(".ant-table-tbody").first();
   await expect(balances).toContainText("Rebar 16");
-  await expect(balances).toContainText("250.00");
-  await expect(balances).toContainText("140.00");
+  await expect(balances).toContainText("Main store");
+  await expect(balances).toContainText("250");
+  await expect(balances).toContainText("140");
   await docShot(page, "balances");
   await close();
 });
@@ -360,7 +383,11 @@ test("the storekeeper cancels the posting, in Arabic", async ({ browser }) => {
   await expect(row(page, "RCV-1").getByRole("button", { name: "إلغاء الترحيل" })).toHaveCount(0);
 
   await page.goto(stockUrl);
-  await expect(page.getByTestId("mhd-inv-balances")).toContainText("لا يوجد مخزون بعد.");
+  // The stock is back to zero.
+  const stock = page.locator(".ant-table-tbody").first();
+  await expect(stock).toContainText("Rebar 16");
+  await expect(stock).not.toContainText("10.0000");
+  await expect(stock).not.toContainText("40.0000");
   await close();
 });
 
@@ -1071,7 +1098,16 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
     await page.goto(`/admin/${route.schemaUid}`);
   };
   await open("balances", "Stock balances");
-  await expect(page.getByTestId("mhd-inv-balances")).toBeVisible();
+  // A table of the Stock balances collection, without the empty balances.
+  const stock = page.locator(".ant-table-tbody").first();
+  await expect(stock).toContainText("Rebar 16");
+  await expect(stock).toContainText("Site store");
+  await expect(page.locator(".ant-table-thead")).toContainText("Average cost");
+  // Read-only: nothing to add, edit or delete.
+  await expect(page.getByRole("button", { name: "Add new" })).toHaveCount(0);
+  await expect(stock.getByText("Edit", { exact: true })).toHaveCount(0);
+  await expect(stock.getByText("Delete", { exact: true })).toHaveCount(0);
+  await docShot(page, "balances-page");
   await expect(page.getByRole("menuitem", { name: "Stock ledger" }).first()).toBeVisible();
   await open("reconciliation", "Stock consistency check");
   await expect(page.getByTestId("mhd-inv-reconciliation")).toBeVisible();

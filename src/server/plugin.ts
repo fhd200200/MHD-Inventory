@@ -6,6 +6,7 @@ import { DocumentGuards } from "./guards";
 import { Ledger } from "./ledger";
 import { BUILT_IN_TYPES, COLLECTIONS, INTERNAL_PREFIX, RESOURCE } from "./schema";
 import { InventoryService, loadRules } from "./service";
+import { ITEM_STOCK, mayViewStock, STOCK_BALANCES, syncStockViews } from "./stockViews";
 
 type GuardFn = (error: unknown) => boolean;
 type RenderFn = (error: unknown, ctx: Context) => void;
@@ -31,6 +32,8 @@ const CONFIGURE_ACTIONS = [
   "savePages",
   "documentPagePlan",
   "rewriteValues",
+  "addStockFields",
+  "stockPagePlan",
 ];
 
 /** Reading stock: granted by `pm.mhd-inventory.view` and the other inventory permissions. */
@@ -58,6 +61,16 @@ export default class MhdInventoryServer extends Plugin {
 
   override async beforeLoad() {
     for (const options of COLLECTIONS) this.db.collection(options);
+    // The stock collections are left out of a role's general actions: a role reads stock
+    // only when given View on them one by one (or the plugin's permissions), as before
+    // they existed, not through a View on every collection. The ACL plugin adds every
+    // collection to the general actions as it is defined; this runs after it.
+    const keepOut = (collection: { name: string }) => {
+      if (collection.name !== STOCK_BALANCES && collection.name !== ITEM_STOCK) return;
+      if (this.app.acl.getStrategyResources()) this.app.acl.removeStrategyResource(collection.name);
+    };
+    this.db.on("afterDefineCollection", keepOut);
+    this.db.on("afterUpdateCollection", keepOut);
   }
 
   override async load() {
@@ -77,6 +90,14 @@ export default class MhdInventoryServer extends Plugin {
       registerWorkflow(workflow as Parameters<typeof registerWorkflow>[0], this.service);
     }
     this.app.on("afterStart", () => this.guards.start());
+    // The stock collections (database views): made, or brought up to date, at each start.
+    this.app.on("afterStart", async () => {
+      try {
+        await syncStockViews(this.db, await this.service.getSettings());
+      } catch (error) {
+        this.log.error("Could not make the stock collections", { error });
+      }
+    });
     this.app.on("beforeStop", () => this.guards.stop());
 
     // The plugin's collections are written only by the plugin: generic writes are
@@ -168,11 +189,17 @@ export default class MhdInventoryServer extends Plugin {
         savePages: run((_a, v) => s.savePages(v)),
         documentPagePlan: run((_a, v) => s.documentPagePlan(v)),
         rewriteValues: run((a, v) => s.rewriteValues(a, v)),
+        addStockFields: run(() => s.addStockFields()),
+        stockPagePlan: run((_a, v) => s.stockPagePlan(v)),
       },
     });
 
     // Each action is allowed only to roles with the matching permission (root has all).
-    const actions = (names: string[]) => names.map((n) => `${RESOURCE}:${n}`);
+    // Reading stock includes the stock collections.
+    const actions = (names: string[]) => [
+      ...names.map((n) => `${RESOURCE}:${n}`),
+      ...[STOCK_BALANCES, ITEM_STOCK].flatMap((c) => [`${c}:list`, `${c}:get`]),
+    ];
     this.app.acl.registerSnippet({
       name: `${SNIPPET}.configure`,
       actions: actions([...CONFIGURE_ACTIONS, ...READ_STOCK]),
@@ -186,6 +213,15 @@ export default class MhdInventoryServer extends Plugin {
       actions: actions(["cancel", "preview", ...READ_STOCK]),
     });
     this.app.acl.registerSnippet({ name: `${SNIPPET}.view`, actions: actions(READ_STOCK) });
+    // Reading stock is also allowed by the View permission of the Stock balances
+    // collection, set in the role screen with the other collection permissions. The
+    // plugin's blocks show values, so a View limited to fields without `value` is not
+    // enough.
+    this.app.acl.allow(
+      RESOURCE,
+      READ_STOCK.filter((a) => a !== "available"),
+      (ctx: Context) => mayViewStock(ctx.can?.({ resource: STOCK_BALANCES, action: "view" })),
+    );
     // Post and Cancel per collection, in Data sources permissions next to Add new and Edit
     // (like Submit and Cancel per document type in ERPNext); a data scope limits them.
     this.app.acl.setAvailableAction(DOCUMENT_ACTIONS.post, {

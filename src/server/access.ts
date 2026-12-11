@@ -2,6 +2,7 @@ import { createUserProvider, parseJsonTemplate, type ACL } from "@nocobase/acl";
 import type { Context } from "@nocobase/actions";
 import type { Database, Filter, Transaction } from "@nocobase/database";
 import { InventoryError } from "./engine";
+import { mayViewStock, STOCK_BALANCES } from "./stockViews";
 
 /** The signed-in user calling an action. */
 export interface Actor {
@@ -125,7 +126,8 @@ export async function requireDocumentAction(
 
 /**
  * Throws unless the actor may read the stock of this collection's document lines: by
- * the permission to read stock, or by Post to stock on the collection. A saved document
+ * the permission to read stock (or View on the Stock balances collection), or by Post
+ * to stock on the collection. A saved document
  * (`key`) must be in that permission's data scope; a form's values cannot be checked
  * against a scope, so with a scoped permission only saved documents can be read.
  */
@@ -137,7 +139,9 @@ export async function requireLineStock(
   resource: string,
   transaction: Transaction,
 ): Promise<void> {
-  if (actor.ctx.can({ roles: actor.roleNames, resource, action: "available" })) return;
+  const can = (r: string, action: string) =>
+    actor.ctx.can({ roles: actor.roleNames, resource: r, action });
+  if (can(resource, "available") || mayViewStock(can(STOCK_BALANCES, "view"))) return;
   if (key !== undefined) {
     return requireDocumentAction(actor, db, collectionName, key, "post", resource, transaction);
   }

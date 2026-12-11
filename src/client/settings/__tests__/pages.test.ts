@@ -23,6 +23,10 @@ function server(saved: Partial<InventoryPages> = {}) {
       Object.entries(map).filter((e): e is [string, string] => typeof e[1] === "string"),
     );
   const api = {
+    // As the plugin's server: the Stock balances page's blueprint.
+    stockPagePlan: async (pageSchemaUid: string) => ({
+      blueprint: { mode: "replace", target: { pageSchemaUid } },
+    }),
     // As the plugin's server: a page made with its planned key is found by it.
     getPages: async () => {
       const found = { ...pages };
@@ -58,6 +62,49 @@ function server(saved: Partial<InventoryPages> = {}) {
         };
         made.set(String(data.pageSchemaUid), page);
         return { routeId: route, gridUid: page.grid };
+      }
+      if (url === "flowSurfaces:get") {
+        // The page builder's table, with the actions it adds to every table.
+        const action = (uid: string, use: string) => ({ uid, use });
+        return {
+          tree: {
+            uid: data.uid,
+            use: "RootPageTabModel",
+            subModels: {
+              grid: {
+                uid: "g",
+                subModels: {
+                  items: [
+                    {
+                      uid: "table",
+                      use: "TableBlockModel",
+                      subModels: {
+                        actions: [
+                          action("filter", "FilterActionModel"),
+                          action("add", "AddNewActionModel"),
+                          action("bulk", "BulkDeleteActionModel"),
+                        ],
+                        columns: [
+                          {
+                            uid: "col",
+                            use: "TableActionsColumnModel",
+                            subModels: {
+                              actions: [
+                                action("edit", "EditActionModel"),
+                                action("view", "ViewActionModel"),
+                                action("del", "DeleteActionModel"),
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
       }
       if (url === "flowModels:findOne") {
         const page = [...made.values()].find((p) => p.tab === data.parentId);
@@ -109,15 +156,28 @@ describe("createInventoryPages", () => {
         tabSchemaUid: expect.stringMatching(/^[a-z0-9]{11}-tab$/),
       },
     });
-    expect(requests[2]?.data).toMatchObject({
-      uid: "grid102-mhdinv",
-      use: "StockBalancesBlockModel",
-      parentId: "grid102",
+    // The balances: a table of the Stock balances collection, without the actions
+    // that write.
+    const pageUid = requests[1]?.data.pageSchemaUid;
+    expect(requests.slice(2, 8)).toEqual([
+      {
+        url: "flowSurfaces:applyBlueprint",
+        data: { mode: "replace", target: { pageSchemaUid: pageUid } },
+      },
+      { url: "flowSurfaces:get", data: { uid: `${String(pageUid)}-tab` } },
+      ...["add", "bulk", "edit", "del"].map((uid) => ({
+        url: "flowSurfaces:removeNode",
+        data: { target: { uid } },
+      })),
+    ]);
+    expect(requests[9]?.data).toMatchObject({
+      uid: "grid103-mhdinv",
+      use: "StockLedgerBlockModel",
+      parentId: "grid103",
       subKey: "items",
       subType: "array",
     });
     expect(requests.filter((r) => r.url === "flowModels:save").map((r) => r.data.use)).toEqual([
-      "StockBalancesBlockModel",
       "StockLedgerBlockModel",
       "StockReconciliationBlockModel",
     ]);

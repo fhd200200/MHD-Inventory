@@ -1,6 +1,18 @@
 import type { InventoryApi, InventoryPages, PageName, PagesChange } from "../api";
+import { findAll, type FlowNode } from "./documentPages";
 
-/** The stock pages "Create inventory pages" makes, each with one block of this plugin. */
+/** Actions that write, which a table of a read-only collection must not offer. */
+const WRITE_ACTIONS = new Set([
+  "AddNewActionModel",
+  "EditActionModel",
+  "DeleteActionModel",
+  "BulkDeleteActionModel",
+]);
+
+/**
+ * The stock pages "Create inventory pages" makes: the balances as a table of the Stock
+ * balances collection, the others each with one block of this plugin.
+ */
 export const DEFAULT_PAGES = [
   {
     key: "balances",
@@ -67,8 +79,23 @@ export async function createInventoryPages(
       key: page.key,
       title: t(page.title),
       icon: page.icon,
-      // The block, saved as the UI editor saves a block added to the page.
-      fill: async ({ grid }) => {
+      fill: async ({ grid, page: pageUid }) => {
+        // The balances: an ordinary table of the Stock balances collection.
+        if (page.key === "balances" && pageUid) {
+          const { blueprint } = await api.stockPagePlan(pageUid);
+          await api.request("flowSurfaces:applyBlueprint", blueprint);
+          // The page builder adds the actions that write; the collection is read-only.
+          const { tree } = await api.request<{ tree: FlowNode }>(
+            "flowSurfaces:get",
+            { uid: tabUid(pageUid) },
+            "get",
+          );
+          for (const node of findAll(tree, (n) => WRITE_ACTIONS.has(n.use))) {
+            await api.request("flowSurfaces:removeNode", { target: { uid: node.uid } });
+          }
+          return;
+        }
+        // The block, saved as the UI editor saves a block added to the page.
         await api.request("flowModels:save", {
           uid: blockUid(grid),
           use: page.block,

@@ -414,6 +414,12 @@ export class InventoryApi {
   documentPagePlan = (collection: string, pageSchemaUid: string) =>
     this.call<DocumentPagePlan>("documentPagePlan", { collection, pageSchemaUid });
   rewriteValues = (input: RewriteInput) => this.call<RewriteResult>("rewriteValues", input);
+  /** The Stock balances page, as a NocoBase page blueprint. */
+  stockPagePlan = (pageSchemaUid: string) =>
+    this.call<{ blueprint: unknown }>("stockPagePlan", { pageSchemaUid });
+  /** Adds the Stock and On hand fields to the item and warehouse collections. */
+  addStockFields = () =>
+    this.call<{ added: string[]; kept: string[]; conflicts: string[] }>("addStockFields");
 
   /** Any other NocoBase action, such as the menu and page builder (`flowSurfaces`). */
   async request<T>(url: string, data: unknown, method: "get" | "post" = "post"): Promise<T> {
