@@ -1581,11 +1581,9 @@ test("the storekeeper fills a count with the warehouse's items", async ({ page, 
   await login(page, ADMIN.account, ADMIN.password);
   await page.goto(`/admin/${route.schemaUid}`);
 
-  // A page made before: the button is added from the form's Actions, as any other.
-  await toggleEditor(page);
+  // A page made before the profile had sources: its forms have the button, shown now.
   await page.getByRole("button", { name: "Add new" }).first().click();
   const form = page.locator(".ant-drawer-open").last();
-  await addFrom(page, form.getByRole("button", { name: "Actions" }).last(), /^Get items from$/);
 
   await form
     .locator(".ant-form-item", { hasText: "Warehouse" })
