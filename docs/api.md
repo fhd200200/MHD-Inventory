@@ -404,6 +404,10 @@ The **Available stock** column shows the stock on the books and the difference b
 each line before posting, and **Preview** lists the moves. The differences appear in the
 stock ledger and the movement summary (a shortage in Out, stock found in In).
 
+To count from a sheet, export the warehouse's rows of `mhd_stock_balances` (the Stock
+balances page, filtered by warehouse), write the counted quantities, and bring the
+lines in with the Import button of the count's lines, as for opening balances.
+
 ## Reconciliation
 
 Shown in the UI as the **Stock consistency check** block and the **Consistency check**
