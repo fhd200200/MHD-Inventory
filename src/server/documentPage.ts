@@ -103,7 +103,7 @@ function linkedCollections(db: Database, collection: string, fields: string[]) {
  * supplier...) and of those they link to in turn. NocoBase builds these popups itself and
  * refuses the page when one would show more than ten fields without groups.
  */
-async function linkedFieldGroups(db: Database, collection: string, header: string[]) {
+export async function linkedFieldGroups(db: Database, collection: string, header: string[]) {
   const views = new Map<string, string[]>();
   const first = [...new Set(linkedCollections(db, collection, header))];
   for (const linked of first) views.set(linked, await viewFields(db, linked));

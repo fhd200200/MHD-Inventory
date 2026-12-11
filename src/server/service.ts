@@ -1504,7 +1504,7 @@ export class InventoryService {
       warehousesCollection?: string | null;
     };
     await syncStockViews(this.db, settings);
-    return { blueprint: stockBalancesBlueprint(this.db, settings, pageSchemaUid) };
+    return { blueprint: await stockBalancesBlueprint(this.db, settings, pageSchemaUid) };
   }
 
   /** Adds the stock fields to the item and warehouse collections of the settings. */

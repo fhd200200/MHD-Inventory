@@ -1,4 +1,5 @@
 import type { Database, Model, Transaction } from "@nocobase/database";
+import { linkedFieldGroups } from "./documentPage";
 
 /**
  * Stock balances as ordinary, read-only collections, so they can be linked to items and
@@ -321,16 +322,25 @@ export async function addStockFields(
  * balances, with NocoBase's filter, refresh and export. Linked to the items and
  * warehouses when the settings name them, else showing their keys.
  */
-export function stockBalancesBlueprint(db: Database, targets: StockTargets, pageSchemaUid: string) {
+export async function stockBalancesBlueprint(
+  db: Database,
+  targets: StockTargets,
+  pageSchemaUid: string,
+) {
   const balances = db.getCollection(STOCK_BALANCES);
   const items = keyOf(db, targets.itemsCollection);
   const warehouses = keyOf(db, targets.warehousesCollection);
   const has = (name: string) => !!balances?.getField(name);
+  // The item and warehouse open in a popup NocoBase builds itself, which needs field
+  // groups when the collection has more than ten fields, as on a document's page.
+  const links = ["item", "warehouse"].filter(has);
+  const { linked } = await linkedFieldGroups(db, STOCK_BALANCES, links);
   return {
     version: "1",
     mode: "replace",
     target: { pageSchemaUid },
     assets: {},
+    ...(Object.keys(linked).length > 0 && { defaults: { collections: linked } }),
     tabs: [
       {
         key: "main",

@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.10] - 2026-12-11
+
+### Fixed
+
+- **Create inventory pages** failed to make the Stock balances page when the items or warehouses collection has more than ten fields, as on most real sites: NocoBase's page builder refused the popup of the linked item without field groups. The page now gives them, as the document pages already did.
+
 ## [0.1.0-alpha.9] - 2026-12-11
 
 ### Added

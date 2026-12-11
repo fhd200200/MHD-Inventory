@@ -188,6 +188,44 @@ describe("stock collections", () => {
     expect((await list(root, ITEM_STOCK)).data).toHaveLength(2);
   });
 
+  it("make the Stock balances page, with field groups for items with many fields", async () => {
+    const plan = async () =>
+      (
+        (await call(root, "stockPagePlan", { pageSchemaUid: "stockpage01" })).body as {
+          data: { blueprint: Record<string, unknown> };
+        }
+      ).data.blueprint;
+    expect(await plan()).not.toHaveProperty("defaults");
+    // An items collection with more than ten fields, as on a real site.
+    const fields = app.db.getRepository("collections.fields", "items");
+    for (let i = 1; i <= 11; i++) {
+      await fields.create({
+        values: {
+          name: `spec${i}`,
+          type: "string",
+          interface: "input",
+          uiSchema: { title: `Spec ${i}` },
+        },
+        context: {},
+      });
+    }
+    const blueprint = await plan();
+    expect(blueprint).toMatchObject({
+      target: { pageSchemaUid: "stockpage01" },
+      defaults: { collections: { items: { fieldGroups: [{ key: "details" }] } } },
+    });
+    const groups = (
+      blueprint.defaults as {
+        collections: Record<string, { fieldGroups: Array<{ fields: string[] }> }>;
+      }
+    ).collections;
+    expect(groups.items?.fieldGroups[0]?.fields).toEqual(
+      expect.arrayContaining(["spec1", "spec11"]),
+    );
+    expect(groups).not.toHaveProperty("warehouses");
+    expect((await call(viewer, "stockPagePlan", { pageSchemaUid: "x" })).status).toBe(403);
+  });
+
   it("follow the roles' collection permissions, fields included", async () => {
     const seen = await list(viewer, STOCK_BALANCES, { sort: ["id"] });
     expect(seen.status).toBe(200);
