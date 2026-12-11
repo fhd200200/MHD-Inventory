@@ -118,6 +118,39 @@ export async function createInventoryPages(
   );
 }
 
+type Settings = Record<string, unknown>;
+
+/**
+ * Lets a page's header follow its menu entry: NocoBase's page builder also saves the
+ * title in the page's own settings ("Page title"), which then stays when the menu entry
+ * is renamed. A page title that is not the one it was made with is the administrator's,
+ * and stays.
+ */
+export async function followMenuTitle(api: InventoryApi, pageUid: string, madeWith: string) {
+  const page = await api.request<FlowNode | null>(
+    "flowModels:findOne",
+    { parentId: pageUid, subKey: "page" },
+    "get",
+  );
+  const pageSettings = (page?.stepParams?.pageSettings ?? {}) as Settings;
+  const general = (pageSettings.general ?? {}) as Settings;
+  if (!page || general.title !== madeWith) return;
+  const without = (o: Settings) =>
+    Object.fromEntries(Object.entries(o).filter(([k]) => k !== "title"));
+  const settings = without(general);
+  const props = without((page as FlowNode & { props?: Settings }).props ?? {});
+  await api.request("flowModels:save", {
+    uid: page.uid,
+    use: page.use,
+    parentId: pageUid,
+    subKey: "page",
+    subType: "object",
+    sortIndex: page.sortIndex ?? 1,
+    props,
+    stepParams: { ...page.stepParams, pageSettings: { ...pageSettings, general: settings } },
+  });
+}
+
 /**
  * Makes the given pages in the inventory menu, one run at a time: a second administrator
  * pressing a button meanwhile is refused (PAGES_BUSY).
@@ -172,6 +205,14 @@ async function makeEach<K extends PageName>(
       grid = found?.uid;
     }
     if (route && !grid) {
+      // Made by an earlier version, which left the title in the page's settings.
+      const made = await api
+        .request<{ schemaUid?: string } | null>("desktopRoutes:get", { filterByTk: route }, "get")
+        .catch(() => null);
+      // The header is a nicety: a failure here does not stop the run.
+      if (made?.schemaUid) {
+        await followMenuTitle(api, made.schemaUid, page.title).catch(() => undefined);
+      }
       kept.push(page.key);
       continue;
     }
@@ -193,6 +234,8 @@ async function makeEach<K extends PageName>(
       await save({ ...at(route), pending: at(grid) });
     }
     await page.fill({ grid, page: planned });
+    // After the fill: a page blueprint saves the page title again.
+    if (planned) await followMenuTitle(api, planned, page.title).catch(() => undefined);
     await save({ ...at(route), pending: at(null), planned: at(null) });
     created.push(page.key);
   }

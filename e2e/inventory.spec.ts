@@ -1151,6 +1151,15 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
     await page.goto(`/admin/${route.schemaUid}`);
   };
   await open("balances", "Stock balances");
+  // The header follows the menu entry: renamed there, it shows the new name.
+  const rename = (title: string) =>
+    call(request, adminToken, `desktopRoutes:update?filterByTk=${made.balances}`, { title });
+  await rename("Stock on hand");
+  await page.reload();
+  await expect(page.locator(".ant-page-header-heading-title")).toHaveText("Stock on hand");
+  await rename("Stock balances");
+  await page.reload();
+  await expect(page.locator(".ant-page-header-heading-title")).toHaveText("Stock balances");
   // A table of the Stock balances collection, without the empty balances.
   const stock = page.locator(".ant-table-tbody").first();
   await expect(stock).toContainText("Rebar 16");
