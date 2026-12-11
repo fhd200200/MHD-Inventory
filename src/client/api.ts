@@ -156,6 +156,8 @@ export interface DocumentPagePlan {
   statusField: string;
   statuses: { draft: string; posted: string; cancelled: string };
   linesField: string | null;
+  /** Whether the forms get the "Get items from" button. */
+  getItems?: boolean;
   /** Formula fields with a number result, as `collection:fieldPath`. */
   numberFormulas: string[];
   blueprint: Record<string, unknown>;

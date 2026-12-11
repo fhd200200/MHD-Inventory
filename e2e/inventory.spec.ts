@@ -1400,3 +1400,195 @@ test("the storekeeper counts the stock and posts the differences", async ({ page
   expect(Number(of("Cement")?.quantity)).toBe(45);
   expect(Number(of("Cement")?.value)).toBe(157.5);
 });
+
+test("the storekeeper gets a receipt's items from a purchase order", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  const lines = async (owner: string, target: string, foreignKey: string) =>
+    admin(`collections/${owner}/fields:create`, {
+      name: "lines",
+      type: "hasMany",
+      target,
+      foreignKey,
+      interface: "o2m",
+      uiSchema: { title: "Lines", "x-component": "AssociationField" },
+    });
+  await admin("collections:create", {
+    name: "e2e_orders",
+    title: "Purchase orders",
+    titleField: "code",
+    fields: [
+      { name: "code", type: "string", interface: "input", uiSchema: ui("Code") },
+      { name: "status", type: "string", interface: "input", uiSchema: ui("Status") },
+    ],
+  });
+  await admin("collections:create", {
+    name: "e2e_order_lines",
+    title: "Order lines",
+    fields: [
+      m2o("item", "Item", "e2e_items"),
+      m2o("order", "Order", "e2e_orders"),
+      decimal("quantity", "Quantity", 4),
+      decimal("price", "Price", 6),
+    ],
+  });
+  await lines("e2e_orders", "e2e_order_lines", "order_id");
+  await admin("collections:create", {
+    name: "e2e_grns",
+    title: "Goods receipts from orders",
+    titleField: "code",
+    fields: [
+      { name: "code", type: "string", interface: "input", uiSchema: ui("Code") },
+      {
+        name: "status",
+        type: "string",
+        interface: "select",
+        defaultValue: "draft",
+        uiSchema: {
+          title: "Status",
+          type: "string",
+          "x-component": "Select",
+          enum: [
+            { value: "draft", label: "Draft" },
+            { value: "posted", label: "Posted" },
+            { value: "cancelled", label: "Cancelled" },
+          ],
+        },
+      },
+      m2o("warehouse", "Warehouse", "e2e_warehouses"),
+      m2o("order", "Purchase order", "e2e_orders"),
+    ],
+  });
+  await admin("collections:create", {
+    name: "e2e_grn_lines",
+    title: "Receipt lines",
+    fields: [
+      m2o("item", "Item", "e2e_items"),
+      m2o("grn", "Receipt", "e2e_grns"),
+      m2o("order_line", "Order line", "e2e_order_lines"),
+      decimal("quantity", "Quantity", 4),
+      decimal("unit_cost", "Unit cost", 6),
+    ],
+  });
+  await lines("e2e_grns", "e2e_grn_lines", "grn_id");
+  await admin("mhdInventory:saveProfile", {
+    collectionName: "e2e_grns",
+    title: "Goods receipts from orders",
+    transactionType: "RCV-PO",
+    config: {
+      linesField: "lines",
+      statusField: "status",
+      statuses: { draft: "draft", posted: "posted", cancelled: "cancelled" },
+      line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+      getItemsFrom: [
+        {
+          from: "document",
+          title: "Purchase order",
+          collection: "e2e_orders",
+          linesField: "lines",
+          condition: { status: "approved" },
+          link: "order",
+          lineLink: "order_line",
+          qty: "quantity",
+          fields: { item: "item", unit_cost: "price" },
+        },
+      ],
+    },
+  });
+  const items = await admin<Array<{ id: number; name: string }>>("e2e_items:list");
+  const id = (name: string) => items.find((i) => i.name === name)?.id ?? 0;
+  const po = await admin<{ id: number }>("e2e_orders:create", {
+    code: "PO-7",
+    status: "approved",
+    lines: [
+      { item: id("Rebar 16"), quantity: 100, price: 20 },
+      { item: id("Cement"), quantity: 30, price: 4 },
+    ],
+  });
+
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Pages" }).click();
+  const grns = page.getByTestId("mhd-inv-document-page-e2e_grns");
+  await grns.getByRole("button", { name: "Make page" }).click();
+  await expect(grns).toContainText("Made");
+  const pages = await admin<Record<string, string>>("mhdInventory:getPages");
+  const route = await admin<{ schemaUid: string }>(
+    `desktopRoutes:get?filterByTk=${pages["doc:e2e_grns"]}`,
+  );
+  await page.goto(`/admin/${route.schemaUid}`);
+
+  // The form has the button: the lines come from what is left of the order.
+  await page.getByRole("button", { name: "Add new" }).first().click();
+  const form = page.locator(".ant-drawer-open").last();
+  await form.getByRole("button", { name: "Get items from" }).click();
+  const dialog = page.getByTestId("mhd-inv-get-items-dialog");
+  await dialog.getByTestId("mhd-inv-get-items-document").click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "PO-7" })
+    .click();
+  await docShot(page, "get-items-dialog");
+  await dialog.getByTestId("mhd-inv-get-items-confirm").click();
+  await expect(dialog).toHaveCount(0);
+  const linesTable = form.locator(".ant-form-item", { hasText: "Lines" }).first();
+  await expect(linesTable.locator("tbody tr")).toHaveCount(2);
+  await expect(linesTable).toContainText("Rebar 16");
+  await expect(linesTable).toContainText("Cement");
+  await expect(form.locator(".ant-form-item", { hasText: "Purchase order" }).first()).toContainText(
+    "PO-7",
+  );
+  await docShot(page, "get-items-filled");
+  await form.getByLabel("Code", { exact: true }).fill("GRN-7");
+  await choose(form, page, "Warehouse", "Main store");
+  await form.getByRole("button", { name: "Submit" }).click();
+  await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
+
+  const saved = await admin<
+    Array<{ order_id: number; lines: Array<{ quantity: string; order_line_id: number }> }>
+  >(`e2e_grns:list?appends=lines&filter=${encodeURIComponent(JSON.stringify({ code: "GRN-7" }))}`);
+  expect(saved[0]?.order_id).toBe(po.id);
+  expect(saved[0]?.lines.map((l) => [Number(l.quantity), !!l.order_line_id])).toEqual([
+    [100, true],
+    [30, true],
+  ]);
+});
+
+test("the storekeeper fills a count with the warehouse's items", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  await admin("mhdInventory:saveProfile", {
+    collectionName: "e2e_counts",
+    title: "Stock counts",
+    transactionType: "CNT",
+    config: {
+      linesField: "lines",
+      statusField: "status",
+      statuses: { draft: "draft", posted: "posted", cancelled: "cancelled" },
+      postingDateField: "doc_date",
+      line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+      getItemsFrom: [{ from: "stock" }],
+    },
+  });
+  const pages = await admin<Record<string, string>>("mhdInventory:getPages");
+  const route = await admin<{ schemaUid: string }>(
+    `desktopRoutes:get?filterByTk=${pages["doc:e2e_counts"]}`,
+  );
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto(`/admin/${route.schemaUid}`);
+
+  // A page made before: the button is added from the form's Actions, as any other.
+  await toggleEditor(page);
+  await page.getByRole("button", { name: "Add new" }).first().click();
+  const form = page.locator(".ant-drawer-open").last();
+  await addFrom(page, form.getByRole("button", { name: "Actions" }).last(), /^Get items from$/);
+  await toggleEditor(page);
+
+  await choose(form, page, "Warehouse", "Count yard");
+  await form.getByRole("button", { name: "Get items from" }).click();
+  const dialog = page.getByTestId("mhd-inv-get-items-dialog");
+  await expect(dialog).toContainText("the quantity left empty");
+  await dialog.getByTestId("mhd-inv-get-items-confirm").click();
+  // By name, with the stock on the books beside the empty counted quantity.
+  await expect(form.getByTestId("mhd-inv-available")).toHaveText(["45", "8"]);
+  const linesTable = form.locator(".ant-form-item", { hasText: "Lines" }).first();
+  await expect(linesTable.locator("tbody tr").first()).toContainText("Cement");
+  await docShot(page, "count-get-items");
+});

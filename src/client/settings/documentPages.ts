@@ -42,7 +42,8 @@ class PageShapeError extends Error {
  * Fills the page of a document collection: NocoBase's page builder lays out the list,
  * forms and view the server plans (`documentPagePlan`), then this plugin's parts are
  * added where an administrator would add them in the UI editor: Post and Cancel on each
- * document, the stock available in the lines of both forms, and the stock moves of the
+ * document, the stock available in the lines of both forms (and Get items from, where the
+ * profile has sources), and the stock moves of the
  * document in its view. Edit and Delete are hidden once a document is posted or
  * cancelled, and the list loses Bulk delete. Every step can run again: the layout is
  * replaced, and the parts have keys fixed by where they go.
@@ -103,6 +104,19 @@ export async function fillDocumentPage(api: InventoryApi, collection: string, pa
         subKey: "columns",
         props: { title: "Available", width: 120 },
         sortIndex: 100,
+      });
+    }
+  }
+
+  if (plan.getItems) {
+    // Get items from, in the add and edit forms, before Submit.
+    const forms = findAll(tree, (n) => n.use === "CreateFormModel" || n.use === "EditFormModel");
+    for (const form of forms) {
+      await save(partUid(form.uid, "getitems"), {
+        use: "GetItemsActionModel",
+        parentId: form.uid,
+        subKey: "actions",
+        sortIndex: 0,
       });
     }
   }

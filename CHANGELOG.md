@@ -7,6 +7,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Added
 
 - **Physical inventory**: a document on a transaction type with the new `count` action (built-in **CNT**) gives the quantity found of each item; posting compares it with the stock on the books and posts only the difference, a shortage at the moving average and stock found at the average or the line's unit cost, as ERPNext's Stock Reconciliation and Odoo's inventory adjustment. The **Available** column shows the stock on the books and the difference beside each counted line. An installation from before adds the type under Transaction types ([docs/api.md](docs/api.md#physical-inventory)).
+- **Get items from**: a form action that fills a document's lines from sources set in its profile: the stock of its warehouse, with the quantity left empty to be counted, or the lines of another document with what is left of each after the posted documents that took from them (a receipt from a purchase order), as ERPNext's Get Items From. A count line left empty is refused at posting (`COUNT_QTY_MISSING`) ([docs/api.md](docs/api.md#get-items-from)).
 
 ## [0.1.0-alpha.11] - 2026-12-11
 

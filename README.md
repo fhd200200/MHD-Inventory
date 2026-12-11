@@ -54,7 +54,11 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    (action Count): its lines give the quantity found of each item. The **Available**
    column shows the stock on the books and the difference; posting posts only the
    differences, at the moving average. See [docs/api.md](docs/api.md#physical-inventory).
-8. To check the numbers, set where the cost entries are in **Consistency check** settings,
+8. To fill a document's lines, add sources under **Get items from** in its profile: the
+   warehouse stock (for a count, the quantity left empty) or another document's lines
+   with what is left of each (a receipt from a purchase order). The form's **Get items
+   from** button puts them in. See [docs/api.md](docs/api.md#get-items-from).
+9. To check the numbers, set where the cost entries are in **Consistency check** settings,
    and add the block **Stock consistency check** to a page. It shows, up to a date, any
    balance that does not match its moves and any document whose stock value does not
    match its cost entries, with an export for Excel. See

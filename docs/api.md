@@ -57,7 +57,20 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
   "lineCondition": { "field": "stock_mode", "values": ["stocked"] },
   "dimensions": {},
   "attributes": { "project": "doc.project", "cost_code": "cost_code" },
-  "writeBack": { "unitCost": "unit_cost", "value": "amount", "documentValue": "total" }
+  "writeBack": { "unitCost": "unit_cost", "value": "amount", "documentValue": "total" },
+  "getItemsFrom": [
+    {
+      "from": "document",
+      "title": "Purchase order",
+      "collection": "purchase_orders",
+      "linesField": "lines",
+      "condition": { "status": "approved" },
+      "link": "purchase_order",
+      "lineLink": "po_line",
+      "qty": "quantity",
+      "fields": { "item": "item", "unit_cost": "unit_price" }
+    }
+  ]
 }
 ```
 
@@ -68,6 +81,7 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 - `dimensions` split the stock balance; `attributes` are stored on the moves only.
 - `writeBack` (**After posting**): line fields that receive each line's unit cost (per the line's unit) and stock value, and `documentValue`, a decimal number field of the document that receives the total stock value of its moves (for a transfer, the outgoing ones): the sum of the lines' values, so an adjustment's ins and outs add up rather than cancel out. The document total is set in the same update as the posted status. Cancelling leaves these fields as they are: the reversal is in the stock ledger, as in SAP and ERPNext.
 - Receipts need `unitCost`; transfers need `toWarehouse`.
+- `getItemsFrom` (**Get items from**): where the form's Get items from button fills the lines, at most five sources. See [Get items from](#get-items-from).
 
 ## Rewrite after-posting values
 
@@ -379,6 +393,39 @@ The lines can come from Excel with NocoBase's **Import** action on the document'
 such as their name or code). Lines cannot be added to a posted document, by import or
 otherwise. After posting, close the stock period through the opening date.
 
+## Get items from
+
+A document form's **Get items from** action fills its lines, as ERPNext's Get Items From
+and SAP's reference document in a goods movement: the user picks a source, the lines come
+in, and saving is theirs. A profile lists its sources in `getItemsFrom` (the item and the
+quantity must be fields of the line):
+
+- `{ "from": "stock" }`: every item with stock (not zero) in the warehouse the form names,
+  sorted by name, with the quantity left empty; dimensions the line holds are filled too.
+  For a count: the warehouse must be a field of the document. A count line left empty is
+  refused at posting (`COUNT_QTY_MISSING`): write 0 for what was not found.
+- `{ "from": "document", ... }`: the lines of a document of `collection` (its lines in
+  `linesField`) that matches `condition`, with `fields` copied from each source line
+  (line field: source line field; the item is needed) and the quantity set to what is
+  left of `qty`: less what the posted documents of this profile took from that line.
+  `lineLink`, a many-to-one field of the line to the source's lines, keeps where each
+  line came from; `link`, an optional many-to-one field of the document, is set to the
+  source document. Drafts and cancelled documents take nothing; lines with nothing left
+  are left out. A many-to-one field comes as the record it points to, as a form holds it.
+
+| Action            | Input                                                                  | Result                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `getItems`        | `collection`, `source` (0 first), `values` (the form's) or `sourceKey` | `lines`, `match` (line fields that tell a line is already there), `document` (`{ field, value }` or null) |
+| `sourceDocuments` | `collection`, `source`, `q?` (searched in the title field)             | Up to 50 `{ key, label }`, newest first                                                                   |
+
+The stock source needs what the Available column needs; a document source needs the
+View permission of its collection, within its data scope. `profileInfo` lists a
+profile's sources (`getItemsFrom`: `index`, `from`, `title`, `collection`). In the
+dialog the user chooses whether the new lines replace the form's lines or are added to
+them (only those not there yet: the same item, or the same source line). Pages made by
+the plugin have the button in their forms when the profile has sources; on another form,
+add it from the form's Actions.
+
 ## Physical inventory
 
 A document whose transaction type has the `count` action records what was found on the
@@ -471,5 +518,6 @@ A cost workflow on the Inventory event fills these fields from `sourceCollection
 | `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed                                                 |
 | `OPENING_NOT_FIRST`                                      | 409       | An opening balance after other moves of the item in the warehouse                             |
 | `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero                                        |
+| `COUNT_QTY_MISSING`                                      | 400       | A count line without a counted quantity (0 is a quantity)                                     |
 | `COUNT_COST_MISSING`                                     | 400       | Stock found by a count, of an item with no average cost in the warehouse, without a unit cost |
 | `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing                                 |
