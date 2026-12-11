@@ -260,6 +260,38 @@ describe("landed cost", () => {
     }
   });
 
+  it("is saved as a form saves it, linked to the posted receipt's lines", async () => {
+    // A form sends the link as the record and asks to save it with the line: the posted
+    // receipt line is saved unchanged, which its lock lets through.
+    const [line] = await app.db.getRepository("receipts_lines").find({ filter: { doc_id: r1 } });
+    const doc = await app.db.getRepository("charges").create({
+      values: {
+        status: "draft",
+        lines: [
+          {
+            item: { id: REBAR },
+            warehouse: { id: MAIN },
+            receipt_line: { id: line!.get("id") },
+            quantity: "10",
+          },
+        ],
+      },
+      updateAssociationValues: ["lines", "lines.receipt_line"],
+    });
+    expect(doc.get("id")).toBeTruthy();
+    // Changing the posted line itself is still refused.
+    await expect(
+      app.db.getRepository("charges").create({
+        values: {
+          status: "draft",
+          lines: [{ item_id: REBAR, receipt_line: { id: line!.get("id"), quantity: "1" } }],
+        },
+        updateAssociationValues: ["lines", "lines.receipt_line"],
+      }),
+    ).rejects.toMatchObject({ code: "DOCUMENT_POSTED" });
+    await app.db.getRepository("charges").destroy({ filterByTk: doc.get("id") as number });
+  });
+
   it("spreads the charges by quantity, writes the shares and posts them to stock", async () => {
     const id = await makeDoc("charges", { total: "120", allocation: "quantity" }, [
       { item_id: REBAR, warehouse_id: MAIN, quantity: "10", unit_cost: "5" },
