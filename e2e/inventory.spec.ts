@@ -1001,7 +1001,8 @@ test("the storekeeper sees the stock available while typing an issue", async ({
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
     await page.mouse.down();
     await page.mouse.move(a.x + 10, a.y + 5, { steps: 5 });
-    await page.mouse.move(b.x + 8, b.y + b.height / 2, { steps: 15 });
+    // NocoBase drops on what the dragged box covers, drawn left of the pointer: aim right.
+    await page.mouse.move(b.x + b.width * 0.8, b.y + b.height / 2, { steps: 15 });
     await page.waitForTimeout(300);
     await page.mouse.up();
     await page.mouse.move(5, 880);
