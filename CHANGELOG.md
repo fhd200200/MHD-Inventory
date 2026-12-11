@@ -11,6 +11,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Get items from** copies fields of the source document too (`doc.warehouse`).
 - Built-in transaction types a newer version ships are added when the server starts, so an upgrade has them without adding them by hand.
 
+### Fixed
+
+- A form whose lines link to the lines of a posted document (a landed cost to its receipt) could not be saved: the form saves the linked line with it, unchanged, and the posted document's lock refused it. A save that changes nothing now goes through; a change is still refused.
+
 ## [0.1.0-alpha.13] - 2026-12-11
 
 ### Added
