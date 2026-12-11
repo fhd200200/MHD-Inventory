@@ -24,6 +24,7 @@ import {
   type StockKey,
 } from "./engine";
 import { documentPagePlan } from "./documentPage";
+import { ItemsFetcher } from "./getItems";
 import { RESOURCE } from "./schema";
 import { addStockFields, stockBalancesBlueprint, syncStockViews } from "./stockViews";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
@@ -94,6 +95,26 @@ const availableInput = z
   .refine((v) => (v.filterByTk === undefined) !== (v.values === undefined), {
     message: "Give either filterByTk or values.",
   });
+
+const getItemsInput = z
+  .object({
+    collection: z.string().min(1),
+    /** Which of the profile's "Get items from" sources (0 first). */
+    source: z.number().int().min(0),
+    /** The form's values: the stock source reads the warehouse from them. */
+    values: z.record(z.string(), z.unknown()).optional(),
+    /** The source document, for a document source. */
+    sourceKey: z.union([z.string().min(1), z.number()]).optional(),
+  })
+  .strict();
+
+const sourceDocumentsInput = z
+  .object({
+    collection: z.string().min(1),
+    source: z.number().int().min(0),
+    q: z.string().max(200).nullish(),
+  })
+  .strict();
 
 /** The most documents one run of "Rewrite after-posting values" goes through. */
 export /** The most documents `allowedDocuments` checks at once: a page of a table. */
@@ -750,6 +771,12 @@ export class InventoryService {
         statusField: profile.config.statusField,
         statuses: profile.config.statuses,
         linesField: profile.config.linesField,
+        getItemsFrom: profile.config.getItemsFrom.map((source, index) => ({
+          index,
+          from: source.from,
+          title: source.title ?? null,
+          collection: source.from === "document" ? source.collection : null,
+        })),
         canPost: post !== null,
         canCancel: cancel !== null,
         postScoped: !!post,
@@ -789,6 +816,56 @@ export class InventoryService {
       .getRepository(name)
       .find({ filter: { $and: and } as Filter, fields: [pk] });
     return { keys: rows.map((r: Model) => r.get(pk) as string | number) };
+  }
+
+  /** A profile's "Get items from" source, by its position. */
+  private async itemsSource(collection: string, index: number, transaction: Transaction) {
+    const { profile } = await this.profile(collection, transaction, { any: true });
+    const source = profile.config.getItemsFrom[index];
+    if (!source) throw new InventoryError("INVALID_INPUT", "No such source of items.");
+    return { profile, source };
+  }
+
+  /** The documents a "Get items from" source offers, for the user to pick one. */
+  async sourceDocuments(actor: Actor, values: unknown) {
+    const input = parse(sourceDocumentsInput, values);
+    const transaction = await this.db.sequelize.transaction();
+    try {
+      const { source } = await this.itemsSource(input.collection, input.source, transaction);
+      if (source.from !== "document") return [];
+      return await new ItemsFetcher(this.db).documents(actor, source, input.q, transaction);
+    } finally {
+      await transaction.rollback();
+    }
+  }
+
+  /**
+   * The lines "Get items from" puts in a form: from the stock of its warehouse, or from
+   * what is left of a source document's lines. Nothing is saved.
+   */
+  async getItems(actor: Actor, values: unknown) {
+    const input = parse(getItemsInput, values);
+    const transaction = await this.db.sequelize.transaction();
+    try {
+      const { profile, source } = await this.itemsSource(
+        input.collection,
+        input.source,
+        transaction,
+      );
+      const fetcher = new ItemsFetcher(this.db);
+      if (source.from === "stock") {
+        return {
+          ...(await fetcher.fromStock(actor, profile, input.values ?? {}, transaction)),
+          document: null,
+        };
+      }
+      if (input.sourceKey === undefined) {
+        throw new InventoryError("INVALID_INPUT", "Choose the document to get the items from.");
+      }
+      return await fetcher.fromDocument(actor, profile, source, input.sourceKey, transaction);
+    } finally {
+      await transaction.rollback();
+    }
   }
 
   /**

@@ -53,12 +53,49 @@ export interface ProfileInfo {
   statuses: { draft: string; posted: string; cancelled: string };
   /** The association that holds the document's lines. */
   linesField: string;
+  /** Where "Get items from" fills the lines. */
+  getItemsFrom?: ItemsSourceInfo[];
   canPost: boolean;
   canCancel: boolean;
   /** Allowed on the documents of a data scope only: ask with `allowedDocuments`. */
   postScoped?: boolean;
   cancelScoped?: boolean;
 }
+
+export interface ItemsSourceInfo {
+  index: number;
+  from: "stock" | "document";
+  title: string | null;
+  /** The source documents' collection. */
+  collection: string | null;
+}
+
+/** Lines for a form, as it holds them, and the document field to set to the source. */
+export interface FilledItems {
+  lines: Array<Record<string, unknown>>;
+  /**
+   * The line fields that tell a line is already in the form, with the key of the record
+   * a many-to-one field holds and its foreign key.
+   */
+  match: Array<{ field: string; key: string | null; foreignKey: string | null }>;
+  /** The source document, for the document's link field; `key` is its primary key. */
+  document: { field: string; key: string; value: Record<string, unknown> } | null;
+}
+
+/** A "Get items from" source in a profile's settings. */
+export type GetItemsSource =
+  | { from: "stock"; title?: string | null }
+  | {
+      from: "document";
+      title?: string | null;
+      collection: string;
+      linesField: string;
+      condition?: Record<string, unknown> | null;
+      link?: string | null;
+      lineLink: string;
+      qty: string;
+      fields: Record<string, string>;
+    };
 
 export interface BalanceRow {
   id: number;
@@ -123,6 +160,8 @@ export interface DocumentPagePlan {
   statusField: string;
   statuses: { draft: string; posted: string; cancelled: string };
   linesField: string | null;
+  /** Whether the forms get the "Get items from" button. */
+  getItems?: boolean;
   /** Formula fields with a number result, as `collection:fieldPath`. */
   numberFormulas: string[];
   blueprint: Record<string, unknown>;
@@ -152,6 +191,7 @@ export interface ProfileConfig {
     documentValue?: string | null;
   } | null;
   lineCondition?: { field: string; values: string[] } | null;
+  getItemsFrom?: GetItemsSource[];
 }
 
 export interface ProfileRow {
@@ -424,6 +464,17 @@ export class InventoryApi {
         keys,
       })
     ).keys;
+  getItems = (
+    collection: string,
+    source: number,
+    input: { values?: Record<string, unknown>; sourceKey?: string | number },
+  ) => this.call<FilledItems>("getItems", { collection, source, ...input });
+  sourceDocuments = (collection: string, source: number, q?: string) =>
+    this.call<Array<{ key: string | number; label: string }>>("sourceDocuments", {
+      collection,
+      source,
+      q,
+    });
   preview = (collection: string, filterByTk: string | number) =>
     this.call<PostingResult>("preview", { collection, filterByTk });
   post = (collection: string, filterByTk: string | number, planKey?: string) =>

@@ -9,6 +9,7 @@ import {
   AvailableStockSubTableColumnModel,
   CancelPostingActionModel,
   DocumentStockMovesBlockModel,
+  GetItemsActionModel,
   PostDocumentActionModel,
   StockBalancesBlockModel,
   StockLedgerBlockModel,
@@ -25,6 +26,7 @@ export default class MhdInventoryClient extends Plugin {
     this.app.flowEngine.registerModels({
       PostDocumentActionModel,
       CancelPostingActionModel,
+      GetItemsActionModel,
       StockBalancesBlockModel,
       StockLedgerBlockModel,
       DocumentStockMovesBlockModel,

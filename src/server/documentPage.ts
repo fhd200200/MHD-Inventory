@@ -248,6 +248,11 @@ export async function documentPagePlan(
     statuses: config.statuses,
     linesField: lineFields.length ? config.linesField : null,
     /**
+     * Whether the forms get the "Get items from" button: whenever there are lines, as
+     * it hides itself while the profile has no sources, so sources added later show it.
+     */
+    getItems: lineFields.length > 0,
+    /**
      * The formula fields with a number result that the page may show, as
      * `collection:fieldPath`. NocoBase 2.2 shows a decimal one as a date in a details
      * block; the client shows them as numbers once the page is made.

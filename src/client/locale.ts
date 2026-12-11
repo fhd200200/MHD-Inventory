@@ -9,6 +9,54 @@ export const AR: Record<string, string> = {
   transfer: "تحويل",
   adjust: "تسوية",
   count: "جرد",
+  "Line {{line}}: no counted quantity; write 0 if none was found.":
+    "البند {{line}}: لم تُكتب الكمية المعدودة؛ اكتب 0 إذا لم يوجد شيء.",
+  "Get items from": "جلب البنود من",
+  Source: "المصدر",
+  "Get items": "جلب البنود",
+  "The lines come from another document: replace them, or get these into a new document.":
+    "البنود الحالية من مستند آخر: استبدلها، أو اجلب هذه البنود في مستند جديد.",
+  "Warehouse stock": "رصيد المخزن",
+  "Every item with stock in the document's warehouse is added, with the quantity left empty: write what you count.":
+    "يُضاف كل صنف له رصيد في مخزن المستند، وتبقى الكمية فارغة: اكتب ما تعدّه.",
+  "Its lines are added with what is left of each: the quantity less what posted documents took from it.":
+    "تُضاف بنوده بالمتبقي من كل بند: الكمية ناقص ما أخذته المستندات المرحَّلة منه.",
+  "The lines already in the document": "البنود الموجودة في المستند",
+  "Keep them, and add what is not there": "أبقِها، وأضف ما ليس موجودًا",
+  "Replace them": "استبدلها",
+  "Nothing to get.": "لا توجد بنود لجلبها.",
+  "This document has no sources of items.": "لا توجد مصادر بنود لهذا المستند.",
+  "{{count}} lines in the document.": "عدد البنود في المستند: {{count}}.",
+  "Warehouse stock: every item with stock in the document's warehouse, the quantity left empty to be counted. Document: the lines of another document, with what is left of each.":
+    "رصيد المخزن: كل صنف له رصيد في مخزن المستند، والكمية فارغة لتُعدّ. مستند: بنود مستند آخر، بالمتبقي من كل بند.",
+  "The name users see for this source, such as Purchase order.":
+    "الاسم الذي يراه المستخدمون لهذا المصدر، مثل أمر الشراء.",
+  "Source collection": "جدول المصدر",
+  "The documents the lines come from, such as purchase orders.":
+    "المستندات التي تأتي منها البنود، مثل أوامر الشراء.",
+  "Its lines field": "حقل بنوده",
+  "The one-to-many field that holds the source document's lines.":
+    "حقل الربط (واحد إلى متعدد) الذي يحمل بنود مستند المصدر.",
+  "Its quantity": "كميته",
+  "The source line's quantity. The line gets what is left of it: less what posted documents of this type took from that line.":
+    "كمية بند المصدر. يأخذ البند المتبقي منها: ناقص ما أخذته المستندات المرحَّلة من هذا النوع من ذلك البند.",
+  "Line link": "ربط البند",
+  "A many-to-one field of the line to the source's lines: it keeps where each line came from, to know what is left.":
+    "حقل ربط (متعدد إلى واحد) في البند يشير إلى بنود المصدر: يحفظ مصدر كل بند لمعرفة المتبقي.",
+  "Document link (optional)": "ربط المستند (اختياري)",
+  "A many-to-one field of the document to the source documents: it is set to the document the items came from.":
+    "حقل ربط (متعدد إلى واحد) في المستند يشير إلى مستندات المصدر: يُضبط على المستند الذي جاءت منه البنود.",
+  "Condition (optional)": "الشرط (اختياري)",
+  "A NocoBase filter the source document must match, e.g. an approved order.":
+    "فلتر يجب أن يطابقه مستند المصدر، مثل أمر معتمد.",
+  "Copied fields": "الحقول المنسوخة",
+  "Line fields filled from the source line, such as the item and the unit cost from the price. The item is needed.":
+    "حقول البند التي تُملأ من بند المصدر، مثل الصنف، وتكلفة الوحدة من السعر. الصنف مطلوب.",
+  "Line field": "حقل البند",
+  "Source line field": "حقل بند المصدر",
+  "Add source": "إضافة مصدر",
+  "Where the form's Get items from button fills the lines: the warehouse stock (for a count) or another document (a receipt from a purchase order).":
+    "من أين يملأ زر «جلب البنود من» بنود النموذج: رصيد المخزن (للجرد) أو مستند آخر (استلام من أمر شراء).",
   "A NocoBase filter the document must match, e.g. an approval status.":
     "فلتر يجب أن يطابقه المستند، مثل حالة الاعتماد.",
   Action: "الحركة",
