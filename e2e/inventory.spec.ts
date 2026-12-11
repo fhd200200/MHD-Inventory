@@ -1530,15 +1530,22 @@ test("the storekeeper gets a receipt's items from a purchase order", async ({ pa
   await dialog.getByTestId("mhd-inv-get-items-confirm").click();
   await expect(dialog).toHaveCount(0);
   const linesTable = form.locator(".ant-form-item", { hasText: "Lines" }).first();
-  await expect(linesTable.locator("tbody tr")).toHaveCount(2);
+  await expect(linesTable.locator("tbody tr.ant-table-row")).toHaveCount(2);
   await expect(linesTable).toContainText("Rebar 16");
   await expect(linesTable).toContainText("Cement");
   await expect(form.locator(".ant-form-item", { hasText: "Purchase order" }).first()).toContainText(
     "PO-7",
   );
   await docShot(page, "get-items-filled");
-  await form.getByLabel("Code", { exact: true }).fill("GRN-7");
-  await choose(form, page, "Warehouse", "Main store");
+  await form.locator(".ant-form-item", { hasText: "Code" }).first().locator("input").fill("GRN-7");
+  await form
+    .locator(".ant-form-item", { hasText: "Warehouse" })
+    .first()
+    .locator(".ant-select")
+    .click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Main store" })
+    .click();
   await form.getByRole("button", { name: "Submit" }).click();
   await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
 
@@ -1579,9 +1586,15 @@ test("the storekeeper fills a count with the warehouse's items", async ({ page, 
   await page.getByRole("button", { name: "Add new" }).first().click();
   const form = page.locator(".ant-drawer-open").last();
   await addFrom(page, form.getByRole("button", { name: "Actions" }).last(), /^Get items from$/);
-  await toggleEditor(page);
 
-  await choose(form, page, "Warehouse", "Count yard");
+  await form
+    .locator(".ant-form-item", { hasText: "Warehouse" })
+    .first()
+    .locator(".ant-select")
+    .click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Count yard" })
+    .click();
   await form.getByRole("button", { name: "Get items from" }).click();
   const dialog = page.getByTestId("mhd-inv-get-items-dialog");
   await expect(dialog).toContainText("the quantity left empty");
@@ -1589,6 +1602,6 @@ test("the storekeeper fills a count with the warehouse's items", async ({ page, 
   // By name, with the stock on the books beside the empty counted quantity.
   await expect(form.getByTestId("mhd-inv-available")).toHaveText(["45", "8"]);
   const linesTable = form.locator(".ant-form-item", { hasText: "Lines" }).first();
-  await expect(linesTable.locator("tbody tr").first()).toContainText("Cement");
+  await expect(linesTable.locator("tbody tr.ant-table-row").first()).toContainText("Cement");
   await docShot(page, "count-get-items");
 });
