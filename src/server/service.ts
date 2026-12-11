@@ -1056,6 +1056,25 @@ export class InventoryService {
     return map;
   }
 
+  /**
+   * Adds the names of the item and warehouse an error is about (`itemLabel`,
+   * `warehouseLabel`), so the message shows them rather than their keys.
+   */
+  async labelError(error: InventoryError) {
+    const d = error.details;
+    if (d.item === undefined && d.warehouse === undefined) return;
+    try {
+      const row = { item: String(d.item ?? ""), warehouse: String(d.warehouse ?? "") };
+      const labels = await this.labels([row]);
+      if (d.item !== undefined) d.itemLabel = labels.items.get(row.item) ?? row.item;
+      if (d.warehouse !== undefined) {
+        d.warehouseLabel = labels.warehouses.get(row.warehouse) ?? row.warehouse;
+      }
+    } catch {
+      // The keys are enough when the names cannot be read.
+    }
+  }
+
   /** Titles of the items and warehouses in these rows, from the collections in the settings. */
   async labels(rows: Row[]) {
     const settings = (await this.getSettings()) as Row;

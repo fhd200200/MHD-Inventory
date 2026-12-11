@@ -3,7 +3,13 @@ import type { ApiError } from "../api";
 
 /** A translated message for the server's error codes; the server's text otherwise. */
 export function errorText(t: TFunction, error: ApiError): string {
-  const d = (error.details ?? {}) as Record<string, string>;
+  const raw = (error.details ?? {}) as Record<string, string>;
+  // Names of the item and warehouse when the server found them, else their keys.
+  const d = {
+    ...raw,
+    item: raw.itemLabel ?? raw.item,
+    warehouse: raw.warehouseLabel ?? raw.warehouse,
+  } as Record<string, string>;
   switch (error.code) {
     case "INSUFFICIENT_STOCK":
       return t(

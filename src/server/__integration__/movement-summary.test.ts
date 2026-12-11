@@ -357,3 +357,22 @@ describe("The stock movement summary", () => {
     expect(total.slice(3)).toEqual([10, 1000, 54, 3260, 10, 1200, 54, 3060]);
   });
 });
+
+describe("A refused posting", () => {
+  it("names the item and warehouse it is about", async () => {
+    const record = await app.db.getRepository("issues").create({
+      values: { status: "draft", warehouse_id: SITE, doc_date: "2026-12-05" },
+    });
+    await app.db
+      .getRepository("issues_lines")
+      .create({ values: { item_id: REBAR, quantity: "999", doc_id: record.get("id") } });
+    const res = await call(root, "post", { collection: "issues", filterByTk: record.get("id") });
+    expect(res.error?.code).toBe("INSUFFICIENT_STOCK");
+    expect((res.error as { details?: object } | undefined)?.details).toMatchObject({
+      item: String(REBAR),
+      warehouse: String(SITE),
+      itemLabel: "Rebar 16",
+      warehouseLabel: "Site",
+    });
+  });
+});

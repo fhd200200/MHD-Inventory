@@ -136,6 +136,7 @@ export default class MhdInventoryServer extends Plugin {
         try {
           ctx.body = await fn(actorOf(ctx), ctx.action.params.values ?? {});
         } catch (error) {
+          if (error instanceof InventoryError) await this.service.labelError(error);
           if (error instanceof InventoryError && !rendered) {
             ctx.throw(error.status, error.message, { code: error.code, details: error.details });
           }
