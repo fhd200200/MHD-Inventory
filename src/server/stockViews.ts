@@ -18,14 +18,14 @@ export interface StockTargets {
 }
 
 /** A field of a view collection, as the Collection Manager stores it. */
-type FieldOptions = Record<string, unknown> & { name: string; type: string };
+export type FieldOptions = Record<string, unknown> & { name: string; type: string };
 
 const NUMERIC_KEYS = new Set(["bigInt", "integer", "snowflakeId", "unixTimestamp"]);
 
-const ui = (title: string, component = "InputNumber", extra: object = {}) => ({
+export const ui = (title: string, component = "InputNumber", extra: object = {}) => ({
   uiSchema: { title, type: "number", "x-component": component, ...extra },
 });
-const decimal = (name: string, title: string, scale: number): FieldOptions => ({
+export const decimal = (name: string, title: string, scale: number): FieldOptions => ({
   name,
   type: "decimal",
   precision: 20,
@@ -38,7 +38,7 @@ const decimal = (name: string, title: string, scale: number): FieldOptions => ({
 });
 
 /** The key a collection's records are found by, and that key's field type. */
-function keyOf(db: Database, name: string | null | undefined) {
+export function keyOf(db: Database, name: string | null | undefined) {
   if (!name || !db.hasCollection(name)) return null;
   const collection = db.getCollection(name);
   const key = collection.model.primaryKeyAttribute || "id";
@@ -49,10 +49,10 @@ function keyOf(db: Database, name: string | null | undefined) {
   return { name, key, type, titleField };
 }
 
-type Key = NonNullable<ReturnType<typeof keyOf>>;
+export type Key = NonNullable<ReturnType<typeof keyOf>>;
 
 /** SQL that turns a stored record key (text) into the target collection's key type. */
-function castKey(db: Database, column: string, target: Key | null): string {
+export function castKey(db: Database, column: string, target: Key | null): string {
   if (!target || !NUMERIC_KEYS.has(target.type)) return column;
   if (db.inDialect("postgres")) {
     return `CASE WHEN ${column} ~ '^-?[0-9]+$' THEN CAST(${column} AS BIGINT) END`;
@@ -64,11 +64,16 @@ function castKey(db: Database, column: string, target: Key | null): string {
 }
 
 /** The type of a view's key column for a target collection (text without one). */
-const keyType = (target: Key | null) =>
+export const keyType = (target: Key | null) =>
   target && NUMERIC_KEYS.has(target.type) ? "bigInt" : "string";
 
 /** A many-to-one field from a view to the items or warehouses. */
-function belongsTo(name: string, title: string, foreignKey: string, target: Key): FieldOptions {
+export function belongsTo(
+  name: string,
+  title: string,
+  foreignKey: string,
+  target: Key,
+): FieldOptions {
   return {
     name,
     type: "belongsTo",
@@ -180,7 +185,7 @@ export async function syncStockViews(db: Database, targets: StockTargets): Promi
 }
 
 /** Adds a view's collection to the Collection Manager, or brings its fields up to date. */
-async function register(
+export async function register(
   db: Database,
   name: string,
   title: string,

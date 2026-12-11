@@ -1,0 +1,261 @@
+import type { Database, Model, Transaction } from "@nocobase/database";
+import { format, InventoryError, parse, QTY_SCALE } from "./engine";
+import type { PostingResult } from "./ledger";
+import {
+  belongsTo,
+  castKey,
+  decimal,
+  type FieldOptions,
+  keyOf,
+  keyType,
+  register,
+  type StockTargets,
+  syncStockViews,
+  ui,
+} from "./stockViews";
+
+/**
+ * Reorder levels, as ERPNext's Item Reorder and Odoo's reordering rules: per item and
+ * warehouse, a minimum (the reorder level) and an optional maximum. An ordinary
+ * collection, so it is edited, imported and exported as any other, and a view lists
+ * what is below its level with the quantity to order. The plugin orders nothing: a
+ * workflow ("Reorder level reached") or a person does.
+ */
+export const REORDER_LEVELS = "mhd_reorder_levels";
+/** What is below its reorder level now, with the quantity to order. */
+export const REORDER_SUGGESTIONS = "mhd_reorder_suggestions";
+
+/** The stock collections and the reorder ones, made or brought up to date. */
+export async function syncCollections(db: Database, targets: StockTargets): Promise<void> {
+  await syncStockViews(db, targets);
+  await syncReorder(db, targets);
+}
+
+/** Makes the levels collection and the view; needs the items and warehouses settings. */
+export async function syncReorder(db: Database, targets: StockTargets): Promise<void> {
+  const items = keyOf(db, targets.itemsCollection);
+  const warehouses = keyOf(db, targets.warehousesCollection);
+  if (!items || !warehouses) return;
+
+  const collections = db.getRepository("collections");
+  if (!(await collections.findOne({ filter: { name: REORDER_LEVELS } }))) {
+    const fields: FieldOptions[] = [
+      { name: "item_id", type: keyType(items), interface: "input", ...ui("Item ID", "Input") },
+      {
+        name: "warehouse_id",
+        type: keyType(warehouses),
+        interface: "input",
+        ...ui("Warehouse ID", "Input"),
+      },
+      belongsTo("item", "Item", "item_id", items),
+      belongsTo("warehouse", "Warehouse", "warehouse_id", warehouses),
+      editable(decimal("min_qty", "Reorder level", 4)),
+      editable(decimal("max_qty", "Maximum stock", 4)),
+    ];
+    await collections.create({
+      values: {
+        name: REORDER_LEVELS,
+        title: "Reorder levels",
+        autoGenId: true,
+        createdAt: true,
+        updatedAt: true,
+        fields: fields.map((f) => ({ ...f, mhdInv: true })),
+      },
+      context: {},
+    });
+  }
+  const levels = db.getCollection(REORDER_LEVELS);
+  if (!levels) return;
+
+  const balances = db.getCollection("mhdInvBalances");
+  const qi = db.sequelize.getQueryInterface();
+  const q = (name: string) => qi.quoteIdentifier(name);
+  const col = (collection: typeof levels, name: string) =>
+    q(collection.model.getAttributes()[name]?.field ?? name);
+  const schema = balances.collectionSchema();
+  const viewTable = db.utils.quoteTable(
+    db.inDialect("postgres") && schema
+      ? db.utils.addSchema(REORDER_SUGGESTIONS, schema)
+      : REORDER_SUGGESTIONS,
+  );
+  const item = castKey(db, `b.${col(balances, "item")}`, items);
+  const warehouse = castKey(db, `b.${col(balances, "warehouse")}`, warehouses);
+  const l = (name: string) => `l.${col(levels, name)}`;
+  const onHand = `COALESCE(s.${q("quantity")}, 0)`;
+  const target = `COALESCE(${l("max_qty")}, ${l("min_qty")})`;
+  // On hand: every dimension of the item in the warehouse together.
+  const sql = `SELECT ${l("id")} AS ${q("id")}, ${l("item_id")} AS ${q("item_id")},
+      ${l("warehouse_id")} AS ${q("warehouse_id")}, ${onHand} AS ${q("quantity")},
+      ${l("min_qty")} AS ${q("min_qty")}, ${l("max_qty")} AS ${q("max_qty")},
+      ${target} - ${onHand} AS ${q("suggested_qty")}
+    FROM ${levels.quotedTableName()} l
+    LEFT JOIN (
+      SELECT ${item} AS ${q("item_id")}, ${warehouse} AS ${q("warehouse_id")},
+        SUM(b.${col(balances, "qty")}) AS ${q("quantity")}
+      FROM ${balances.quotedTableName()} b
+      GROUP BY ${item}, ${warehouse}
+    ) s ON s.${q("item_id")} = ${l("item_id")} AND s.${q("warehouse_id")} = ${l("warehouse_id")}
+    WHERE ${l("min_qty")} IS NOT NULL AND ${onHand} < ${l("min_qty")}`;
+
+  const viewFields: FieldOptions[] = [
+    { name: "id", type: "bigInt", primaryKey: true, interface: "id", ...ui("ID") },
+    { name: "item_id", type: keyType(items), interface: "input", ...ui("Item ID", "Input") },
+    {
+      name: "warehouse_id",
+      type: keyType(warehouses),
+      interface: "input",
+      ...ui("Warehouse ID", "Input"),
+    },
+    belongsTo("item", "Item", "item_id", items),
+    belongsTo("warehouse", "Warehouse", "warehouse_id", warehouses),
+    decimal("quantity", "Quantity", 4),
+    decimal("min_qty", "Reorder level", 4),
+    decimal("max_qty", "Maximum stock", 4),
+    decimal("suggested_qty", "Quantity to order", 4),
+  ];
+  await db.sequelize.transaction(async (transaction) => {
+    await db.sequelize.query(`DROP VIEW IF EXISTS ${viewTable}`, { transaction });
+    await db.sequelize.query(`CREATE VIEW ${viewTable} AS ${sql}`, { transaction });
+    await register(db, REORDER_SUGGESTIONS, "Below reorder level", viewFields, schema, transaction);
+  });
+}
+
+/** A number field the user fills in (the view's fields are read-only). */
+function editable(field: FieldOptions): FieldOptions {
+  const uiSchema = { ...(field.uiSchema as Record<string, unknown>) };
+  delete uiSchema["x-read-pretty"];
+  return { ...field, uiSchema };
+}
+
+/** Refuses a second level for the same item and warehouse, and a maximum below the level. */
+export function guardReorderLevels(db: Database): void {
+  const check = async (model: Model, options: { transaction?: Transaction }) => {
+    const minQty = model.get("min_qty");
+    const maxQty = model.get("max_qty");
+    if (minQty === null || minQty === undefined || minQty === "") {
+      throw new InventoryError("INVALID_INPUT", "Give the reorder level.");
+    }
+    const min = parse(String(minQty), QTY_SCALE);
+    if (min < 0n) throw new InventoryError("INVALID_INPUT", "The reorder level is negative.");
+    if (maxQty !== null && maxQty !== undefined && maxQty !== "") {
+      if (parse(String(maxQty), QTY_SCALE) < min) {
+        throw new InventoryError("INVALID_INPUT", "The maximum stock is below the reorder level.");
+      }
+    }
+    const item = model.get("item_id");
+    const warehouse = model.get("warehouse_id");
+    if (item === null || item === undefined || warehouse === null || warehouse === undefined) {
+      throw new InventoryError("INVALID_INPUT", "Give the item and the warehouse.");
+    }
+    const Levels = db.getModel(REORDER_LEVELS);
+    const pk = Levels.primaryKeyAttribute;
+    const other = await Levels.findOne({
+      where: { item_id: item, warehouse_id: warehouse },
+      transaction: options.transaction,
+    });
+    if (other && String(other.get(pk)) !== String(model.get(pk))) {
+      throw new InventoryError(
+        "DUPLICATE_REORDER_LEVEL",
+        "The item already has a reorder level in this warehouse.",
+        409,
+        { item: String(item), warehouse: String(warehouse) },
+      );
+    }
+  };
+  db.on(`${REORDER_LEVELS}.beforeSave`, check);
+}
+
+/** An item that went below its reorder level in a warehouse. */
+export interface ReorderEvent {
+  item: string;
+  warehouse: string;
+  /** On hand after the posting, every dimension together. */
+  quantity: string;
+  /** On hand before it. */
+  quantityBefore: string;
+  minQty: string;
+  maxQty: string | null;
+  /** Up to the maximum (else the level). */
+  suggestedQty: string;
+  /** The posting that took it below. */
+  postingId: string;
+  kind: "post" | "cancel";
+  sourceCollection: string;
+  sourceId: string;
+}
+
+/**
+ * The items a posting took below their reorder level: on hand at or above the level
+ * before, below it after (a move that leaves it below does not raise it again). Read
+ * inside the posting's transaction, after its moves.
+ */
+export async function reorderCrossings(
+  db: Database,
+  result: PostingResult,
+  source: { sourceCollection: string; sourceId: string },
+  transaction: Transaction,
+): Promise<ReorderEvent[]> {
+  if (!db.hasCollection(REORDER_LEVELS) || result.moves.length === 0) return [];
+  const delta = new Map<string, { item: string; warehouse: string; qty: bigint }>();
+  for (const move of result.moves) {
+    const k = `${move.item}\u0000${move.warehouse}`;
+    const entry = delta.get(k) ?? { item: move.item, warehouse: move.warehouse, qty: 0n };
+    entry.qty += parse(move.qty, QTY_SCALE);
+    delta.set(k, entry);
+  }
+  // Only what took stock out can take it below.
+  const pairs = [...delta.values()].filter((p) => p.qty < 0n);
+  if (pairs.length === 0) return [];
+  const items = [...new Set(pairs.map((p) => p.item))];
+  const warehouses = [...new Set(pairs.map((p) => p.warehouse))];
+  const levels = await db.getModel(REORDER_LEVELS).findAll({
+    where: { item_id: items, warehouse_id: warehouses },
+    transaction,
+  });
+  const levelOf = new Map<string, Model>();
+  for (const row of levels) {
+    levelOf.set(`${String(row.get("item_id"))}\u0000${String(row.get("warehouse_id"))}`, row);
+  }
+  const wanted = pairs.filter((p) => levelOf.has(`${p.item}\u0000${p.warehouse}`));
+  if (wanted.length === 0) return [];
+  const balances = await db.getModel("mhdInvBalances").findAll({
+    attributes: ["item", "warehouse", "qty"],
+    where: {
+      item: [...new Set(wanted.map((p) => p.item))],
+      warehouse: [...new Set(wanted.map((p) => p.warehouse))],
+    },
+    transaction,
+  });
+  const onHand = new Map<string, bigint>();
+  for (const row of balances) {
+    const k = `${String(row.get("item"))}\u0000${String(row.get("warehouse"))}`;
+    onHand.set(k, (onHand.get(k) ?? 0n) + parse(String(row.get("qty")), QTY_SCALE));
+  }
+  const events: ReorderEvent[] = [];
+  for (const pair of wanted) {
+    const k = `${pair.item}\u0000${pair.warehouse}`;
+    const level = levelOf.get(k) as Model;
+    const minRaw = level.get("min_qty");
+    if (minRaw === null || minRaw === undefined) continue;
+    const min = parse(String(minRaw), QTY_SCALE);
+    const maxRaw = level.get("max_qty");
+    const max = maxRaw === null || maxRaw === undefined ? null : parse(String(maxRaw), QTY_SCALE);
+    const after = onHand.get(k) ?? 0n;
+    const before = after - pair.qty;
+    if (!(before >= min && after < min)) continue;
+    const text = (v: bigint) => format(v, QTY_SCALE);
+    events.push({
+      item: pair.item,
+      warehouse: pair.warehouse,
+      quantity: text(after),
+      quantityBefore: text(before),
+      minQty: text(min),
+      maxQty: max === null ? null : text(max),
+      suggestedQty: text((max ?? min) - after),
+      postingId: result.postingId,
+      kind: result.kind,
+      ...source,
+    });
+  }
+  return events;
+}

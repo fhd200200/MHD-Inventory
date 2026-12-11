@@ -6,7 +6,8 @@ import { DocumentGuards } from "./guards";
 import { Ledger } from "./ledger";
 import { BUILT_IN_TYPES, COLLECTIONS, INTERNAL_PREFIX, RESOURCE } from "./schema";
 import { InventoryService, loadRules } from "./service";
-import { ITEM_STOCK, mayViewStock, STOCK_BALANCES, syncStockViews } from "./stockViews";
+import { ITEM_STOCK, mayViewStock, STOCK_BALANCES } from "./stockViews";
+import { guardReorderLevels, syncCollections } from "./reorder";
 
 type GuardFn = (error: unknown) => boolean;
 type RenderFn = (error: unknown, ctx: Context) => void;
@@ -91,11 +92,12 @@ export default class MhdInventoryServer extends Plugin {
       const { registerWorkflow } = await import("./workflow");
       registerWorkflow(workflow as Parameters<typeof registerWorkflow>[0], this.service);
     }
+    guardReorderLevels(this.db);
     this.app.on("afterStart", () => this.guards.start());
     // The stock collections (database views): made, or brought up to date, at each start.
     this.app.on("afterStart", async () => {
       try {
-        await syncStockViews(this.db, await this.service.getSettings());
+        await syncCollections(this.db, await this.service.getSettings());
       } catch (error) {
         this.log.error("Could not make the stock collections", { error });
       }

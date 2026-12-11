@@ -26,7 +26,8 @@ import {
 import { documentPagePlan } from "./documentPage";
 import { ItemsFetcher } from "./getItems";
 import { RESOURCE } from "./schema";
-import { addStockFields, stockBalancesBlueprint, syncStockViews } from "./stockViews";
+import { addStockFields, stockBalancesBlueprint } from "./stockViews";
+import { reorderCrossings, type ReorderEvent, syncCollections } from "./reorder";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
 import { consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
 import { MovementSummarizer } from "./movements";
@@ -292,6 +293,12 @@ export class InventoryService {
    * synchronous workflow that fails there undoes the whole posting.
    */
   emit: EventSink = async () => undefined;
+  /**
+   * Raises "Reorder level reached" for each item a Post or Cancel took below its level,
+   * once the posting has committed. Unset without the workflow plugin; `wanted` tells
+   * whether any enabled workflow listens, so nothing is read otherwise.
+   */
+  reorder: { wanted: () => boolean; raise: (events: ReorderEvent[]) => void } | null = null;
 
   constructor(
     private readonly db: Database,
@@ -358,6 +365,7 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.emit(event, { transaction, stack: options.stack });
+      await this.raiseReorder(result, profile.collectionName, doc.key, transaction);
       return result;
     });
   }
@@ -410,6 +418,7 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.emit(event, { transaction, stack: options.stack });
+      await this.raiseReorder(result, profile.collectionName, doc.key, transaction);
       return result;
     });
   }
@@ -629,6 +638,28 @@ export class InventoryService {
    * Runs a Post or Cancel in its own transaction (retried on deadlocks), or inside
    * the caller's under a savepoint, so a refusal leaves the caller's usable.
    */
+  /** Items the posting took below their reorder level, raised once it has committed. */
+  private async raiseReorder(
+    result: PostingResult,
+    sourceCollection: string,
+    sourceId: string,
+    transaction: Transaction,
+  ) {
+    const reorder = this.reorder;
+    if (!reorder?.wanted()) return;
+    const events = await reorderCrossings(
+      this.db,
+      result,
+      { sourceCollection, sourceId },
+      transaction,
+    );
+    if (events.length === 0) return;
+    // After the outermost transaction (a Post node runs inside its workflow's).
+    let root = transaction as Transaction & { parent?: Transaction };
+    while (root.parent) root = root.parent as Transaction & { parent?: Transaction };
+    root.afterCommit(() => reorder.raise(events));
+  }
+
   private within<T>(options: RunOptions, work: (t: Transaction) => Promise<T>): Promise<T> {
     if (!options.transaction) return this.ledger.run(work);
     return this.db.sequelize.transaction({ transaction: options.transaction }, work);
@@ -1643,7 +1674,7 @@ export class InventoryService {
       await repo.update({ filterByTk: 1, values: values1 });
     else await repo.create({ values: { id: 1, ...values1 } });
     // The stock collections link to the item and warehouse collections set here.
-    await syncStockViews(this.db, values1);
+    await syncCollections(this.db, values1);
     return this.getSettings();
   }
 
@@ -1657,7 +1688,7 @@ export class InventoryService {
       itemsCollection?: string | null;
       warehousesCollection?: string | null;
     };
-    await syncStockViews(this.db, settings);
+    await syncCollections(this.db, settings);
     return { blueprint: await stockBalancesBlueprint(this.db, settings, pageSchemaUid) };
   }
 
@@ -1673,7 +1704,7 @@ export class InventoryService {
         "Choose the item and warehouse collections in the stock settings first.",
       );
     }
-    await syncStockViews(this.db, settings);
+    await syncCollections(this.db, settings);
     return addStockFields(this.db, settings);
   }
 

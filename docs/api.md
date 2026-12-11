@@ -505,6 +505,41 @@ The cost source (`saveReconciliation`, permission `pm.mhd-inventory.configure`):
 A cost workflow on the Inventory event fills these fields from `sourceCollection`,
 `sourceId` and the moves' values.
 
+## Valuation (moving average)
+
+Stock is valued at the moving average, as SAP's price control V and ERPNext's Moving
+Average. Each balance (an item in a warehouse, with its dimensions) keeps its quantity
+and its total value; its unit cost is value ÷ quantity, so every balance has its own
+average.
+
+| Move              | Quantity | Value            | Qty after | Value after | Average  |
+| ----------------- | -------- | ---------------- | --------- | ----------- | -------- |
+| Receipt 100 at 50 | +100     | +5,000           | 100       | 5,000       | **50**   |
+| Receipt 50 at 56  | +50      | +2,800           | 150       | 7,800       | **52**   |
+| Issue 30          | −30      | −1,560 (30 × 52) | 120       | 6,240       | **52**   |
+| Receipt 80 at 55  | +80      | +4,400           | 200       | 10,640      | **53.2** |
+
+- **Receive**: at the line's unit cost, per base unit (the conversion factor divides it)
+  and in base currency (the exchange rate multiplies it).
+- **Issue**: at the average. The last units of a balance take all of its value left, so
+  no rounding remains.
+- **Transfer**: leaves at the source's average and comes in at the same value, which then
+  sets the receiving warehouse's average.
+- **Adjust**: down at the average; up at the line's unit cost, else at the average.
+- **Count**: only the difference, as above (see [Physical inventory](#physical-inventory)).
+- **Cancel**: reverses the original moves at their own values, not at today's average.
+
+Rules that keep the figures consistent:
+
+1. A balance at zero quantity has zero value.
+2. With stock on hand the value never goes below zero. When a reversal would take it
+   there (a dear receipt cancelled after cheaper ones were issued), the applied value is
+   adjusted and the difference is kept in the move's `variance`.
+3. A posting dated before the balance's last move is refused (`BACKDATED`): it would
+   change averages computed after it, so no repost is ever needed.
+4. Quantities have 4 decimals, unit costs 6 and values 2; all arithmetic is on exact
+   integers, so rounding does not add up.
+
 ## Error codes
 
 | Code                                                     | Status    | Meaning                                                                                       |
