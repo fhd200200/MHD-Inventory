@@ -188,6 +188,31 @@ describe("stock collections", () => {
     expect((await list(root, ITEM_STOCK)).data).toHaveLength(2);
   });
 
+  it("keep their collections unless a clear is confirmed while stock has moves", async () => {
+    const settings = async () =>
+      ((await call(root, "getSettings")).body as { data: Record<string, unknown> }).data;
+    // A field left out keeps its value.
+    expect((await call(root, "saveSettings", { lockedThrough: null })).status).toBe(200);
+    expect(await settings()).toMatchObject(SETTINGS);
+    // Clearing one is refused until confirmed, and nothing is saved.
+    const refused = await call(root, "saveSettings", { ...SETTINGS, itemsCollection: null });
+    expect(refused.status).toBe(409);
+    expect(
+      (refused.body as { errors: { code: string; details: unknown }[] }).errors[0],
+    ).toMatchObject({ code: "CONFIRM_CLEAR", details: { fields: ["itemsCollection"] } });
+    expect(await settings()).toMatchObject(SETTINGS);
+    const cleared = await call(root, "saveSettings", {
+      itemsCollection: null,
+      confirmClear: true,
+    });
+    expect(cleared.status).toBe(200);
+    expect(await settings()).toMatchObject({
+      itemsCollection: null,
+      warehousesCollection: "warehouses",
+    });
+    expect((await call(root, "saveSettings", SETTINGS)).status).toBe(200);
+  });
+
   it("make the Stock balances page, with field groups for items with many fields", async () => {
     const plan = async () =>
       (

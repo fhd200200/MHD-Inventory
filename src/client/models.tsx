@@ -5,7 +5,13 @@ import {
   SubTableColumnModel,
   TableCustomColumnModel,
 } from "@nocobase/client-v2";
-import { FlowsFloatContextMenu, tExpr, type FlowModelContext } from "@nocobase/flow-engine";
+import {
+  DragHandler,
+  Droppable,
+  FlowsFloatContextMenu,
+  tExpr,
+  type FlowModelContext,
+} from "@nocobase/flow-engine";
 import React from "react";
 import { InventoryApi, type RequestClient } from "./api";
 import { allowedOn, profileOf } from "./profileCache";
@@ -338,16 +344,22 @@ type ColumnModel = {
   };
 };
 
-/** The column's header, with the settings menu in the UI editor. */
+/**
+ * The column's header, with the settings menu and the drag handle in the UI
+ * editor, as NocoBase's own table and sub-table columns have them.
+ */
 function columnTitle(model: ColumnModel) {
   return (
-    <FlowsFloatContextMenu
-      model={model as never}
-      containerStyle={{ display: "block", padding: "11px 8px", margin: "-11px -8px" }}
-      showBorder={false}
-    >
-      <span>{model.props.title}</span>
-    </FlowsFloatContextMenu>
+    <Droppable model={model as never}>
+      <FlowsFloatContextMenu
+        model={model as never}
+        containerStyle={{ display: "block", padding: "11px 8px", margin: "-11px -8px" }}
+        showBorder={false}
+        extraToolbarItems={[{ key: "drag-handler", component: DragHandler, sort: 1 }]}
+      >
+        <span>{model.props.title}</span>
+      </FlowsFloatContextMenu>
+    </Droppable>
   );
 }
 

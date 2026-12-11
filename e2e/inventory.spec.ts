@@ -976,6 +976,30 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   const lines = () => drawer.locator(".ant-form-item", { hasText: "Lines" }).first();
   const columns = lines().getByRole("button", { name: "Fields" }).first();
   for (const c of [/^Item$/, /^Quantity$/, /^Available stock$/]) await addFrom(page, columns, c);
+  // The column moves like the others: drag it by its handle in front of "Item".
+  const heads = () => lines().locator("thead th");
+  const moveColumn = async (from: string, to: string) => {
+    await heads().filter({ hasText: from }).first().hover();
+    const handle = page.locator(".anticon-drag:visible").first();
+    await expect(handle).toBeVisible();
+    const a = await handle.boundingBox();
+    const b = await heads().filter({ hasText: to }).first().boundingBox();
+    if (!a || !b) throw new Error("The column header is not on screen.");
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x + 10, a.y + 5, { steps: 5 });
+    await page.mouse.move(b.x + 8, b.y + b.height / 2, { steps: 15 });
+    await page.waitForTimeout(300);
+    await page.mouse.up();
+    await page.mouse.move(5, 880);
+    await page.waitForTimeout(1000);
+  };
+  const order = async () =>
+    (await heads().allInnerTexts())
+      .map((t) => t.trim())
+      .filter((t) => /Item|Quantity|Available/.test(t));
+  await moveColumn("Available stock", "Item");
+  await expect.poll(order).toEqual(["Available stock", "Item", "Quantity"]);
 
   // The storekeeper's view: the column follows the lines and the warehouse as they are typed.
   await openPage(page, issuesUrl, "Issues", false);
@@ -1071,6 +1095,18 @@ test("the storekeeper sees the stock available while typing an issue", async ({
 test("an administrator creates the inventory pages", async ({ page, request }) => {
   await login(page, ADMIN.account, ADMIN.password);
   await page.goto("/admin/settings/mhd-inventory");
+  // Stock is on the books now: clearing the items collection asks first, and No keeps it.
+  await page.getByRole("tab", { name: "Stock settings" }).click();
+  const settings = page.locator(".ant-tabs-tabpane-active");
+  const items = settings.locator(".ant-form-item", { hasText: "Items collection" });
+  await items.locator(".ant-select").hover();
+  await items.locator(".ant-select-clear").click();
+  await settings.getByRole("button", { name: "Save" }).first().click();
+  const confirm = page.locator(".ant-modal-confirm", { hasText: "Clear the collection?" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(items).toContainText("Items (e2e_items)");
+
   await page.getByRole("tab", { name: "Pages" }).click();
   const tab = page.getByTestId("mhd-inv-stock-pages");
   const create = page.getByRole("button", { name: "Create inventory pages" });

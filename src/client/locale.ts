@@ -108,6 +108,11 @@ export const AR: Record<string, string> = {
   "Stock dimensions": "أبعاد المخزون",
   "Stock moves of this document": "حركات المخزون لهذا المستند",
   "Stock period closed through": "فترة المخزون مقفلة حتى",
+  "Clear the collection?": "هل تريد إفراغ المجموعة؟",
+  "Stock has moves. Without the items or warehouses collection, stock pages and reports show keys in place of names, and the stock collections lose their Item and Warehouse links.":
+    "في المخزون حركات. من غير مجموعة الأصناف أو المخازن تعرض صفحات المخزون وتقاريره المفاتيح بدل الأسماء، وتفقد مجموعات المخزون روابط الصنف والمخزن.",
+  Clear: "إفراغ",
+  Cancel: "إلغاء",
   "Stock settings": "إعدادات المخزون",
   "Stored on each move, such as the project or cost code an issue is charged to.":
     "تُسجَّل على كل حركة، مثل المشروع أو بند التكلفة الذي يُحمَّل عليه الصرف.",

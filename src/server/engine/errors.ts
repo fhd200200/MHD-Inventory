@@ -34,4 +34,5 @@ export type InventoryErrorCode =
   | "OPENING_NOT_FIRST"
   | "OPENING_COST_MISSING"
   | "PAGES_BUSY"
-  | "NO_WRITE_BACK";
+  | "NO_WRITE_BACK"
+  | "CONFIRM_CLEAR";

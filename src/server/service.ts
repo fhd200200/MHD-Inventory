@@ -227,6 +227,8 @@ const settingsInput = z
     lockedThrough: z.string().nullish(),
     itemsCollection: z.string().nullish(),
     warehousesCollection: z.string().nullish(),
+    /** Clear the item or warehouse collection although stock has moves. */
+    confirmClear: z.boolean().optional(),
   })
   .strict();
 
@@ -1508,6 +1510,14 @@ export class InventoryService {
     return documentPagePlan(this.db, toProfile(plain(row)), pageSchemaUid);
   }
 
+  /** Whether anything was ever posted: a balance or a stock move. */
+  private async hasStock() {
+    for (const name of ["mhdInvBalances", "mhdInvMoves"]) {
+      if ((await this.db.getModel(name).count()) > 0) return true;
+    }
+    return false;
+  }
+
   async saveSettings(values: unknown) {
     const input = parse(settingsInput, values);
     if (input.lockedThrough) checkDate(input.lockedThrough, "Locked through");
@@ -1517,12 +1527,28 @@ export class InventoryService {
       }
     }
     const repo = this.db.getRepository("mhdInvSettings");
+    const { confirmClear, ...given } = input;
+    // A field left out keeps its saved value; only an explicit null clears it.
+    const saved = (await this.getSettings()) as Record<string, unknown>;
     const values1 = {
-      lockedThrough: null,
-      itemsCollection: null,
-      warehousesCollection: null,
-      ...input,
+      lockedThrough: (saved.lockedThrough as string | null) ?? null,
+      itemsCollection: (saved.itemsCollection as string | null) ?? null,
+      warehousesCollection: (saved.warehousesCollection as string | null) ?? null,
+      ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)),
     };
+    // Clearing them turns item and warehouse names back into keys on every stock
+    // page, so with stock on the books it needs a second, explicit request.
+    const cleared = (["itemsCollection", "warehousesCollection"] as const).filter(
+      (f) => saved[f] && !values1[f],
+    );
+    if (cleared.length && !confirmClear && (await this.hasStock())) {
+      throw new InventoryError(
+        "CONFIRM_CLEAR",
+        `Stock has moves: clearing ${cleared.join(" and ")} shows keys in place of names. Send confirmClear: true to clear.`,
+        409,
+        { fields: cleared },
+      );
+    }
     if (await repo.findOne({ filterByTk: 1 }))
       await repo.update({ filterByTk: 1, values: values1 });
     else await repo.create({ values: { id: 1, ...values1 } });

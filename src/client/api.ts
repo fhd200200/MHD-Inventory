@@ -533,7 +533,8 @@ export class InventoryApi {
   saveReconciliation = (values: ReconciliationSettings) =>
     this.call<ReconciliationSettings>("saveReconciliation", values);
   getSettings = () => this.call<Settings>("getSettings");
-  saveSettings = (values: Settings) => this.call<Settings>("saveSettings", values);
+  saveSettings = (values: Partial<Settings> & { confirmClear?: boolean }) =>
+    this.call<Settings>("saveSettings", values);
   listWarehouseRules = () => this.call<WarehouseRule[]>("listWarehouseRules");
   saveWarehouseRule = (values: WarehouseRule) =>
     this.call<WarehouseRule>("saveWarehouseRule", values);

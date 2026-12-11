@@ -451,6 +451,7 @@ function StockFieldsCard({ api, ready }: { api: InventoryApi; ready: boolean }) 
 
 function StockSettingsTab({ api }: { api: InventoryApi }) {
   const { t } = useTranslation(NS);
+  const { modal } = App.useApp();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [rules, setRules] = useState<WarehouseRule[]>([]);
   const [metadata, setMetadata] = useState<Metadata | null>(null);
@@ -492,15 +493,33 @@ function StockSettingsTab({ api }: { api: InventoryApi }) {
         form={form}
         layout="vertical"
         style={{ maxWidth: 520 }}
-        onFinish={(v) =>
-          act(() =>
-            api.saveSettings({
-              lockedThrough: v.lockedThrough ? v.lockedThrough.format("YYYY-MM-DD") : null,
-              itemsCollection: v.itemsCollection ?? null,
-              warehousesCollection: v.warehousesCollection ?? null,
-            }),
-          )
-        }
+        onFinish={async (v) => {
+          const values = {
+            lockedThrough: v.lockedThrough ? v.lockedThrough.format("YYYY-MM-DD") : null,
+            itemsCollection: v.itemsCollection ?? null,
+            warehousesCollection: v.warehousesCollection ?? null,
+          };
+          // Stock with moves needs a second yes before a collection is cleared.
+          const refused = await api.saveSettings(values).then(
+            () => null,
+            (e: ApiError) => e,
+          );
+          if (refused?.code === "CONFIRM_CLEAR") {
+            const yes = await modal.confirm({
+              title: t("Clear the collection?"),
+              content: t(
+                "Stock has moves. Without the items or warehouses collection, stock pages and reports show keys in place of names, and the stock collections lose their Item and Warehouse links.",
+              ),
+              okText: t("Clear"),
+              okButtonProps: { danger: true },
+              cancelText: t("Cancel"),
+            });
+            if (yes) await act(() => api.saveSettings({ ...values, confirmClear: true }));
+            else await load();
+            return;
+          }
+          await act(() => (refused ? Promise.reject(refused) : Promise.resolve()));
+        }}
       >
         <Form.Item
           name="lockedThrough"
