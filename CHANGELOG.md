@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.11] - 2026-12-11
+
 ### Added
 
 - **Stock movement summary**: the stock at the start of a period, what came in, what went out and the stock at the end, in quantity and value, per item and warehouse, per item or per warehouse (as SAP's MB5B and ERPNext's Stock Balance). A cancellation lowers the column of what it reverses; per item across all warehouses, transfers are left out. A row opens its moves in the stock ledger, and the summary exports to Excel. **Create inventory pages** adds its page ([docs/api.md](docs/api.md#stock-movement-summary)).
