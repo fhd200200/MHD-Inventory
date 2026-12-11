@@ -228,10 +228,11 @@ async function makeEach<K extends PageName>(
       );
       route = String(made.routeId);
       grid = made.gridUid;
-      await followMenuTitle(api, planned, page.title);
       await save({ ...at(route), pending: at(grid) });
     }
     await page.fill({ grid, page: planned });
+    // After the fill: a page blueprint saves the page title again.
+    if (planned) await followMenuTitle(api, planned, page.title);
     await save({ ...at(route), pending: at(null), planned: at(null) });
     created.push(page.key);
   }
