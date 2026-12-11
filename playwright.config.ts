@@ -15,6 +15,8 @@ export default defineConfig({
   use: {
     baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:13000",
     viewport: { width: 1400, height: 900 },
+    // Documentation screenshots are taken at twice the pixels, for sharp text.
+    deviceScaleFactor: process.env.E2E_SCREENSHOTS ? 2 : 1,
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
     trace: "off",
