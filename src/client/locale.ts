@@ -495,6 +495,8 @@ export const AR: Record<string, string> = {
   "The reorder level is negative.": "حد إعادة الطلب سالب.",
   "The maximum stock is below the reorder level.": "الحد الأقصى للمخزون أقل من حد إعادة الطلب.",
   "Give the item and the warehouse.": "أدخل الصنف والمخزن.",
+  "Needs the items and warehouses in Stock settings":
+    "يحتاج جدولي الأصناف والمخازن في إعدادات المخزون",
   "The reorder level and maximum stock are numbers.": "حد إعادة الطلب والحد الأقصى للمخزون أرقام.",
   "Reorder levels are set for the current items and warehouses. Delete them before choosing other collections.":
     "توجد حدود إعادة طلب للأصناف والمخازن الحالية. احذفها قبل اختيار جداول أخرى.",

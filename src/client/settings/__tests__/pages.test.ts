@@ -36,6 +36,8 @@ function server(saved: Partial<InventoryPages> = {}) {
         ...(page === "balances" ? {} : { page }),
       },
     }),
+    // As the plugin's server: the stock settings, with the items and warehouses.
+    getSettings: async () => ({ itemsCollection: "items", warehousesCollection: "warehouses" }),
     // As the plugin's server: a page made with its planned key is found by it.
     getPages: async () => {
       const found = { ...pages };
@@ -278,6 +280,19 @@ describe("createInventoryPages", () => {
       pending: {},
       planned: {},
     });
+  });
+
+  it("leaves the reorder pages until the items and warehouses are set", async () => {
+    const { api } = server();
+    const bare = Object.assign(Object.create(api) as object, {
+      getSettings: async () => ({ itemsCollection: "items", warehousesCollection: null }),
+    }) as InventoryApi;
+    expect((await createInventoryPages(bare, t)).created).toEqual([
+      "balances",
+      "ledger",
+      "reconciliation",
+      "summary",
+    ]);
   });
 
   it("makes only what is missing, in the menu that is there", async () => {

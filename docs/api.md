@@ -494,7 +494,9 @@ level per warehouse (`DUPLICATE_REORDER_LEVEL`, 409). It is made once both the i
 warehouses collections are set in Stock settings, and takes the standard actions. While
 levels are set, `saveSettings` refuses other items or warehouses collections
 (`REORDER_LEVELS_IN_USE`, 409); with none set, the collection is made again for the new
-ones.
+ones. One level per item and warehouse is also a unique index. Change its fields' types or
+delete it only through the plugin: the view reads its columns, so on PostgreSQL the
+Collection Manager cannot change or drop them.
 
 The read-only `mhd_reorder_suggestions` collection (a database view) lists the levels
 whose stock on hand, all dimensions together, is below the level: `item_id`,

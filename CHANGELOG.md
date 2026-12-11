@@ -4,9 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.13] - 2026-12-11
+
 ### Added
 
-- **Reorder levels**: a level, and optionally a maximum stock, per item and warehouse (the `mhd_reorder_levels` collection), as ERPNext's Re-order Level and Odoo's reordering rules. **Below reorder level** (`mhd_reorder_suggestions`, read-only) lists the items under their level, with the quantity to order up to the maximum. The **Reorder level reached** workflow trigger runs, after the posting is saved, when a posting takes an item below its level, once until it goes back up. **Create inventory pages** adds both pages. The plugin makes no purchase documents ([docs/api.md](docs/api.md#reorder-levels)).
+- **Reorder levels**: a level, and optionally a maximum stock, per item and warehouse (the `mhd_reorder_levels` collection), as ERPNext's Re-order Level and Odoo's reordering rules. **Below reorder level** (`mhd_reorder_suggestions`, read-only) lists the items under their level, with the quantity to order up to the maximum. The **Reorder level reached** workflow trigger runs, after the posting is saved, when a posting takes an item below its level, once until it goes back up. **Create inventory pages** adds both pages once the items and warehouses collections are set in Stock settings. The plugin makes no purchase documents ([docs/api.md](docs/api.md#reorder-levels)).
 
 ## [0.1.0-alpha.12] - 2026-12-11
 

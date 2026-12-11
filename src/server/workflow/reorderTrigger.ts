@@ -61,9 +61,19 @@ export class ReorderTrigger extends Trigger {
       if (await this.looping(workflow, stack)) continue;
       for (const event of events) {
         if (!reorderMatches(workflow.config, event)) continue;
-        void this.workflow.trigger(workflow, event as never, { stack } as never);
+        // After the commit, nobody waits for it: a failure is logged, not thrown.
+        void Promise.resolve(
+          this.workflow.trigger(workflow, event as never, { stack } as never),
+        ).catch((error: unknown) => this.logFailure(workflow, error));
       }
     }
+  }
+
+  logFailure(workflow: WorkflowModel | null, error: unknown) {
+    this.workflow.app.logger.error("Reorder level reached: a workflow could not start", {
+      workflowId: workflow?.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 
   private async looping(workflow: WorkflowModel, stack: Array<string | number>) {
