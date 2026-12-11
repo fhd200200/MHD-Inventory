@@ -1770,9 +1770,15 @@ test("an administrator spreads freight over two receipts as a landed cost", asyn
   await docShot(page, "landed-cost-profile");
   await page.getByTestId("mhd-inv-save-profile").click();
   await expect(page.locator(".ant-modal-wrap:visible")).toHaveCount(0);
-  const profiles = await admin<Array<{ collectionName: string; config: Record<string, unknown> }>>(
-    "mhdInventory:listProfiles",
-  );
+  const profiles = await admin<
+    Array<{
+      collectionName: string;
+      title: string;
+      transactionType: string;
+      enabled: boolean;
+      config: Record<string, unknown>;
+    }>
+  >("mhdInventory:listProfiles");
   const saved = profiles.find((p) => p.collectionName === "e2e_charges");
   expect(saved?.config.landedCost).toEqual({
     total: "doc.total",
@@ -1781,7 +1787,10 @@ test("an administrator spreads freight over two receipts as a landed cost", asyn
   });
   // The receipts as the source, with the receipt's warehouse.
   await admin("mhdInventory:saveProfile", {
-    ...saved,
+    collectionName: saved?.collectionName,
+    title: saved?.title,
+    transactionType: saved?.transactionType,
+    enabled: saved?.enabled,
     config: {
       ...saved?.config,
       getItemsFrom: [
