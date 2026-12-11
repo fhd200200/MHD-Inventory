@@ -29,13 +29,24 @@ function server(saved: Partial<InventoryPages> = {}) {
     );
   const api = {
     // As the plugin's server: the Stock balances page's blueprint.
-    stockPagePlan: async (pageSchemaUid: string) => ({
-      blueprint: { mode: "replace", target: { pageSchemaUid } },
+    stockPagePlan: async (pageSchemaUid: string, page = "balances") => ({
+      blueprint: {
+        mode: "replace",
+        target: { pageSchemaUid },
+        ...(page === "balances" ? {} : { page }),
+      },
     }),
     // As the plugin's server: a page made with its planned key is found by it.
     getPages: async () => {
       const found = { ...pages };
-      for (const key of ["balances", "ledger", "reconciliation", "summary"] as const) {
+      for (const key of [
+        "balances",
+        "ledger",
+        "reconciliation",
+        "summary",
+        "reorderLevels",
+        "reorderSuggestions",
+      ] as const) {
         const uid = pages.planned?.[key];
         if (!found[key] && uid && made.has(uid)) found[key] = made.get(uid)?.route ?? null;
       }
@@ -164,7 +175,7 @@ describe("createInventoryPages", () => {
     const { api, titles } = server();
     await createInventoryPages(api, t);
     const saves = titles.filter((r) => r.url === "flowModels:save");
-    expect(saves).toHaveLength(4);
+    expect(saves).toHaveLength(6);
     expect(saves[0]?.data).toMatchObject({
       uid: "page-102",
       use: "RootPageModel",
@@ -180,7 +191,7 @@ describe("createInventoryPages", () => {
     // Run again: pages made before are put right the same way, once.
     titles.length = 0;
     await createInventoryPages(api, t);
-    expect(titles.filter((r) => r.url === "desktopRoutes:get")).toHaveLength(4);
+    expect(titles.filter((r) => r.url === "desktopRoutes:get")).toHaveLength(6);
   });
 
   it("leaves a page title the administrator chose", async () => {
@@ -202,7 +213,14 @@ describe("createInventoryPages", () => {
   it("makes the menu and a page for each block, and records them", async () => {
     const { api, requests, pages } = server();
     expect(await createInventoryPages(api, t)).toEqual({
-      created: ["balances", "ledger", "reconciliation", "summary"],
+      created: [
+        "balances",
+        "ledger",
+        "reconciliation",
+        "summary",
+        "reorderLevels",
+        "reorderSuggestions",
+      ],
       kept: [],
     });
     expect(requests[0]).toEqual({
@@ -245,12 +263,18 @@ describe("createInventoryPages", () => {
       "StockReconciliationBlockModel",
       "StockMovementSummaryBlockModel",
     ]);
+    // The reorder pages: tables of their collections, from the server's blueprints.
+    expect(
+      requests.filter((r) => r.url === "flowSurfaces:applyBlueprint").map((r) => r.data.page),
+    ).toEqual([undefined, "reorderLevels", "reorderSuggestions"]);
     expect(pages()).toEqual({
       group: "101",
       balances: "102",
       ledger: "103",
       reconciliation: "104",
       summary: "105",
+      reorderLevels: "106",
+      reorderSuggestions: "107",
       pending: {},
       planned: {},
     });
@@ -262,10 +286,12 @@ describe("createInventoryPages", () => {
       balances: "8",
       reconciliation: "9",
       summary: "10",
+      reorderLevels: "11",
+      reorderSuggestions: "12",
     });
     expect(await createInventoryPages(api, t)).toEqual({
       created: ["ledger"],
-      kept: ["balances", "reconciliation", "summary"],
+      kept: ["balances", "reconciliation", "summary", "reorderLevels", "reorderSuggestions"],
     });
     expect(requests.map((r) => r.url)).toEqual(["flowSurfaces:createPage", "flowModels:save"]);
     expect(requests[0]?.data.parentMenuRouteId).toBe("7");
@@ -279,10 +305,19 @@ describe("createInventoryPages", () => {
       ledger: "3",
       reconciliation: "4",
       summary: "5",
+      reorderLevels: "6",
+      reorderSuggestions: "7",
     });
     expect(await createInventoryPages(api, t)).toEqual({
       created: [],
-      kept: ["balances", "ledger", "reconciliation", "summary"],
+      kept: [
+        "balances",
+        "ledger",
+        "reconciliation",
+        "summary",
+        "reorderLevels",
+        "reorderSuggestions",
+      ],
     });
     expect(requests).toEqual([]);
   });
@@ -299,6 +334,8 @@ describe("createInventoryPages", () => {
       "ledger",
       "reconciliation",
       "summary",
+      "reorderLevels",
+      "reorderSuggestions",
     ]);
   });
 
@@ -313,7 +350,7 @@ describe("createInventoryPages", () => {
     expect(pages()).toMatchObject({ ledger: "103", pending: { ledger: "grid103" } });
     requests.length = 0;
     expect(await createInventoryPages(api, t)).toEqual({
-      created: ["ledger", "reconciliation", "summary"],
+      created: ["ledger", "reconciliation", "summary", "reorderLevels", "reorderSuggestions"],
       kept: ["balances"],
     });
     expect(requests.map((r) => [r.url, r.data.parentId ?? r.data.title])).toEqual([
@@ -322,6 +359,12 @@ describe("createInventoryPages", () => {
       ["flowModels:save", "grid104"],
       ["flowSurfaces:createPage", "«Stock movement summary»"],
       ["flowModels:save", "grid105"],
+      ["flowSurfaces:createPage", "«Reorder levels»"],
+      ["flowSurfaces:applyBlueprint", undefined],
+      ["flowSurfaces:createPage", "«Below reorder level»"],
+      ["flowSurfaces:applyBlueprint", undefined],
+      ["flowSurfaces:get", undefined],
+      ...Array.from({ length: 4 }, () => ["flowSurfaces:removeNode", undefined]),
     ]);
     expect(pages()).toMatchObject({ ledger: "103", pending: {} });
   });
@@ -335,7 +378,7 @@ describe("createInventoryPages", () => {
     const uid = pages().planned?.ledger;
     requests.length = 0;
     expect(await createInventoryPages(api, t)).toEqual({
-      created: ["ledger", "reconciliation", "summary"],
+      created: ["ledger", "reconciliation", "summary", "reorderLevels", "reorderSuggestions"],
       kept: ["balances"],
     });
     expect(requests.map((r) => [r.url, r.data.parentId ?? r.data.title])).toEqual([
@@ -345,6 +388,12 @@ describe("createInventoryPages", () => {
       ["flowModels:save", "grid104"],
       ["flowSurfaces:createPage", "«Stock movement summary»"],
       ["flowModels:save", "grid105"],
+      ["flowSurfaces:createPage", "«Reorder levels»"],
+      ["flowSurfaces:applyBlueprint", undefined],
+      ["flowSurfaces:createPage", "«Below reorder level»"],
+      ["flowSurfaces:applyBlueprint", undefined],
+      ["flowSurfaces:get", undefined],
+      ...Array.from({ length: 4 }, () => ["flowSurfaces:removeNode", undefined]),
     ]);
     expect(pages()).toMatchObject({ ledger: "103", pending: {}, planned: {} });
   });
@@ -359,7 +408,7 @@ describe("createInventoryPages", () => {
     });
     await createInventoryPages(first, t);
     await expect(second).rejects.toMatchObject({ code: "PAGES_BUSY" });
-    expect(requests.filter((r) => r.url === "flowSurfaces:createPage")).toHaveLength(4);
+    expect(requests.filter((r) => r.url === "flowSurfaces:createPage")).toHaveLength(6);
     expect(holder()).toBeUndefined();
     // A run that fails lets go too, so the next one can start at once.
     const { api: other } = server();
@@ -370,7 +419,14 @@ describe("createInventoryPages", () => {
       ),
     ).rejects.toThrow("offline");
     await expect(createInventoryPages(other, t)).resolves.toMatchObject({
-      created: ["balances", "ledger", "reconciliation", "summary"],
+      created: [
+        "balances",
+        "ledger",
+        "reconciliation",
+        "summary",
+        "reorderLevels",
+        "reorderSuggestions",
+      ],
     });
   });
 

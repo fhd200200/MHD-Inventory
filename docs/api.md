@@ -109,7 +109,7 @@ change is not updated itself. A profile with nothing in `writeBack` is refused
 
 ## Workflows
 
-With the workflow plugin enabled, the plugin adds a trigger and a node.
+With the workflow plugin enabled, the plugin adds two triggers and a node.
 
 ### Trigger "Inventory event" (`mhd-inventory-event`)
 
@@ -152,6 +152,25 @@ A cancel's moves are the reversal (opposite signs).
 reused. A cost entry keyed by it, with a unique index on that key, cannot be written
 twice: a second write fails, and in a synchronous workflow that undoes the posting
 instead of duplicating the cost.
+
+### Trigger "Reorder level reached" (`mhd-inventory-reorder`)
+
+Runs, after the posting is committed, for each item a posting (or a cancel) takes below
+its [reorder level](#reorder-levels) in a warehouse: the stock on hand was at the level
+or above before, and is below it after. Staying below raises nothing more; the trigger
+runs again only once the stock has gone back up to the level and down again.
+
+| Config       | Meaning                                        |
+| ------------ | ---------------------------------------------- |
+| `warehouses` | Only these warehouses (their keys); empty: all |
+
+The event (`$context`): `item`, `warehouse`, `quantity` (on hand after),
+`quantityBefore`, `minQty`, `maxQty` (or null), `suggestedQty` (the maximum, or else
+the level, less the stock on hand), `postingId`, `kind`, `sourceCollection` and
+`sourceId`. A workflow that already ran in the chain that posted (through a Post node)
+is not started again by that posting. Postings of an item with a level lock the level
+first, so postings on different lots at the same time raise a drop once. Numbers are decimal strings. Use it to notify a buyer or to make a purchase
+request; the plugin makes no purchase documents.
 
 ### Node "Inventory: Post document" (`mhd-inventory-post`)
 
@@ -312,17 +331,22 @@ Refused with `INVALID_INPUT` while neither collection is set.
 `stockPagePlan` (configure) returns the `flowSurfaces:applyBlueprint` input for the
 Stock balances page: a table of `mhd_stock_balances` with item, warehouse, quantity,
 unit cost, value and last posting date, without zero rows, and the Filter, Refresh and
-Export actions.
+Export actions. With `page: "reorderLevels"` it returns the Reorder levels page (a table
+of `mhd_reorder_levels` with Add new, Edit and Delete), and with
+`page: "reorderSuggestions"` the Below reorder level page; both need the items and
+warehouses collections (`INVALID_INPUT` otherwise).
 
 ## Default pages
 
 In **Settings > MHD Inventory > Pages**, **Create inventory pages** makes an
-**Inventory** menu with three pages: **Stock balances**, a table of the
-`mhd_stock_balances` collection, and **Stock ledger** and **Stock reconciliation**, each
-with its block. It uses NocoBase's page builder (`flowSurfaces:createMenu` and
-`flowSurfaces:createPage`; for the balances `flowSurfaces:applyBlueprint` with
-`stockPagePlan`, then `flowSurfaces:removeNode` for the write actions the builder adds
-to a table; for the others it saves the block as the UI editor does), so they are
+**Inventory** menu with six pages: **Stock balances**, a table of the
+`mhd_stock_balances` collection; **Stock ledger**, **Stock consistency check** and
+**Stock movement summary**, each with its block; and **Reorder levels** and **Below
+reorder level**, tables of the [reorder collections](#reorder-levels). It uses NocoBase's
+page builder (`flowSurfaces:createMenu` and `flowSurfaces:createPage`; for the tables
+`flowSurfaces:applyBlueprint` with `stockPagePlan`, then, on the read-only ones,
+`flowSurfaces:removeNode` for the write actions the builder adds to a table; for the
+others it saves the block as the UI editor does), so they are
 ordinary pages: change them, move them, or give roles access
 to them like any page. It needs the configure permission and the right to edit the UI.
 
@@ -460,6 +484,29 @@ To count from a sheet, export the warehouse's rows of `mhd_stock_balances` (the 
 balances page, filtered by warehouse), write the counted quantities, and bring the
 lines in with the Import button of the count's lines, as for opening balances.
 
+## Reorder levels
+
+A reorder level (ERPNext's Re-order Level, Odoo's minimum of a reordering rule, SAP's
+reorder point) is set per item and warehouse in the `mhd_reorder_levels` collection:
+`item_id`, `warehouse_id`, `min_qty` (the level, required, not negative) and `max_qty`
+(optional, not below the level), with the links `item` and `warehouse`. An item has one
+level per warehouse (`DUPLICATE_REORDER_LEVEL`, 409). It is made once both the items and
+warehouses collections are set in Stock settings, and takes the standard actions. While
+levels are set, `saveSettings` refuses other items or warehouses collections
+(`REORDER_LEVELS_IN_USE`, 409); with none set, the collection is made again for the new
+ones.
+
+The read-only `mhd_reorder_suggestions` collection (a database view) lists the levels
+whose stock on hand, all dimensions together, is below the level: `item_id`,
+`warehouse_id`, `quantity` (on hand), `min_qty`, `max_qty` and `suggested_qty` (the
+maximum, or else the level, less the stock on hand), with the same links.
+
+Access: `pm.mhd-inventory.view` (and the other inventory permissions) read both;
+`pm.mhd-inventory.configure` also creates, updates and deletes levels. Like the stock
+collections, the suggestions are left out of a role's general actions, since they show
+the stock on hand. The **Reorder level reached** trigger runs a workflow when a posting
+takes an item below its level ([Workflows](#trigger-reorder-level-reached-mhd-inventory-reorder)).
+
 ## Reconciliation
 
 Shown in the UI as the **Stock consistency check** block and the **Consistency check**
@@ -505,6 +552,41 @@ The cost source (`saveReconciliation`, permission `pm.mhd-inventory.configure`):
 A cost workflow on the Inventory event fills these fields from `sourceCollection`,
 `sourceId` and the moves' values.
 
+## Valuation (moving average)
+
+Stock is valued at the moving average, as SAP's price control V and ERPNext's Moving
+Average. Each balance (an item in a warehouse, with its dimensions) keeps its quantity
+and its total value; its unit cost is value ÷ quantity, so every balance has its own
+average.
+
+| Move              | Quantity | Value            | Qty after | Value after | Average  |
+| ----------------- | -------- | ---------------- | --------- | ----------- | -------- |
+| Receipt 100 at 50 | +100     | +5,000           | 100       | 5,000       | **50**   |
+| Receipt 50 at 56  | +50      | +2,800           | 150       | 7,800       | **52**   |
+| Issue 30          | −30      | −1,560 (30 × 52) | 120       | 6,240       | **52**   |
+| Receipt 80 at 55  | +80      | +4,400           | 200       | 10,640      | **53.2** |
+
+- **Receive**: at the line's unit cost, per base unit (the conversion factor divides it)
+  and in base currency (the exchange rate multiplies it).
+- **Issue**: at the average. The last units of a balance take all of its value left, so
+  no rounding remains.
+- **Transfer**: leaves at the source's average and comes in at the same value, which then
+  sets the receiving warehouse's average.
+- **Adjust**: down at the average; up at the line's unit cost, else at the average.
+- **Count**: only the difference, as above (see [Physical inventory](#physical-inventory)).
+- **Cancel**: reverses the original moves at their own values, not at today's average.
+
+Rules that keep the figures consistent:
+
+1. A balance at zero quantity has zero value.
+2. With stock on hand the value never goes below zero. When a reversal would take it
+   there (a dear receipt cancelled after cheaper ones were issued), the applied value is
+   adjusted and the difference is kept in the move's `variance`.
+3. A posting dated before the balance's last move is refused (`BACKDATED`): it would
+   change averages computed after it, so no repost is ever needed.
+4. Quantities have 4 decimals, unit costs 6 and values 2; all arithmetic is on exact
+   integers, so rounding does not add up.
+
 ## Error codes
 
 | Code                                                     | Status    | Meaning                                                                                       |
@@ -525,4 +607,6 @@ A cost workflow on the Inventory event fills these fields from `sourceCollection
 | `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero                                        |
 | `COUNT_QTY_MISSING`                                      | 400       | A count line without a counted quantity (0 is a quantity)                                     |
 | `COUNT_COST_MISSING`                                     | 400       | Stock found by a count, of an item with no average cost in the warehouse, without a unit cost |
+| `DUPLICATE_REORDER_LEVEL`                                | 409       | A second reorder level for the same item and warehouse                                        |
+| `REORDER_LEVELS_IN_USE`                                  | 409       | Other items or warehouses collection chosen while reorder levels are set                      |
 | `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing                                 |

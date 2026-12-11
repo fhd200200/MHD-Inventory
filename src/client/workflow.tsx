@@ -9,6 +9,7 @@ import { NS } from "./locale";
 /** The trigger and node types; the same on the server. */
 export const EVENT_TRIGGER = "mhd-inventory-event";
 export const POST_INSTRUCTION = "mhd-inventory-post";
+export const REORDER_TRIGGER = "mhd-inventory-reorder";
 
 /** What this file uses of `@nocobase/plugin-workflow/client-v2`, loaded at run time. */
 interface WorkflowClientModule {
@@ -119,6 +120,20 @@ function toOptions(
   }
   return out;
 }
+
+const REORDER_FIELDS: EventField[] = [
+  { key: "item", label: "Item", type: "string" },
+  { key: "warehouse", label: "Warehouse", type: "string" },
+  { key: "quantity", label: "On hand", type: "number" },
+  { key: "quantityBefore", label: "On hand before", type: "number" },
+  { key: "minQty", label: "Reorder level", type: "number" },
+  { key: "maxQty", label: "Maximum stock", type: "number" },
+  { key: "suggestedQty", label: "Quantity to order", type: "number" },
+  { key: "kind", label: "Event (post or cancel)", type: "string" },
+  { key: "postingId", label: "Posting ID", type: "string" },
+  { key: "sourceCollection", label: "Document collection", type: "string" },
+  { key: "sourceId", label: "Document ID", type: "string" },
+];
 
 const RESULT_FIELDS: EventField[] = [
   { key: "postingId", label: "Posting ID", type: "string" },
@@ -291,6 +306,68 @@ function makePostFieldset(api: InventoryApi, wf: WorkflowClientModule) {
   };
 }
 
+/** The warehouses, by name when the stock settings name their collection. */
+function useWarehouseOptions(api: InventoryApi) {
+  const [options, setOptions] = useState<Array<{ label: string; value: string }>>([]);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const { warehousesCollection: name } = await api.getSettings();
+      if (!name) return;
+      const meta = await api.request<{ filterTargetKey?: string; titleField?: string } | null>(
+        "collections:get",
+        { filterByTk: name },
+        "get",
+      );
+      const key = meta?.filterTargetKey ?? "id";
+      const rows = await api.request<Array<Record<string, unknown>>>(
+        `${name}:list`,
+        { paginate: false },
+        "get",
+      );
+      // The collection's title field, else a name or title, else the key.
+      const label = (r: Record<string, unknown>) =>
+        [meta?.titleField, "name", "title"]
+          .map((f) => (f ? r[f] : undefined))
+          .find((v) => typeof v === "string" && v !== "") ?? r[key];
+      if (live) {
+        setOptions((rows ?? []).map((r) => ({ value: String(r[key]), label: String(label(r)) })));
+      }
+    })().catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [api]);
+  return options;
+}
+
+function makeReorderFieldset(api: InventoryApi) {
+  return function ReorderFieldset() {
+    const { t } = useTranslation(NS);
+    const warehouses = useWarehouseOptions(api);
+    return (
+      <>
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={t(
+            "Runs once when a posting takes an item's stock in a warehouse below its reorder level, after the posting is saved. It runs again only after the stock has gone back up to the level.",
+          )}
+        />
+        <Form.Item
+          name={["config", "warehouses"]}
+          label={t("Warehouses")}
+          tooltip={t("Only these warehouses start the workflow.")}
+          extra={t("Leave empty for all warehouses.")}
+        >
+          <Select mode="multiple" allowClear options={warehouses} optionFilterProp="label" />
+        </Form.Item>
+      </>
+    );
+  };
+}
+
 function loadWorkflowModule(app: HostApp): Promise<WorkflowClientModule | null> {
   const requirejs = app.requirejs?.requirejs;
   if (!requirejs) return Promise.resolve(null);
@@ -304,7 +381,7 @@ function loadWorkflowModule(app: HostApp): Promise<WorkflowClientModule | null> 
 }
 
 /**
- * Adds the "Inventory event" trigger and the "Inventory: Post document" node to the
+ * Adds the "Inventory event" and "Reorder level reached" triggers and the "Inventory: Post document" node to the
  * workflow editor, when the workflow plugin is enabled.
  */
 export async function registerWorkflow(app: HostApp, api: InventoryApi): Promise<void> {
@@ -322,6 +399,7 @@ export async function registerWorkflow(app: HostApp, api: InventoryApi): Promise
     .catch(() => undefined);
   const TriggerFieldset = makeTriggerFieldset(api);
   const PostFieldset = makePostFieldset(api, wf);
+  const ReorderFieldset = makeReorderFieldset(api);
 
   class InventoryEventTrigger extends (wf.Trigger as new () => object) {
     title = t("Inventory event");
@@ -337,6 +415,20 @@ export async function registerWorkflow(app: HostApp, api: InventoryApi): Promise
     }
     useVariables(_config: unknown, options?: { types?: unknown[] }) {
       return toOptions(EVENT_FIELDS, t, options?.types);
+    }
+  }
+
+  class ReorderLevelTrigger extends (wf.Trigger as new () => object) {
+    title = t("Reorder level reached");
+    description = t(
+      "Runs when a posting takes an item's stock in a warehouse below its reorder level, with the quantity to order.",
+    );
+    FieldsetLoader = async () => ({ default: ReorderFieldset });
+    createDefaultConfig() {
+      return { warehouses: [] };
+    }
+    useVariables(_config: unknown, options?: { types?: unknown[] }) {
+      return toOptions(REORDER_FIELDS, t, options?.types);
     }
   }
 
@@ -362,5 +454,6 @@ export async function registerWorkflow(app: HostApp, api: InventoryApi): Promise
   // Classes, not instances: the main app checks instances against its own copy of the
   // base classes.
   plugin.registerTrigger(EVENT_TRIGGER, InventoryEventTrigger);
+  plugin.registerTrigger(REORDER_TRIGGER, ReorderLevelTrigger);
   plugin.registerInstruction(POST_INSTRUCTION, PostDocumentInstruction);
 }

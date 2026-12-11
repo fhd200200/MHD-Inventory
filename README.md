@@ -28,7 +28,7 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    Stock balances collection), **Stock ledger**
    (every move, by item, warehouse, type and dates), **Stock consistency check** and
    **Stock movement summary** (opening, in, out and closing stock of a period, per item
-   and warehouse, with an Excel export).
+   and warehouse, with an Excel export), **Reorder levels** and **Below reorder level**.
    On the same tab, **Make page** next to a document type makes its page: the list with
    Post and Cancel posting, the add and edit forms with the lines and **Available**, and
    the view with the document's stock moves.
@@ -58,11 +58,16 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    warehouse stock (for a count, the quantity left empty) or another document's lines
    with what is left of each (a receipt from a purchase order). The form's **Get items
    from** button puts them in. See [docs/api.md](docs/api.md#get-items-from).
-9. To check the numbers, set where the cost entries are in **Consistency check** settings,
-   and add the block **Stock consistency check** to a page. It shows, up to a date, any
-   balance that does not match its moves and any document whose stock value does not
-   match its cost entries, with an export for Excel. See
-   [docs/api.md](docs/api.md#reconciliation).
+9. For reorder levels, set the level (and, if wanted, the maximum stock) of an item in a
+   warehouse on the **Reorder levels** page. **Below reorder level** lists what is under
+   its level, with the quantity to order, and a workflow on the **Reorder level reached**
+   trigger runs when a posting takes an item below it, for example to notify a buyer.
+   The plugin makes no purchase documents. See [docs/api.md](docs/api.md#reorder-levels).
+10. To check the numbers, set where the cost entries are in **Consistency check** settings,
+    and add the block **Stock consistency check** to a page. It shows, up to a date, any
+    balance that does not match its moves and any document whose stock value does not
+    match its cost entries, with an export for Excel. See
+    [docs/api.md](docs/api.md#reconciliation).
 
 ## Stock collections
 

@@ -6,7 +6,13 @@ import { DocumentGuards } from "./guards";
 import { Ledger } from "./ledger";
 import { BUILT_IN_TYPES, COLLECTIONS, INTERNAL_PREFIX, RESOURCE } from "./schema";
 import { InventoryService, loadRules } from "./service";
-import { ITEM_STOCK, mayViewStock, STOCK_BALANCES, syncStockViews } from "./stockViews";
+import { ITEM_STOCK, mayViewStock, STOCK_BALANCES } from "./stockViews";
+import {
+  guardReorderLevels,
+  REORDER_LEVELS,
+  REORDER_SUGGESTIONS,
+  syncCollections,
+} from "./reorder";
 
 type GuardFn = (error: unknown) => boolean;
 type RenderFn = (error: unknown, ctx: Context) => void;
@@ -65,10 +71,12 @@ export default class MhdInventoryServer extends Plugin {
     for (const options of COLLECTIONS) this.db.collection(options);
     // The stock collections are left out of a role's general actions: a role reads stock
     // only when given View on them one by one (or the plugin's permissions), as before
-    // they existed, not through a View on every collection. The ACL plugin adds every
+    // they existed, not through a View on every collection. The same goes for the items
+    // below their reorder level, which show the stock on hand. The ACL plugin adds every
     // collection to the general actions as it is defined; this runs after it.
+    const stockCollections = new Set([STOCK_BALANCES, ITEM_STOCK, REORDER_SUGGESTIONS]);
     const keepOut = (collection: { name: string }) => {
-      if (collection.name !== STOCK_BALANCES && collection.name !== ITEM_STOCK) return;
+      if (!stockCollections.has(collection.name)) return;
       if (this.app.acl.getStrategyResources()) this.app.acl.removeStrategyResource(collection.name);
     };
     this.db.on("afterDefineCollection", keepOut);
@@ -91,11 +99,12 @@ export default class MhdInventoryServer extends Plugin {
       const { registerWorkflow } = await import("./workflow");
       registerWorkflow(workflow as Parameters<typeof registerWorkflow>[0], this.service);
     }
+    guardReorderLevels(this.db);
     this.app.on("afterStart", () => this.guards.start());
     // The stock collections (database views): made, or brought up to date, at each start.
     this.app.on("afterStart", async () => {
       try {
-        await syncStockViews(this.db, await this.service.getSettings());
+        await syncCollections(this.db, await this.service.getSettings());
       } catch (error) {
         this.log.error("Could not make the stock collections", { error });
       }
@@ -206,14 +215,21 @@ export default class MhdInventoryServer extends Plugin {
     });
 
     // Each action is allowed only to roles with the matching permission (root has all).
-    // Reading stock includes the stock collections.
+    // Reading stock includes the stock collections and the reorder levels; the settings
+    // include editing the levels.
     const actions = (names: string[]) => [
       ...names.map((n) => `${RESOURCE}:${n}`),
-      ...[STOCK_BALANCES, ITEM_STOCK].flatMap((c) => [`${c}:list`, `${c}:get`]),
+      ...[STOCK_BALANCES, ITEM_STOCK, REORDER_SUGGESTIONS, REORDER_LEVELS].flatMap((c) => [
+        `${c}:list`,
+        `${c}:get`,
+      ]),
     ];
     this.app.acl.registerSnippet({
       name: `${SNIPPET}.configure`,
-      actions: actions([...CONFIGURE_ACTIONS, ...READ_STOCK]),
+      actions: [
+        ...actions([...CONFIGURE_ACTIONS, ...READ_STOCK]),
+        ...["create", "update", "destroy"].map((a) => `${REORDER_LEVELS}:${a}`),
+      ],
     });
     this.app.acl.registerSnippet({
       name: `${SNIPPET}.post`,

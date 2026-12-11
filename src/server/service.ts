@@ -26,7 +26,15 @@ import {
 import { documentPagePlan } from "./documentPage";
 import { ItemsFetcher } from "./getItems";
 import { RESOURCE } from "./schema";
-import { addStockFields, stockBalancesBlueprint, syncStockViews } from "./stockViews";
+import { addStockFields, stockBalancesBlueprint } from "./stockViews";
+import {
+  checkReorderTargets,
+  lockReorderLevels,
+  reorderBlueprint,
+  reorderCrossings,
+  type ReorderEvent,
+  syncCollections,
+} from "./reorder";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
 import { consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
 import { MovementSummarizer } from "./movements";
@@ -50,7 +58,15 @@ import {
 } from "./reconcile";
 
 /** The pages "Create inventory pages" makes: a menu group and the stock pages in it. */
-export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation", "summary"] as const;
+export const PAGE_KEYS = [
+  "group",
+  "balances",
+  "ledger",
+  "reconciliation",
+  "summary",
+  "reorderLevels",
+  "reorderSuggestions",
+] as const;
 /** How long a run of "Create inventory pages" holds the pages after each of its calls. */
 export const PAGES_RUN_MS = 2 * 60 * 1000;
 /**
@@ -58,7 +74,7 @@ export const PAGES_RUN_MS = 2 * 60 * 1000;
  * document collection with a profile, as `doc:<collection>`.
  */
 export type PageKey = (typeof PAGE_KEYS)[number] | `doc:${string}`;
-const PAGE_KEY = /^(group|balances|summary|ledger|reconciliation|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$/;
+const PAGE_KEY = new RegExp(`^(${PAGE_KEYS.join("|")}|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$`);
 const isPageKey = (key: string): key is PageKey => PAGE_KEY.test(key);
 /** The pages recorded: the fixed ones, and each document page saved so far. */
 const pageKeys = (saved: Row): PageKey[] => [
@@ -292,6 +308,15 @@ export class InventoryService {
    * synchronous workflow that fails there undoes the whole posting.
    */
   emit: EventSink = async () => undefined;
+  /**
+   * Raises "Reorder level reached" for each item a Post or Cancel took below its level,
+   * once the posting has committed. Unset without the workflow plugin; `wanted` tells
+   * whether any enabled workflow listens, so nothing is read otherwise.
+   */
+  reorder: {
+    wanted: () => boolean;
+    raise: (events: ReorderEvent[], stack: Array<string | number>) => void;
+  } | null = null;
 
   constructor(
     private readonly db: Database,
@@ -331,6 +356,9 @@ export class InventoryService {
       }
       await this.checkCondition(profile, doc.key, transaction);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
+      if (this.reorder?.wanted()) {
+        await lockReorderLevels(this.db, stockLines(doc.lines).lines, transaction);
+      }
       const result = await this.ledger.postIn(transaction, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
@@ -358,6 +386,7 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.emit(event, { transaction, stack: options.stack });
+      await this.raiseReorder(result, profile.collectionName, doc.key, transaction, options.stack);
       return result;
     });
   }
@@ -393,6 +422,9 @@ export class InventoryService {
       }
       const postingDate = input.postingDate ?? today();
       const reason = input.reason ?? null;
+      if (this.reorder?.wanted()) {
+        await lockReorderLevels(this.db, stockLines(doc.lines).lines, transaction);
+      }
       const result = await this.ledger.cancelIn(transaction, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
@@ -410,6 +442,7 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.emit(event, { transaction, stack: options.stack });
+      await this.raiseReorder(result, profile.collectionName, doc.key, transaction, options.stack);
       return result;
     });
   }
@@ -623,6 +656,33 @@ export class InventoryService {
     } finally {
       await transaction.rollback();
     }
+  }
+
+  /**
+   * Items the posting took below their reorder level, raised once it has committed,
+   * with the executions that led here (a workflow that posts is not started again by
+   * its own posting).
+   */
+  private async raiseReorder(
+    result: PostingResult,
+    sourceCollection: string,
+    sourceId: string,
+    transaction: Transaction,
+    stack: Array<string | number> = [],
+  ) {
+    const reorder = this.reorder;
+    if (!reorder?.wanted()) return;
+    const events = await reorderCrossings(
+      this.db,
+      result,
+      { sourceCollection, sourceId },
+      transaction,
+    );
+    if (events.length === 0) return;
+    // After the outermost transaction (a Post node runs inside its workflow's).
+    let root = transaction as Transaction & { parent?: Transaction };
+    while (root.parent) root = root.parent as Transaction & { parent?: Transaction };
+    root.afterCommit(() => reorder.raise(events, stack));
   }
 
   /**
@@ -1639,25 +1699,37 @@ export class InventoryService {
         { fields: cleared },
       );
     }
+    await checkReorderTargets(this.db, values1);
     if (await repo.findOne({ filterByTk: 1 }))
       await repo.update({ filterByTk: 1, values: values1 });
     else await repo.create({ values: { id: 1, ...values1 } });
     // The stock collections link to the item and warehouse collections set here.
-    await syncStockViews(this.db, values1);
+    await syncCollections(this.db, values1);
     return this.getSettings();
   }
 
-  /** The Stock balances page: see {@link stockBalancesBlueprint}. */
+  /**
+   * A page "Create inventory pages" makes from a blueprint: the Stock balances (see
+   * {@link stockBalancesBlueprint}), or the reorder levels and what is below them.
+   */
   async stockPagePlan(values: unknown) {
-    const { pageSchemaUid } = parse(
-      z.object({ pageSchemaUid: z.string().min(1) }).strict(),
+    const { pageSchemaUid, page } = parse(
+      z
+        .object({
+          pageSchemaUid: z.string().min(1),
+          page: z.enum(["balances", "reorderLevels", "reorderSuggestions"]).default("balances"),
+        })
+        .strict(),
       values,
     );
     const settings = (await this.getSettings()) as {
       itemsCollection?: string | null;
       warehousesCollection?: string | null;
     };
-    await syncStockViews(this.db, settings);
+    await syncCollections(this.db, settings);
+    if (page !== "balances") {
+      return { blueprint: await reorderBlueprint(this.db, settings, page, pageSchemaUid) };
+    }
     return { blueprint: await stockBalancesBlueprint(this.db, settings, pageSchemaUid) };
   }
 
@@ -1673,7 +1745,7 @@ export class InventoryService {
         "Choose the item and warehouse collections in the stock settings first.",
       );
     }
-    await syncStockViews(this.db, settings);
+    await syncCollections(this.db, settings);
     return addStockFields(this.db, settings);
   }
 

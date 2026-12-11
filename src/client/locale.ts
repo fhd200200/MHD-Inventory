@@ -474,6 +474,30 @@ export const AR: Record<string, string> = {
     "الوارد والمنصرف لنوع الحركة المختار فقط؛ أما رصيد أول المدة وآخر المدة فللمخزون كله.",
   "Values are at each move's cost when it was posted. A cancellation lowers the column of what it reverses. Open a row to see its moves.":
     "القيم بتكلفة كل حركة وقت ترحيلها. إلغاء الترحيل يُنقص العمود الذي تقع فيه الحركة الأصلية. افتح الصف لعرض حركاته.",
+  "Reorder levels": "حدود إعادة الطلب",
+  "Below reorder level": "أقل من حد إعادة الطلب",
+  "Reorder level": "حد إعادة الطلب",
+  "Reorder level reached": "الوصول إلى حد إعادة الطلب",
+  "Maximum stock": "الحد الأقصى للمخزون",
+  "Quantity to order": "الكمية المقترح طلبها",
+  "On hand": "الرصيد الحالي",
+  "On hand before": "الرصيد قبل الترحيل",
+  Warehouses: "المخازن",
+  "Only these warehouses start the workflow.": "لا يبدأ سير العمل إلا من هذه المخازن.",
+  "Leave empty for all warehouses.": "اتركه فارغًا لكل المخازن.",
+  "Runs when a posting takes an item's stock in a warehouse below its reorder level, with the quantity to order.":
+    "يعمل عندما ينزل ترحيلٌ برصيد صنف في مخزن إلى أقل من حد إعادة الطلب، ومعه الكمية المقترح طلبها.",
+  "Runs once when a posting takes an item's stock in a warehouse below its reorder level, after the posting is saved. It runs again only after the stock has gone back up to the level.":
+    "يعمل مرة واحدة عندما ينزل ترحيلٌ برصيد صنف في مخزن إلى أقل من حد إعادة الطلب، بعد حفظ الترحيل. ولا يعمل مرة أخرى إلا بعد أن يعود الرصيد إلى الحد أو أعلى.",
+  "The item already has a reorder level in this warehouse.":
+    "لهذا الصنف حد إعادة طلب في هذا المخزن بالفعل.",
+  "Give the reorder level.": "أدخل حد إعادة الطلب.",
+  "The reorder level is negative.": "حد إعادة الطلب سالب.",
+  "The maximum stock is below the reorder level.": "الحد الأقصى للمخزون أقل من حد إعادة الطلب.",
+  "Give the item and the warehouse.": "أدخل الصنف والمخزن.",
+  "The reorder level and maximum stock are numbers.": "حد إعادة الطلب والحد الأقصى للمخزون أرقام.",
+  "Reorder levels are set for the current items and warehouses. Delete them before choosing other collections.":
+    "توجد حدود إعادة طلب للأصناف والمخازن الحالية. احذفها قبل اختيار جداول أخرى.",
 };
 
 export function registerLocale(i18n: {

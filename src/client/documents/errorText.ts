@@ -65,6 +65,12 @@ export function errorText(t: TFunction, error: ApiError): string {
       );
     case "WORKFLOW_FAILED":
       return t('The workflow "{{title}}" failed, so nothing was posted.', d);
+    case "DUPLICATE_REORDER_LEVEL":
+      return t("The item already has a reorder level in this warehouse.");
+    case "REORDER_LEVELS_IN_USE":
+      return t(
+        "Reorder levels are set for the current items and warehouses. Delete them before choosing other collections.",
+      );
     case "PAGES_BUSY":
       return t("Another administrator is making the inventory pages. Try again in a minute.");
     default:
