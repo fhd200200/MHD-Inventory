@@ -184,6 +184,21 @@ describe("reorder levels", () => {
     expect((await level({ item_id: CEMENT, min_qty: "20" })).status).toBe(200);
   });
 
+  it("takes a level given by its links, as the page's form sends it", async () => {
+    const res = await root.resource(REORDER_LEVELS).create({
+      values: { item: { id: REBAR }, warehouse: { id: SITE }, min_qty: "1" },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const id = (res.body as { data: { id: number } }).data.id;
+    const twice = await root.resource(REORDER_LEVELS).create({
+      values: { item: { id: REBAR }, warehouse: { id: SITE }, min_qty: "2" },
+    });
+    expect(twice.status).toBe(409);
+    const none = await root.resource(REORDER_LEVELS).create({ values: { min_qty: "2" } });
+    expect(none.status).toBe(400);
+    await root.resource(REORDER_LEVELS).destroy({ filterByTk: id });
+  });
+
   it("lists what is below its level, all lots together, with the quantity to order", async () => {
     // Nothing on hand yet: both are below.
     expect(await suggestions()).toEqual([
@@ -242,6 +257,77 @@ describe("Reorder level reached trigger", () => {
         postingDate: "2026-12-01",
       });
       expect(await notes(2)).toEqual(["2@1:15.0000/5.0000", "2@1:10.0000/10.0000"]);
+      // A posting made by this workflow's own run does not start it again.
+      const [run] = await app.db.getRepository("executions").find({
+        filter: { workflowId: wf.get("id") },
+        sort: ["id"],
+      });
+      const trigger = (
+        app.pm.get("workflow") as unknown as {
+          triggers: Map<string, { raise: (e: unknown[], s: unknown[]) => Promise<void> }>;
+        }
+      ).triggers.get("mhd-inventory-reorder");
+      const event = {
+        item: String(CEMENT),
+        warehouse: String(MAIN),
+        quantity: "1",
+        quantityBefore: "20",
+        minQty: "20",
+        maxQty: null,
+        suggestedQty: "19",
+        postingId: "x",
+        kind: "post",
+        sourceCollection: "issues",
+        sourceId: "1",
+      };
+      await trigger?.raise([event], [run?.get("id")]);
+      await sleep(500);
+      expect(await notes(2)).toHaveLength(2);
+      await trigger?.raise([event], []);
+      expect(await notes(3)).toHaveLength(3);
+    } finally {
+      await wf.update({ enabled: false });
+    }
+  });
+
+  it("raises a drop once when postings on two lots of the item run together", async () => {
+    const sand = (await app.db.getRepository("items").create({ values: { name: "Sand" } })).get(
+      "id",
+    ) as number;
+    expect((await level({ item_id: sand, min_qty: "10" })).status).toBe(200);
+    await post("receipts", [
+      { item: sand, quantity: "6", lot: "A" },
+      { item: sand, quantity: "5", lot: "B" },
+    ]);
+    const wf = (await app.db.getRepository("workflows").create({
+      values: { enabled: true, title: "Sand", type: "mhd-inventory-reorder", sync: false },
+    })) as Model & { createNode: (v: object) => Promise<Model> };
+    await wf.createNode({
+      type: "create",
+      config: {
+        collection: "notes",
+        params: { values: { text: "sand:{{$context.item}}:{{$context.quantity}}" } },
+      },
+    });
+    try {
+      const drafts: number[] = [];
+      for (const lot of ["A", "B"]) {
+        const doc = await app.db.getRepository("issues").create({
+          values: { status: "draft", doc_date: "2026-12-01", warehouse_id: MAIN },
+        });
+        const id = doc.get("id") as number;
+        await app.db.getRepository("issues_lines").create({
+          values: { item_id: sand, quantity: "1", lot, doc_id: id },
+        });
+        drafts.push(id);
+      }
+      // 11 on hand, 10 the level: the two together take it to 9, below once.
+      const results = await Promise.all(
+        drafts.map((id) => call(root, "post", { collection: "issues", filterByTk: id })),
+      );
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      const sandNotes = (await notes(4)).filter((n: string) => n.startsWith("sand:"));
+      expect(sandNotes).toEqual([`sand:${sand}:9.0000`]);
     } finally {
       await wf.update({ enabled: false });
     }
@@ -286,5 +372,23 @@ describe("Reorder level reached trigger", () => {
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     const id = (made.body as { data: { id: number } }).data.id;
     expect((await admin.resource(REORDER_LEVELS).destroy({ filterByTk: id })).status).toBe(200);
+  });
+});
+
+describe("Other item or warehouse collections", () => {
+  it("are refused while levels are set, and remake the levels collection when none is", async () => {
+    await collection("tools", [field("name", "string")], { titleField: "name" });
+    const refused = await call(root, "saveSettings", { itemsCollection: "tools" });
+    expect(refused.status).toBe(409);
+    expect(refused.error?.code).toBe("REORDER_LEVELS_IN_USE");
+    expect((await call(root, "getSettings")).data).toMatchObject({ itemsCollection: "items" });
+
+    await app.db.getRepository(REORDER_LEVELS).destroy({ filter: {}, truncate: true } as never);
+    expect((await call(root, "saveSettings", { itemsCollection: "tools" })).status).toBe(200);
+    expect(app.db.getCollection(REORDER_LEVELS).getField("item")?.target).toBe("tools");
+    expect(app.db.getCollection(REORDER_SUGGESTIONS).getField("item")?.target).toBe("tools");
+    expect((await call(root, "saveSettings", { itemsCollection: "items" })).status).toBe(200);
+    expect(app.db.getCollection(REORDER_LEVELS).getField("item")?.target).toBe("items");
+    expect((await level({ item_id: REBAR, min_qty: "1" })).status).toBe(200);
   });
 });

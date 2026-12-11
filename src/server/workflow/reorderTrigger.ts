@@ -48,16 +48,29 @@ export class ReorderTrigger extends Trigger {
     return [...this.workflow.enabledCache.values()].some((w) => w.type === REORDER_TRIGGER);
   }
 
-  /** Starts the matching workflows, once per event (the posting has committed). */
-  raise(events: ReorderEvent[]): void {
+  /**
+   * Starts the matching workflows, once per event (the posting has committed). A
+   * workflow that already ran in the chain that posted (a Post node, or a node that
+   * posted another document) is not started again, as for the Inventory event.
+   */
+  async raise(events: ReorderEvent[], stack: Array<string | number> = []): Promise<void> {
     const workflows = [...this.workflow.enabledCache.values()]
       .filter((w) => w.type === REORDER_TRIGGER)
       .sort((a, b) => Number(a.id) - Number(b.id));
-    for (const event of events) {
-      for (const workflow of workflows) {
+    for (const workflow of workflows) {
+      if (await this.looping(workflow, stack)) continue;
+      for (const event of events) {
         if (!reorderMatches(workflow.config, event)) continue;
-        void this.workflow.trigger(workflow, event as never);
+        void this.workflow.trigger(workflow, event as never, { stack } as never);
       }
     }
+  }
+
+  private async looping(workflow: WorkflowModel, stack: Array<string | number>) {
+    if (!stack.length) return false;
+    const runs = await (
+      workflow as unknown as { countExecutions: (o: object) => Promise<number> }
+    ).countExecutions({ where: { id: stack } });
+    return runs >= (workflow.options?.stackLimit || 1);
   }
 }

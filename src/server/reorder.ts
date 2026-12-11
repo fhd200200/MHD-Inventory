@@ -32,6 +32,35 @@ export async function syncCollections(db: Database, targets: StockTargets): Prom
   await syncReorder(db, targets);
 }
 
+/**
+ * Whether the levels collection links to other item or warehouse collections than
+ * these, so it would have to be made again for them.
+ */
+function linksChanged(db: Database, targets: StockTargets): boolean {
+  if (!db.hasCollection(REORDER_LEVELS)) return false;
+  const levels = db.getCollection(REORDER_LEVELS);
+  const target = (name: string) =>
+    (levels.getField(name) as { target?: string } | undefined)?.target;
+  return (
+    (!!targets.itemsCollection && target("item") !== targets.itemsCollection) ||
+    (!!targets.warehousesCollection && target("warehouse") !== targets.warehousesCollection)
+  );
+}
+
+/**
+ * Refuses other item or warehouse collections while reorder levels are set: they name
+ * items and warehouses of the ones before. Called before the settings are saved.
+ */
+export async function checkReorderTargets(db: Database, targets: StockTargets): Promise<void> {
+  if (!linksChanged(db, targets)) return;
+  if ((await db.getRepository(REORDER_LEVELS).count()) === 0) return;
+  throw new InventoryError(
+    "REORDER_LEVELS_IN_USE",
+    "Reorder levels are set for the current items and warehouses. Delete them before choosing other collections.",
+    409,
+  );
+}
+
 /** Makes the levels collection and the view; needs the items and warehouses settings. */
 export async function syncReorder(db: Database, targets: StockTargets): Promise<void> {
   const items = keyOf(db, targets.itemsCollection);
@@ -39,6 +68,18 @@ export async function syncReorder(db: Database, targets: StockTargets): Promise<
   if (!items || !warehouses) return;
 
   const collections = db.getRepository("collections");
+  const balances = db.getCollection("mhdInvBalances");
+  const schema = balances.collectionSchema();
+  const viewTable = db.utils.quoteTable(
+    db.inDialect("postgres") && schema
+      ? db.utils.addSchema(REORDER_SUGGESTIONS, schema)
+      : REORDER_SUGGESTIONS,
+  );
+  // Other item or warehouse collections, and no level set yet: made again for them.
+  if (linksChanged(db, targets) && (await db.getRepository(REORDER_LEVELS).count()) === 0) {
+    await db.sequelize.query(`DROP VIEW IF EXISTS ${viewTable}`);
+    await collections.destroy({ filter: { name: REORDER_LEVELS }, context: {} });
+  }
   if (!(await collections.findOne({ filter: { name: REORDER_LEVELS } }))) {
     const fields: FieldOptions[] = [
       { name: "item_id", type: keyType(items), interface: "input", ...ui("Item ID", "Input") },
@@ -68,17 +109,10 @@ export async function syncReorder(db: Database, targets: StockTargets): Promise<
   const levels = db.getCollection(REORDER_LEVELS);
   if (!levels) return;
 
-  const balances = db.getCollection("mhdInvBalances");
   const qi = db.sequelize.getQueryInterface();
   const q = (name: string) => qi.quoteIdentifier(name);
   const col = (collection: typeof levels, name: string) =>
     q(collection.model.getAttributes()[name]?.field ?? name);
-  const schema = balances.collectionSchema();
-  const viewTable = db.utils.quoteTable(
-    db.inDialect("postgres") && schema
-      ? db.utils.addSchema(REORDER_SUGGESTIONS, schema)
-      : REORDER_SUGGESTIONS,
-  );
   const item = castKey(db, `b.${col(balances, "item")}`, items);
   const warehouse = castKey(db, `b.${col(balances, "warehouse")}`, warehouses);
   const l = (name: string) => `l.${col(levels, name)}`;
@@ -128,6 +162,15 @@ function editable(field: FieldOptions): FieldOptions {
   return { ...field, uiSchema };
 }
 
+/** A level or maximum as a quantity; anything else is refused as input, not a failure. */
+function quantity(value: unknown): bigint {
+  try {
+    return parse(String(value), QTY_SCALE);
+  } catch {
+    throw new InventoryError("INVALID_INPUT", "The reorder level and maximum stock are numbers.");
+  }
+}
+
 /** Refuses a second level for the same item and warehouse, and a maximum below the level. */
 export function guardReorderLevels(db: Database): void {
   const check = async (model: Model, options: { transaction?: Transaction }) => {
@@ -136,10 +179,10 @@ export function guardReorderLevels(db: Database): void {
     if (minQty === null || minQty === undefined || minQty === "") {
       throw new InventoryError("INVALID_INPUT", "Give the reorder level.");
     }
-    const min = parse(String(minQty), QTY_SCALE);
+    const min = quantity(minQty);
     if (min < 0n) throw new InventoryError("INVALID_INPUT", "The reorder level is negative.");
     if (maxQty !== null && maxQty !== undefined && maxQty !== "") {
-      if (parse(String(maxQty), QTY_SCALE) < min) {
+      if (quantity(maxQty) < min) {
         throw new InventoryError("INVALID_INPUT", "The maximum stock is below the reorder level.");
       }
     }
@@ -164,6 +207,34 @@ export function guardReorderLevels(db: Database): void {
     }
   };
   db.on(`${REORDER_LEVELS}.beforeSave`, check);
+}
+
+/**
+ * Locks the reorder levels of the items and warehouses a posting is about to move,
+ * before it locks their balances. Postings of an item with a level in a warehouse then
+ * run one after the other, so each reads the stock on hand of every lot together as the
+ * one before left it, and a drop below the level is raised once, never missed. Taken
+ * first and in key order, the lock cannot deadlock with the balance locks.
+ */
+export async function lockReorderLevels(
+  db: Database,
+  lines: Array<{ item: string; warehouse: string; toWarehouse?: string | null }>,
+  transaction: Transaction,
+): Promise<void> {
+  if (!db.hasCollection(REORDER_LEVELS) || lines.length === 0) return;
+  const warehouses = lines.flatMap((l) =>
+    l.toWarehouse ? [l.warehouse, l.toWarehouse] : [l.warehouse],
+  );
+  await db.getModel(REORDER_LEVELS).findAll({
+    attributes: ["id"],
+    where: {
+      item_id: [...new Set(lines.map((l) => l.item))],
+      warehouse_id: [...new Set(warehouses)],
+    },
+    order: [["id", "ASC"]],
+    transaction,
+    lock: transaction.LOCK.UPDATE,
+  });
 }
 
 /** An item that went below its reorder level in a warehouse. */
@@ -219,6 +290,8 @@ export async function reorderCrossings(
   }
   const wanted = pairs.filter((p) => levelOf.has(`${p.item}\u0000${p.warehouse}`));
   if (wanted.length === 0) return [];
+  // A locking read: the latest committed stock (MySQL's plain reads would see the
+  // transaction's snapshot, from before the postings it waited for).
   const balances = await db.getModel("mhdInvBalances").findAll({
     attributes: ["item", "warehouse", "qty"],
     where: {
@@ -226,6 +299,7 @@ export async function reorderCrossings(
       warehouse: [...new Set(wanted.map((p) => p.warehouse))],
     },
     transaction,
+    lock: transaction.LOCK.SHARE,
   });
   const onHand = new Map<string, bigint>();
   for (const row of balances) {

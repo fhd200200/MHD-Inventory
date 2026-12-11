@@ -27,7 +27,14 @@ import { documentPagePlan } from "./documentPage";
 import { ItemsFetcher } from "./getItems";
 import { RESOURCE } from "./schema";
 import { addStockFields, stockBalancesBlueprint } from "./stockViews";
-import { reorderBlueprint, reorderCrossings, type ReorderEvent, syncCollections } from "./reorder";
+import {
+  checkReorderTargets,
+  lockReorderLevels,
+  reorderBlueprint,
+  reorderCrossings,
+  type ReorderEvent,
+  syncCollections,
+} from "./reorder";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
 import { consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
 import { MovementSummarizer } from "./movements";
@@ -306,7 +313,10 @@ export class InventoryService {
    * once the posting has committed. Unset without the workflow plugin; `wanted` tells
    * whether any enabled workflow listens, so nothing is read otherwise.
    */
-  reorder: { wanted: () => boolean; raise: (events: ReorderEvent[]) => void } | null = null;
+  reorder: {
+    wanted: () => boolean;
+    raise: (events: ReorderEvent[], stack: Array<string | number>) => void;
+  } | null = null;
 
   constructor(
     private readonly db: Database,
@@ -346,6 +356,9 @@ export class InventoryService {
       }
       await this.checkCondition(profile, doc.key, transaction);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
+      if (this.reorder?.wanted()) {
+        await lockReorderLevels(this.db, stockLines(doc.lines).lines, transaction);
+      }
       const result = await this.ledger.postIn(transaction, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
@@ -373,7 +386,7 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.emit(event, { transaction, stack: options.stack });
-      await this.raiseReorder(result, profile.collectionName, doc.key, transaction);
+      await this.raiseReorder(result, profile.collectionName, doc.key, transaction, options.stack);
       return result;
     });
   }
@@ -409,6 +422,9 @@ export class InventoryService {
       }
       const postingDate = input.postingDate ?? today();
       const reason = input.reason ?? null;
+      if (this.reorder?.wanted()) {
+        await lockReorderLevels(this.db, stockLines(doc.lines).lines, transaction);
+      }
       const result = await this.ledger.cancelIn(transaction, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
@@ -426,7 +442,7 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.emit(event, { transaction, stack: options.stack });
-      await this.raiseReorder(result, profile.collectionName, doc.key, transaction);
+      await this.raiseReorder(result, profile.collectionName, doc.key, transaction, options.stack);
       return result;
     });
   }
@@ -643,15 +659,16 @@ export class InventoryService {
   }
 
   /**
-   * Runs a Post or Cancel in its own transaction (retried on deadlocks), or inside
-   * the caller's under a savepoint, so a refusal leaves the caller's usable.
+   * Items the posting took below their reorder level, raised once it has committed,
+   * with the executions that led here (a workflow that posts is not started again by
+   * its own posting).
    */
-  /** Items the posting took below their reorder level, raised once it has committed. */
   private async raiseReorder(
     result: PostingResult,
     sourceCollection: string,
     sourceId: string,
     transaction: Transaction,
+    stack: Array<string | number> = [],
   ) {
     const reorder = this.reorder;
     if (!reorder?.wanted()) return;
@@ -665,9 +682,13 @@ export class InventoryService {
     // After the outermost transaction (a Post node runs inside its workflow's).
     let root = transaction as Transaction & { parent?: Transaction };
     while (root.parent) root = root.parent as Transaction & { parent?: Transaction };
-    root.afterCommit(() => reorder.raise(events));
+    root.afterCommit(() => reorder.raise(events, stack));
   }
 
+  /**
+   * Runs a Post or Cancel in its own transaction (retried on deadlocks), or inside
+   * the caller's under a savepoint, so a refusal leaves the caller's usable.
+   */
   private within<T>(options: RunOptions, work: (t: Transaction) => Promise<T>): Promise<T> {
     if (!options.transaction) return this.ledger.run(work);
     return this.db.sequelize.transaction({ transaction: options.transaction }, work);
@@ -1678,6 +1699,7 @@ export class InventoryService {
         { fields: cleared },
       );
     }
+    await checkReorderTargets(this.db, values1);
     if (await repo.findOne({ filterByTk: 1 }))
       await repo.update({ filterByTk: 1, values: values1 });
     else await repo.create({ values: { id: 1, ...values1 } });

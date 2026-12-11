@@ -20,5 +20,8 @@ export function registerWorkflow(workflow: PluginWorkflowServer, service: Invent
   service.emit = (event, options) => trigger.emit(event, options);
   const reorder = new ReorderTrigger(workflow);
   workflow.registerTrigger(REORDER_TRIGGER, reorder);
-  service.reorder = { wanted: () => reorder.wanted(), raise: (events) => reorder.raise(events) };
+  service.reorder = {
+    wanted: () => reorder.wanted(),
+    raise: (events, stack) => void reorder.raise(events, stack).catch(() => undefined),
+  };
 }

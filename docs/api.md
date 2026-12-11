@@ -167,7 +167,9 @@ runs again only once the stock has gone back up to the level and down again.
 The event (`$context`): `item`, `warehouse`, `quantity` (on hand after),
 `quantityBefore`, `minQty`, `maxQty` (or null), `suggestedQty` (the maximum, or else
 the level, less the stock on hand), `postingId`, `kind`, `sourceCollection` and
-`sourceId`. Numbers are decimal strings. Use it to notify a buyer or to make a purchase
+`sourceId`. A workflow that already ran in the chain that posted (through a Post node)
+is not started again by that posting. Postings of an item with a level lock the level
+first, so postings on different lots at the same time raise a drop once. Numbers are decimal strings. Use it to notify a buyer or to make a purchase
 request; the plugin makes no purchase documents.
 
 ### Node "Inventory: Post document" (`mhd-inventory-post`)
@@ -489,7 +491,10 @@ reorder point) is set per item and warehouse in the `mhd_reorder_levels` collect
 `item_id`, `warehouse_id`, `min_qty` (the level, required, not negative) and `max_qty`
 (optional, not below the level), with the links `item` and `warehouse`. An item has one
 level per warehouse (`DUPLICATE_REORDER_LEVEL`, 409). It is made once both the items and
-warehouses collections are set in Stock settings, and takes the standard actions.
+warehouses collections are set in Stock settings, and takes the standard actions. While
+levels are set, `saveSettings` refuses other items or warehouses collections
+(`REORDER_LEVELS_IN_USE`, 409); with none set, the collection is made again for the new
+ones.
 
 The read-only `mhd_reorder_suggestions` collection (a database view) lists the levels
 whose stock on hand, all dimensions together, is below the level: `item_id`,
@@ -603,4 +608,5 @@ Rules that keep the figures consistent:
 | `COUNT_QTY_MISSING`                                      | 400       | A count line without a counted quantity (0 is a quantity)                                     |
 | `COUNT_COST_MISSING`                                     | 400       | Stock found by a count, of an item with no average cost in the warehouse, without a unit cost |
 | `DUPLICATE_REORDER_LEVEL`                                | 409       | A second reorder level for the same item and warehouse                                        |
+| `REORDER_LEVELS_IN_USE`                                  | 409       | Other items or warehouses collection chosen while reorder levels are set                      |
 | `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing                                 |
