@@ -1,6 +1,6 @@
 import { Alert, Button, DatePicker, Select, Space, Table, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   Amounts,
@@ -82,15 +82,24 @@ export function MovementSummaryReport({ api }: { api: InventoryApi }) {
     [range, groupBy, item, warehouse, type],
   );
 
+  // The query of the report on screen, for its rows' ledgers and its export.
+  const [shownQuery, setShownQuery] = useState<SummaryQuery | null>(null);
+  // A newer request wins: an answer to an older one, arriving later, is dropped.
+  const latest = useRef(0);
   const run = useCallback(async () => {
+    const asked = query();
+    const id = ++latest.current;
     setBusy(true);
     try {
-      setReport(await api.movementSummary(query()));
+      const answer = await api.movementSummary(asked);
+      if (id !== latest.current) return;
+      setReport(answer);
+      setShownQuery(asked);
       setError(null);
     } catch (e) {
-      setError(e as ApiError);
+      if (id === latest.current) setError(e as ApiError);
     } finally {
-      setBusy(false);
+      if (id === latest.current) setBusy(false);
     }
   }, [api, query]);
 
@@ -99,11 +108,11 @@ export function MovementSummaryReport({ api }: { api: InventoryApi }) {
   }, [run]);
 
   const exportExcel = async () => {
-    if (!report) return;
+    if (!report || !shownQuery) return;
     setExporting(true);
     try {
       const labels = Object.fromEntries(SUMMARY_WORKBOOK_TEXTS.map((k) => [k, (t as T)(k)]));
-      const file = await api.movementSummaryExport(query(), {
+      const file = await api.movementSummaryExport(shownQuery, {
         labels,
         rtl: i18n.dir?.() === "rtl",
       });
@@ -253,8 +262,12 @@ export function MovementSummaryReport({ api }: { api: InventoryApi }) {
               initial={{
                 fromDate: report?.fromDate,
                 toDate: report?.toDate,
-                ...(r.item ? { item: r.item } : {}),
-                ...(r.warehouse ? { warehouse: r.warehouse } : {}),
+                // The row's item and warehouse, or the report's filter where the
+                // grouping leaves one out.
+                ...(r.item || shownQuery?.item ? { item: r.item || shownQuery?.item } : {}),
+                ...(r.warehouse || shownQuery?.warehouse
+                  ? { warehouse: r.warehouse || shownQuery?.warehouse }
+                  : {}),
                 ...(report?.transactionType ? { transactionType: report.transactionType } : {}),
               }}
             />
