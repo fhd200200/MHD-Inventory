@@ -71,6 +71,10 @@ export function errorText(t: TFunction, error: ApiError): string {
       return t(
         "Reorder levels are set for the current items and warehouses. Delete them before choosing other collections.",
       );
+    case "NO_STOCK":
+      return t("Line {{line}}: the item has no stock in this warehouse to revalue.", d);
+    case "CHARGES_MISMATCH":
+      return t("The lines' amounts add up to {{lines}}, not the charges total {{total}}.", d);
     case "PAGES_BUSY":
       return t("Another administrator is making the inventory pages. Try again in a minute.");
     default:

@@ -396,7 +396,7 @@ export function allocateCharge(
         ? l.qty
         : 0n
       : l.qty > 0n && l.unitCost > 0n
-        ? valueAt(l.qty, l.unitCost)
+        ? l.qty * l.unitCost // exact: not rounded to the cent
         : 0n,
   );
   const sum = weights.reduce((a, b) => a + b, 0n);

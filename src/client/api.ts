@@ -185,11 +185,20 @@ export interface ProfileConfig {
     item: string;
     warehouse: string;
     toWarehouse?: string | null;
-    qty: string;
+    /** Every action but a revaluation. */
+    qty?: string | null;
     factor?: string | null;
     unitCost?: string | null;
     exchangeRate?: string | null;
+    /** Landed costs and revaluations: the line's amount. */
+    amount?: string | null;
   };
+  /** Landed costs: the charges total and how it is spread over the lines. */
+  landedCost?: {
+    total?: string | null;
+    allocation?: "quantity" | "value" | "manual";
+    allocationField?: string | null;
+  } | null;
   dimensions: Record<string, string>;
   attributes: Record<string, string>;
   writeBack?: {
@@ -210,11 +219,15 @@ export interface ProfileRow {
   enabled: boolean;
 }
 
+/** What a transaction type does to the stock. */
+export type Action =
+  "receive" | "issue" | "transfer" | "adjust" | "count" | "landedCost" | "revalue";
+
 export interface TransactionType {
   id?: number;
   code: string;
   title: string;
-  action: "receive" | "issue" | "transfer" | "adjust" | "count";
+  action: Action;
   affectsCost: boolean;
   /** An opening balance: the first move of an item in a warehouse, with a unit cost. */
   opening?: boolean;

@@ -296,7 +296,8 @@ export class ItemsFetcher {
       lines,
       // A line already in the form came from the same source line.
       match: [this.matchField(lineCollection, source.lineLink)],
-      document: source.link ? { field: source.link, key: pk, value: plain(doc) } : null,
+      // A landed cost may take lines from several receipts: it links to none of them.
+      document: source.link && !whole ? { field: source.link, key: pk, value: plain(doc) } : null,
     };
   }
 

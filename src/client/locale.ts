@@ -9,6 +9,35 @@ export const AR: Record<string, string> = {
   transfer: "تحويل",
   adjust: "تسوية",
   count: "جرد",
+  "landed cost": "تكاليف وصول",
+  revaluation: "إعادة تقييم",
+  "Landed cost": "تكاليف الوصول",
+  "Inventory revaluation": "إعادة تقييم المخزون",
+  Amount: "المبلغ",
+  "The quantity received: the line's charge is spread over it.":
+    "الكمية المستلمة: يوزَّع عليها مبلغ البند.",
+  "The line field with the line's share of the charges. Spread by quantity or value, posting writes the share here; by hand, enter it.":
+    "حقل البند الذي يحمل نصيبه من الرسوم. عند التوزيع حسب الكمية أو القيمة يكتب الترحيل النصيب فيه، وعند التوزيع اليدوي يُدخَل باليد.",
+  "The line field with the value added to the stock; a negative amount takes value off.":
+    "حقل البند الذي يحمل القيمة المضافة إلى المخزون؛ والمبلغ السالب ينقص القيمة.",
+  "Charges total": "إجمالي الرسوم",
+  "The document field with the total of the charges (freight, customs duty, insurance). Needed to spread them; by hand, the lines' amounts must add up to it.":
+    "حقل المستند الذي يحمل إجمالي الرسوم (الشحن والجمارك والتأمين). مطلوب لتوزيعها، وعند التوزيع اليدوي يجب أن يساويه مجموع مبالغ البنود.",
+  "Distribute charges based on": "توزيع الرسوم حسب",
+  "Quantity: by each line's quantity. Value: by quantity times unit cost. Manually: each line's amount as entered.":
+    "الكمية: حسب كمية كل بند. القيمة: حسب الكمية في تكلفة الوحدة. يدويًا: مبلغ كل بند كما أُدخل.",
+  "Distribute manually": "توزيع يدوي",
+  "Chosen on the document (optional)": "يُختار في المستند (اختياري)",
+  "A document field whose value (quantity, value or manual) chooses for each document instead.":
+    "حقل في المستند تحدد قيمته (quantity أو value أو manual) طريقة التوزيع لكل مستند بدلًا من ذلك.",
+  "The charges go to the stock received, as far as it is still on hand. The share of goods already issued is kept as the move's variance.":
+    "تُضاف الرسوم إلى المخزون المستلم بقدر ما بقي منه. ونصيب ما صُرف منه يُسجَّل فرقًا على الحركة.",
+  "Source line": "بند المصدر",
+  "Line {{line}}: the item has no stock in this warehouse to revalue.":
+    "البند {{line}}: لا يوجد رصيد للصنف في هذا المخزن لإعادة تقييمه.",
+  "The lines' amounts add up to {{lines}}, not the charges total {{total}}.":
+    "مجموع مبالغ البنود {{lines}}، وليس إجمالي الرسوم {{total}}.",
+  "Source document": "مستند المصدر",
   "Line {{line}}: no counted quantity; write 0 if none was found.":
     "البند {{line}}: لم تُكتب الكمية المعدودة؛ اكتب 0 إذا لم يوجد شيء.",
   "Get items from": "جلب البنود من",
@@ -50,8 +79,8 @@ export const AR: Record<string, string> = {
   "A NocoBase filter the source document must match, e.g. an approved order.":
     "فلتر يجب أن يطابقه مستند المصدر، مثل أمر معتمد.",
   "Copied fields": "الحقول المنسوخة",
-  "Line fields filled from the source line, such as the item and the unit cost from the price. The item is needed.":
-    "حقول البند التي تُملأ من بند المصدر، مثل الصنف، وتكلفة الوحدة من السعر. الصنف مطلوب.",
+  "Line fields filled from the source line, such as the item and the unit cost from the price, or from the source document (doc.), such as its warehouse. The item is needed.":
+    "حقول البند التي تُملأ من بند المصدر، مثل الصنف، وتكلفة الوحدة من السعر، أو من مستند المصدر (doc.) مثل مخزنه. الصنف مطلوب.",
   "Line field": "حقل البند",
   "Source line field": "حقل بند المصدر",
   "Add source": "إضافة مصدر",
@@ -141,8 +170,8 @@ export const AR: Record<string, string> = {
   "Postings dated on or before this day are refused.": "يُرفض أي ترحيل بتاريخ هذا اليوم أو قبله.",
   Quantity: "الكمية",
   Reason: "السبب",
-  "Receipts need it; adjustments and counts use it when given.":
-    "مطلوب في الاستلام، وتستخدمه التسوية والجرد إذا أُدخل.",
+  "Receipts need it; adjustments and counts use it when given. A landed cost spread by value uses it.":
+    "مطلوب في الاستلام، وتستخدمه التسوية والجرد إذا أُدخل، وتستخدمه تكاليف الوصول الموزعة حسب القيمة.",
   "Receiving warehouse": "المخزن المستلم",
   Remove: "إزالة",
   Required: "مطلوب",
@@ -360,8 +389,8 @@ export const AR: Record<string, string> = {
     "جدول المستندات التي تُرحَّل، مثل أذون الاستلام.",
   "The name users see for this document type.":
     "الاسم الذي يراه المستخدمون لهذا النوع من المستندات.",
-  "What posting does to the stock (receive, issue, transfer, adjust or count) and the code on each stock move.":
-    "ما يفعله الترحيل بالمخزون (استلام أو صرف أو تحويل أو تسوية أو جرد)، والرمز المسجل على كل حركة مخزون.",
+  "What posting does to the stock (receive, issue, transfer, adjust, count, landed cost or revaluation) and the code on each stock move.":
+    "ما يفعله الترحيل بالمخزون (استلام أو صرف أو تحويل أو تسوية أو جرد أو تكاليف وصول أو إعادة تقييم)، والرمز المسجل على كل حركة مخزون.",
   "When off, new documents cannot be posted; posted ones stay as they are.":
     "عند الإيقاف لا يمكن ترحيل مستندات جديدة، وتبقى المستندات المرحّلة كما هي.",
   "The one-to-many field that holds the document's lines.":
