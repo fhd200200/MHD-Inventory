@@ -234,6 +234,8 @@ describe("The pages that Create inventory pages made", () => {
       ledger: null,
       reconciliation: null,
       summary: null,
+      reorderLevels: null,
+      reorderSuggestions: null,
       pending: {},
       planned: {},
     });
@@ -244,8 +246,23 @@ describe("The pages that Create inventory pages made", () => {
       ledger: "9",
       reconciliation: null,
       summary: null,
+      reorderLevels: null,
+      reorderSuggestions: null,
       pending: {},
       planned: {},
+    });
+    // Every page of the menu has its key, the reorder pages too.
+    const planned = { reorderLevels: "p1", reorderSuggestions: "p2" };
+    expect((await call(root, "savePages", { planned })).error).toBeUndefined();
+    const reorder = await call(root, "savePages", {
+      reorderLevels: "11",
+      reorderSuggestions: "12",
+    });
+    expect(reorder.data).toMatchObject({ reorderLevels: "11", reorderSuggestions: "12" });
+    await call(root, "savePages", {
+      reorderLevels: null,
+      reorderSuggestions: null,
+      planned: { reorderLevels: null, reorderSuggestions: null },
     });
     // Not part of the settings the settings tab edits.
     expect((await call(root, "getSettings")).data).not.toHaveProperty("pages");
@@ -272,6 +289,8 @@ describe("The pages that Create inventory pages made", () => {
       ledger: null,
       reconciliation: null,
       summary: null,
+      reorderLevels: null,
+      reorderSuggestions: null,
       pending: {},
       planned: {},
     });

@@ -38,6 +38,18 @@ export const DEFAULT_PAGES = [
     icon: "BarChartOutlined",
     block: "StockMovementSummaryBlockModel",
   },
+  {
+    key: "reorderLevels",
+    title: "Reorder levels",
+    icon: "AlertOutlined",
+    block: null,
+  },
+  {
+    key: "reorderSuggestions",
+    title: "Below reorder level",
+    icon: "ShoppingCartOutlined",
+    block: null,
+  },
 ] as const;
 
 export type DefaultPageKey = (typeof DEFAULT_PAGES)[number]["key"];
@@ -86,9 +98,16 @@ export async function createInventoryPages(
       title: t(page.title),
       icon: page.icon,
       fill: async ({ grid, page: pageUid }) => {
-        // The balances: an ordinary table of the Stock balances collection.
-        if (page.key === "balances" && pageUid) {
-          const { blueprint } = await api.stockPagePlan(pageUid);
+        // The reorder levels: an ordinary table of their collection, from a blueprint.
+        if (page.key === "reorderLevels" && pageUid) {
+          const { blueprint } = await api.stockPagePlan(pageUid, page.key);
+          await api.request("flowSurfaces:applyBlueprint", blueprint);
+          return;
+        }
+        // The balances and the items below their reorder level: ordinary tables of
+        // their read-only collections.
+        if ((page.key === "balances" || page.key === "reorderSuggestions") && pageUid) {
+          const { blueprint } = await api.stockPagePlan(pageUid, page.key);
           await api.request("flowSurfaces:applyBlueprint", blueprint);
           // The page builder adds the actions that write; the collection is read-only.
           const { tree } = await api.request<{ tree: FlowNode }>(

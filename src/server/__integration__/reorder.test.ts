@@ -246,4 +246,45 @@ describe("Reorder level reached trigger", () => {
       await wf.update({ enabled: false });
     }
   });
+
+  it("are read with the stock permissions, and set with the settings permission", async () => {
+    const roles = app.db.getRepository("roles");
+    await roles.create({ values: { name: "reader", strategy: { actions: ["view"] } } });
+    await roles.create({
+      values: { name: "viewer", strategy: { actions: [] }, snippets: ["pm.mhd-inventory.view"] },
+    });
+    await roles.create({
+      values: {
+        name: "admin2",
+        strategy: { actions: [] },
+        snippets: ["pm.mhd-inventory.configure"],
+      },
+    });
+    const users = app.db.getRepository("users");
+    const as = async (role: string) =>
+      app
+        .agent()
+        .login(
+          (await users.create({ values: { username: `u-${role}`, roles: [role] } })) as Model,
+          role,
+        );
+    const member = await as("reader");
+    const viewer = await as("viewer");
+    const admin = await as("admin2");
+    // A View on every collection does not show stock.
+    expect((await member.resource(REORDER_SUGGESTIONS).list()).status).toBe(403);
+    // The stock permission reads both; only the settings permission sets a level.
+    expect((await viewer.resource(REORDER_SUGGESTIONS).list()).status).toBe(200);
+    expect((await viewer.resource(REORDER_LEVELS).list()).status).toBe(200);
+    const refused = await viewer
+      .resource(REORDER_LEVELS)
+      .create({ values: { item_id: REBAR, warehouse_id: SITE, min_qty: 1 } });
+    expect(refused.status).toBe(403);
+    const made = await admin
+      .resource(REORDER_LEVELS)
+      .create({ values: { item_id: REBAR, warehouse_id: SITE, min_qty: 1 } });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const id = (made.body as { data: { id: number } }).data.id;
+    expect((await admin.resource(REORDER_LEVELS).destroy({ filterByTk: id })).status).toBe(200);
+  });
 });

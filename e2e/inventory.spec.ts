@@ -563,6 +563,44 @@ test("an administrator builds a cost workflow on the Inventory event", async ({
   expect(costs).toMatchObject([{ kind: "post", amount: "120.00" }]);
 });
 
+test("an administrator sets up a workflow on Reorder level reached", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/workflow");
+  await page.getByRole("button", { name: "Add new" }).click();
+  await page.locator(".ant-drawer input").first().fill("E2E reorder");
+  await page.locator(".ant-drawer .ant-select").first().click();
+  await page
+    .locator(".ant-select-dropdown")
+    .getByText("Reorder level reached", { exact: true })
+    .click();
+  await page.getByRole("button", { name: "Submit" }).click();
+  await page
+    .locator(".ant-table-tbody tr", { hasText: "E2E reorder" })
+    .getByText("Configure")
+    .click();
+  await page.getByText("Reorder level reached", { exact: true }).first().click();
+  const drawer = page.locator(".ant-drawer-open .ant-drawer-content", { hasText: "Warehouses" });
+  await expect(drawer).toContainText("below its reorder level");
+  // The warehouses by name, from the warehouses collection of the stock settings.
+  await drawer.locator(".ant-select").first().click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Main store" })
+    .click();
+  await page.keyboard.press("Escape");
+  await drawer.getByRole("button", { name: "Submit" }).click();
+  await expect(drawer).toHaveCount(0);
+  const wf = (
+    await admin<Array<{ id: number; title: string; config: Record<string, unknown> }>>(
+      "workflows:list",
+    )
+  ).find((w) => w.title === "E2E reorder");
+  if (!wf) throw new Error("The workflow was not saved.");
+  const [main] = await admin<Array<{ id: number }>>("e2e_warehouses:list?filter[name]=Main store");
+  expect(wf.config).toMatchObject({ warehouses: [String(main?.id)] });
+  await admin(`workflows:destroy?filterByTk=${wf.id}`);
+});
+
 test("a failing cost workflow stops the posting", async ({ browser, request }) => {
   const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
   const wf = await admin<{ id: number }>("workflows:create", {
@@ -1127,20 +1165,20 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   await page.getByRole("tab", { name: "Pages" }).click();
   const tab = page.getByTestId("mhd-inv-stock-pages");
   const create = page.getByRole("button", { name: "Create inventory pages" });
-  await expect(tab.getByText("Not made")).toHaveCount(5);
+  await expect(tab.getByText("Not made")).toHaveCount(7);
   await create.click();
-  await expect(page.getByText("Pages made: 4.", { exact: false })).toBeVisible();
-  await expect(tab.getByText("Made", { exact: true })).toHaveCount(5);
+  await expect(page.getByText("Pages made: 6.", { exact: false })).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(tab.getByText("Made", { exact: true })).toHaveCount(7);
   await expect(create).toBeDisabled();
 
   // Ordinary pages in an "Inventory" menu, each with its block.
   await page.reload();
   await expect(page.getByRole("menuitem", { name: "Inventory" }).first()).toBeVisible();
-  const made = await call<Record<"balances" | "ledger" | "reconciliation" | "summary", string>>(
-    request,
-    adminToken,
-    "mhdInventory:getPages",
-  );
+  type Key =
+    "balances" | "ledger" | "reconciliation" | "summary" | "reorderLevels" | "reorderSuggestions";
+  const made = await call<Record<Key, string>>(request, adminToken, "mhdInventory:getPages");
   const open = async (key: keyof typeof made, title: string) => {
     const route = await call<{ schemaUid: string; title: string; parentId: string }>(
       request,
@@ -1208,6 +1246,37 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
     expect(new Set(warehouses)).toEqual(new Set(["Site store"]));
   }).toPass();
   await docShot(page, "stock-ledger");
+
+  // Reorder levels: a level above the stock on hand lists the item below it.
+  const [rebar] = await call<Array<{ id: number }>>(
+    request,
+    adminToken,
+    "e2e_items:list?filter[name]=Rebar 16",
+  );
+  const [store] = await call<Array<{ id: number }>>(
+    request,
+    adminToken,
+    "e2e_warehouses:list?filter[name]=Site store",
+  );
+  const level = await call<{ id: number }>(request, adminToken, "mhd_reorder_levels:create", {
+    item_id: String(rebar?.id),
+    warehouse_id: String(store?.id),
+    min_qty: 100000,
+    max_qty: 150000,
+  });
+  await open("reorderLevels", "Reorder levels");
+  const levels = page.locator(".ant-table-tbody").first();
+  await expect(levels).toContainText("Rebar 16");
+  await expect(levels).toContainText("Site store");
+  await expect(page.getByRole("button", { name: "Add new" })).toBeVisible();
+  await open("reorderSuggestions", "Below reorder level");
+  const below = page.locator(".ant-table-tbody").first();
+  await expect(below).toContainText("Rebar 16");
+  await expect(page.locator(".ant-table-thead")).toContainText("Quantity to order");
+  await expect(page.getByRole("button", { name: "Add new" })).toHaveCount(0);
+  await expect(below.getByText("Edit", { exact: true })).toHaveCount(0);
+  await docShot(page, "reorder-suggestions");
+  await call(request, adminToken, `mhd_reorder_levels:destroy?filterByTk=${level.id}`);
 
   // A deleted page is made again; the others are left as they are.
   const pages = await call<{ ledger: string }>(request, adminToken, "mhdInventory:getPages");

@@ -134,7 +134,14 @@ export interface Option {
 }
 
 /** A page this plugin makes: a stock page, or the page of a document collection. */
-export type PageName = "balances" | "summary" | "ledger" | "reconciliation" | `doc:${string}`;
+export type PageName =
+  | "balances"
+  | "summary"
+  | "ledger"
+  | "reconciliation"
+  | "reorderLevels"
+  | "reorderSuggestions"
+  | `doc:${string}`;
 
 /** What "Create inventory pages" made, by page: the menu route, or null if missing. */
 export type InventoryPages = { group: string | null } & Partial<Record<PageName, string | null>> & {
@@ -511,9 +518,11 @@ export class InventoryApi {
   documentPagePlan = (collection: string, pageSchemaUid: string) =>
     this.call<DocumentPagePlan>("documentPagePlan", { collection, pageSchemaUid });
   rewriteValues = (input: RewriteInput) => this.call<RewriteResult>("rewriteValues", input);
-  /** The Stock balances page, as a NocoBase page blueprint. */
-  stockPagePlan = (pageSchemaUid: string) =>
-    this.call<{ blueprint: unknown }>("stockPagePlan", { pageSchemaUid });
+  /** A stock page (balances or reorder), as a NocoBase page blueprint. */
+  stockPagePlan = (
+    pageSchemaUid: string,
+    page: "balances" | "reorderLevels" | "reorderSuggestions" = "balances",
+  ) => this.call<{ blueprint: unknown }>("stockPagePlan", { pageSchemaUid, page });
   /** Adds the Stock and On hand fields to the item and warehouse collections. */
   addStockFields = () =>
     this.call<{ added: string[]; kept: string[]; conflicts: string[] }>("addStockFields");

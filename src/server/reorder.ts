@@ -1,4 +1,5 @@
 import type { Database, Model, Transaction } from "@nocobase/database";
+import { linkedFieldGroups } from "./documentPage";
 import { format, InventoryError, parse, QTY_SCALE } from "./engine";
 import type { PostingResult } from "./ledger";
 import {
@@ -258,4 +259,70 @@ export async function reorderCrossings(
     });
   }
   return events;
+}
+
+/** The reorder pages, as NocoBase page blueprints (`flowSurfaces:applyBlueprint`). */
+export async function reorderBlueprint(
+  db: Database,
+  targets: StockTargets,
+  page: "reorderLevels" | "reorderSuggestions",
+  pageSchemaUid: string,
+) {
+  const items = keyOf(db, targets.itemsCollection);
+  const warehouses = keyOf(db, targets.warehousesCollection);
+  if (!items || !warehouses || !db.hasCollection(REORDER_LEVELS)) {
+    throw new InventoryError(
+      "INVALID_INPUT",
+      "Set the item and warehouse collections in the settings first.",
+    );
+  }
+  const name = page === "reorderLevels" ? REORDER_LEVELS : REORDER_SUGGESTIONS;
+  const { linked } = await linkedFieldGroups(db, name, ["item", "warehouse"]);
+  const links = [
+    { key: "itemColumn", field: "item", titleField: items.titleField },
+    { key: "warehouseColumn", field: "warehouse", titleField: warehouses.titleField },
+  ];
+  const own = ["item", "warehouse", "min_qty", "max_qty"];
+  const form = (type: "createForm" | "editForm", binding: string) => ({
+    type,
+    binding,
+    fields: own,
+    actions: ["submit"],
+  });
+  const popup = (block: object) => ({ tryTemplate: false, blocks: [block] });
+  const block =
+    page === "reorderLevels"
+      ? {
+          key: "levels",
+          type: "table",
+          collection: name,
+          fields: [...links, "min_qty", "max_qty"],
+          settings: { pageSize: 50 },
+          actions: [
+            "filter",
+            { type: "addNew", popup: popup(form("createForm", "currentCollection")) },
+            "refresh",
+            "export",
+          ],
+          recordActions: [
+            { type: "edit", popup: popup(form("editForm", "currentRecord")) },
+            "delete",
+          ],
+        }
+      : {
+          key: "suggestions",
+          type: "table",
+          collection: name,
+          fields: [...links, "quantity", "min_qty", "max_qty", "suggested_qty"],
+          settings: { pageSize: 50 },
+          actions: ["filter", "refresh", "export"],
+        };
+  return {
+    version: "1",
+    mode: "replace",
+    target: { pageSchemaUid },
+    assets: {},
+    ...(Object.keys(linked).length > 0 && { defaults: { collections: linked } }),
+    tabs: [{ key: "main", blocks: [block] }],
+  };
 }

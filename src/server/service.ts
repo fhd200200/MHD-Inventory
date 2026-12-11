@@ -27,7 +27,7 @@ import { documentPagePlan } from "./documentPage";
 import { ItemsFetcher } from "./getItems";
 import { RESOURCE } from "./schema";
 import { addStockFields, stockBalancesBlueprint } from "./stockViews";
-import { reorderCrossings, type ReorderEvent, syncCollections } from "./reorder";
+import { reorderBlueprint, reorderCrossings, type ReorderEvent, syncCollections } from "./reorder";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
 import { consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
 import { MovementSummarizer } from "./movements";
@@ -51,7 +51,15 @@ import {
 } from "./reconcile";
 
 /** The pages "Create inventory pages" makes: a menu group and the stock pages in it. */
-export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation", "summary"] as const;
+export const PAGE_KEYS = [
+  "group",
+  "balances",
+  "ledger",
+  "reconciliation",
+  "summary",
+  "reorderLevels",
+  "reorderSuggestions",
+] as const;
 /** How long a run of "Create inventory pages" holds the pages after each of its calls. */
 export const PAGES_RUN_MS = 2 * 60 * 1000;
 /**
@@ -59,7 +67,7 @@ export const PAGES_RUN_MS = 2 * 60 * 1000;
  * document collection with a profile, as `doc:<collection>`.
  */
 export type PageKey = (typeof PAGE_KEYS)[number] | `doc:${string}`;
-const PAGE_KEY = /^(group|balances|summary|ledger|reconciliation|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$/;
+const PAGE_KEY = new RegExp(`^(${PAGE_KEYS.join("|")}|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$`);
 const isPageKey = (key: string): key is PageKey => PAGE_KEY.test(key);
 /** The pages recorded: the fixed ones, and each document page saved so far. */
 const pageKeys = (saved: Row): PageKey[] => [
@@ -1678,10 +1686,18 @@ export class InventoryService {
     return this.getSettings();
   }
 
-  /** The Stock balances page: see {@link stockBalancesBlueprint}. */
+  /**
+   * A page "Create inventory pages" makes from a blueprint: the Stock balances (see
+   * {@link stockBalancesBlueprint}), or the reorder levels and what is below them.
+   */
   async stockPagePlan(values: unknown) {
-    const { pageSchemaUid } = parse(
-      z.object({ pageSchemaUid: z.string().min(1) }).strict(),
+    const { pageSchemaUid, page } = parse(
+      z
+        .object({
+          pageSchemaUid: z.string().min(1),
+          page: z.enum(["balances", "reorderLevels", "reorderSuggestions"]).default("balances"),
+        })
+        .strict(),
       values,
     );
     const settings = (await this.getSettings()) as {
@@ -1689,6 +1705,9 @@ export class InventoryService {
       warehousesCollection?: string | null;
     };
     await syncCollections(this.db, settings);
+    if (page !== "balances") {
+      return { blueprint: await reorderBlueprint(this.db, settings, page, pageSchemaUid) };
+    }
     return { blueprint: await stockBalancesBlueprint(this.db, settings, pageSchemaUid) };
   }
 
