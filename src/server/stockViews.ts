@@ -369,11 +369,15 @@ export function stockBalancesBlueprint(db: Database, targets: StockTargets, page
 
 /**
  * True when a `can()` result for View on the Stock balances collection lets its
- * holder read stock through the plugin's own actions: View with the value field
- * among its fields (the role screen lists them), or with no field list at all.
+ * holder read stock through the plugin's own actions. Those actions show every
+ * balance with its value, so the View must cover the same: no data scope, and the
+ * value field among its fields (the role screen lists them) or no field list at all.
  */
 export function mayViewStock(granted: unknown): boolean {
   if (!granted) return false;
-  const fields = (granted as { params?: { fields?: unknown } }).params?.fields;
+  const params = (granted as { params?: { fields?: unknown; filter?: unknown } }).params;
+  const filter = params?.filter;
+  if (filter && typeof filter === "object" && Object.keys(filter).length > 0) return false;
+  const fields = params?.fields;
   return !Array.isArray(fields) || fields.includes("value");
 }

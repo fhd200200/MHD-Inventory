@@ -239,10 +239,12 @@ out of the ACL's strategy resources), so a View on every collection, as in NocoB
 Member role, does not show stock. The plugin's permissions (`pm.mhd-inventory.view`,
 `.post`, `.cancel`, `.configure`) include `list` and `get` on both.
 
-A role whose View on `mhd_stock_balances` includes the `value` field may also read stock
+A role whose View on `mhd_stock_balances` includes the `value` field and has no data
+scope may also read stock
 through the plugin's actions (`balances`, `moves`, `ledgerFilters`, `reconcile`,
 `reconcileExport`, and `available`), as with `pm.mhd-inventory.view`. A View limited to
-other fields is not enough, since those actions show values.
+other fields or to a data scope is not enough, since those actions show every balance
+with its value.
 
 `addStockFields` (configure) adds the reverse links: on the items collection `stock`
 (has many `mhd_stock_balances`) and `stock_on_hand` (has one `mhd_item_stock`), on the

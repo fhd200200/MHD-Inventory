@@ -15,7 +15,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - **Create inventory pages** makes the Stock balances page as an ordinary table of the Stock balances collection (Filter, Refresh, Export), to change in the UI editor like any table. Pages made before keep their block.
 - The **Stock balances** block is no longer offered in Add block; blocks already on pages keep working. Use a table of the Stock balances collection instead.
-- Reading stock can be given in the role screen: View on the Stock balances collection, with its value field, also opens the plugin's blocks and the Available column. `pm.mhd-inventory.view` still works.
+- Reading stock can be given in the role screen: View on the Stock balances collection, with its value field and no data scope, also opens the plugin's blocks and the Available column. `pm.mhd-inventory.view` still works.
 
 ## [0.1.0-alpha.8] - 2026-12-10
 

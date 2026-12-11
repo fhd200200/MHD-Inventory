@@ -35,7 +35,7 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    Data sources > Configure): as general actions of the role, or per collection under
    Action permissions, each with a data scope (for example, only one warehouse's
    documents). Reading stock is **View** on the **Stock balances** collection, with its
-   value field (or `pm.mhd-inventory.view`); the settings are
+   value field and no data scope (or `pm.mhd-inventory.view`); the settings are
    `pm.mhd-inventory.configure`.
 
 5. For cost control, add a workflow on the **Inventory event** trigger in synchronous
@@ -74,8 +74,8 @@ Roles read them with the **View** permission given on each of them (Action permi
 of the role's data sources), data scope and fields included. A View on every collection
 (the role's general actions) does not include them, so stock stays hidden from roles
 that were not given it; `pm.mhd-inventory.view` and the other inventory permissions
-include them. A View on Stock balances that includes the value field also opens the
-plugin's blocks (Stock ledger, Stock consistency check) and the Available column. See
+include them. A View on Stock balances that includes the value field and has no data scope
+also opens the plugin's blocks (Stock ledger, Stock consistency check) and the Available column. See
 [docs/api.md](docs/api.md#stock-collections).
 
 A posted document is read-only. To undo it, cancel the posting: reversing moves are

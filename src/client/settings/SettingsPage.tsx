@@ -530,7 +530,10 @@ function StockSettingsTab({ api }: { api: InventoryApi }) {
         </Button>
       </Form>
 
-      <StockFieldsCard api={api} ready={!!settings?.itemsCollection} />
+      <StockFieldsCard
+        api={api}
+        ready={!!(settings?.itemsCollection || settings?.warehousesCollection)}
+      />
 
       <Card
         size="small"

@@ -9,6 +9,7 @@ type Agent = ReturnType<MockServer["agent"]>;
 let root: Agent;
 let viewer: Agent;
 let reader: Agent;
+let scoped: Agent;
 let member: Agent;
 let legacy: Agent;
 let nobody: Agent;
@@ -101,6 +102,34 @@ beforeAll(async () => {
       ],
     },
   });
+  const warehouse1 = await app.db.getRepository("dataSourcesRolesResourcesScopes").create({
+    values: {
+      dataSourceKey: "main",
+      resourceName: STOCK_BALANCES,
+      name: "Warehouse 1",
+      scope: { warehouse_id: 1 },
+    },
+  });
+  await roles.create({
+    values: {
+      name: "scoped",
+      strategy: { actions: [] },
+      resources: [
+        {
+          dataSourceKey: "main",
+          name: STOCK_BALANCES,
+          usingActionsConfig: true,
+          actions: [
+            {
+              name: "view",
+              fields: ["item_id", "warehouse_id", "quantity", "value"],
+              scopeId: warehouse1.get("id"),
+            },
+          ],
+        },
+      ],
+    },
+  });
   await roles.create({ values: { name: "nobody", strategy: { actions: [] } } });
   // View on every collection, as NocoBase's Member role; and the plugin's stock reading.
   await roles.create({ values: { name: "everyone", strategy: { actions: ["view"] } } });
@@ -114,6 +143,7 @@ beforeAll(async () => {
   viewer = await make("viewer", "viewer");
   nobody = await make("nobody", "nobody");
   reader = await make("reader", "reader");
+  scoped = await make("scoped", "scoped");
   member = await make("everyone", "everyone");
   legacy = await make("legacy", "legacy");
 });
@@ -169,11 +199,16 @@ describe("stock collections", () => {
   it("let a role with View on Stock balances read stock in the plugin's blocks", async () => {
     for (const action of ["balances", "moves", "ledgerFilters"]) {
       expect((await call(reader, action)).status, action).toBe(200);
-      // View without the value field, or no View at all, is not enough.
+      // View without the value field, with a data scope, or no View at all, is not enough.
       expect((await call(viewer, action)).status, action).toBe(403);
+      expect((await call(scoped, action)).status, action).toBe(403);
       expect((await call(nobody, action)).status, action).toBe(403);
     }
     expect((await call(reader, "addStockFields")).status).toBe(403);
+    // The scoped role still reads its own warehouse in the collection.
+    const own = await list(scoped, STOCK_BALANCES);
+    expect(own.status).toBe(200);
+    expect(own.data.map((r) => Number(r.warehouse_id))).toEqual([1]);
   });
 
   it("are not read through a View on every collection, but are with the plugin's permission", async () => {
