@@ -3,7 +3,7 @@ import { createMockServer, type MockServer } from "@nocobase/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { InventoryError } from "../engine";
 import type { Ledger, PostInput } from "../ledger";
-import MhdInventoryServer from "../plugin";
+import MhdInventoryServer, { ensureBuiltInTypes } from "../plugin";
 
 let app: MockServer;
 let ledger: Ledger;
@@ -80,11 +80,24 @@ describe("install", () => {
       ["ADJ", "adjust", true],
       ["CNT", "count", true],
       ["ISS-PRJ", "issue", true],
+      ["LC", "landedCost", true],
       ["OPEN", "receive", true],
       ["RCV-PO", "receive", true],
       ["RCV-SITE", "receive", true],
+      ["REV", "revalue", true],
       ["TRF", "transfer", true],
     ]);
+  });
+
+  it("adds the built-in types a newer version ships, and leaves the others", async () => {
+    const repo = app.db.getRepository("mhdInvTransactionTypes");
+    await repo.update({ filter: { code: "ADJ" }, values: { title: "Renamed" } });
+    await repo.destroy({ filter: { code: "LC" } });
+    await ensureBuiltInTypes(app.db);
+    await ensureBuiltInTypes(app.db);
+    expect(await repo.count({ filter: { code: "LC" } })).toBe(1);
+    expect((await repo.findOne({ filter: { code: "ADJ" } }))?.get("title")).toBe("Renamed");
+    await repo.update({ filter: { code: "ADJ" }, values: { title: "Stock adjustment" } });
   });
 });
 

@@ -63,7 +63,13 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    its level, with the quantity to order, and a workflow on the **Reorder level reached**
    trigger runs when a posting takes an item below it, for example to notify a buyer.
    The plugin makes no purchase documents. See [docs/api.md](docs/api.md#reorder-levels).
-10. To check the numbers, set where the cost entries are in **Consistency check** settings,
+10. For freight, customs duty and other charges on goods received, make a document type
+    on the **LC** transaction type (Landed cost): its lines come from the receipts with
+    **Get items from**, and the charges total is spread over them by quantity, by value
+    or by hand. The share of goods already issued is kept off the stock as variance. To
+    change the value of stock on hand, use the **REV** type (Inventory revaluation). See
+    [docs/api.md](docs/api.md#landed-costs-and-revaluation).
+11. To check the numbers, set where the cost entries are in **Consistency check** settings,
     and add the block **Stock consistency check** to a page. It shows, up to a date, any
     balance that does not match its moves and any document whose stock value does not
     match its cost entries, with an export for Excel. See

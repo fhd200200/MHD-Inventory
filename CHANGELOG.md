@@ -4,6 +4,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- **Landed cost**: a document on a transaction type with the new `landedCost` action (built-in **LC**) adds freight, customs duty and other charges to goods already received, as ERPNext's Landed Cost Voucher and Odoo's landed costs. Its lines come from the receipts with **Get items from** (their whole quantity, from several receipts), and the charges total is spread over them by quantity, by value or by hand, each line's share written to it when posted. A charge goes to the stock as far as the goods are still on hand; the share of goods already issued is the move's variance, for the cost side to book ([docs/api.md](docs/api.md#landed-costs-and-revaluation)).
+- **Inventory revaluation**: the `revalue` action (built-in **REV**) adds to, or takes off, the value of the stock on hand by each line's amount, without changing the quantity.
+- **Get items from** copies fields of the source document too (`doc.warehouse`).
+- Built-in transaction types a newer version ships are added when the server starts, so an upgrade has them without adding them by hand.
+
 ## [0.1.0-alpha.13] - 2026-12-11
 
 ### Added
