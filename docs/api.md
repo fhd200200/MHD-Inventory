@@ -30,6 +30,8 @@ Permission: `pm.mhd-inventory.configure`.
 | `getSettings` / `saveSettings`             | `lockedThrough?`, `itemsCollection?`, `warehousesCollection?`                                                                                                          |
 | `listWarehouseRules` / `saveWarehouseRule` | `warehouse`, `allowNegative`                                                                                                                                           |
 | `getReconciliation` / `saveReconciliation` | `cost` (see [Reconciliation](#reconciliation)), or `cost: null` to turn the cost check off                                                                             |
+| `addStockFields`                           | — (see [Stock collections](#stock-collections))                                                                                                                        |
+| `stockPagePlan`                            | `pageSchemaUid` (see [Stock collections](#stock-collections))                                                                                                          |
 
 ### Profile `config`
 
@@ -218,13 +220,54 @@ a balance, and the transaction types, each as `{ value, label }`.
 In the UI, the **Stock ledger** block shows it, with those filters (as ERPNext's Stock
 Ledger and SAP's material documents list).
 
+## Stock collections
+
+Two read-only collections show the stock. They are database views over the balances
+table, made at start and remade when the stock settings are saved:
+
+| Collection           | Rows                                | Fields                                                                                                  |
+| -------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `mhd_stock_balances` | item, warehouse and dimensions      | `id`, `item_id`, `warehouse_id`, `dimensions`, `quantity`, `value`, `unit_cost`, `last_posting_date`    |
+| `mhd_item_stock`     | item (the totals of all warehouses) | `id` (the item), `item_id`, `quantity`, `value`, `average_cost` (value / quantity), `last_posting_date` |
+
+With `itemsCollection` and `warehousesCollection` set, they also have the relations
+`item` and `warehouse` (many to one, without a foreign key constraint). They take the
+standard `list` and `get`, with filters, sorting, appends and export; writes are refused.
+Access is the role's View permission on each collection, with its data scope and fields,
+given per collection: the role's general actions leave them out (the plugin takes them
+out of the ACL's strategy resources), so a View on every collection, as in NocoBase's
+Member role, does not show stock. The plugin's permissions (`pm.mhd-inventory.view`,
+`.post`, `.cancel`, `.configure`) include `list` and `get` on both.
+
+A role whose View on `mhd_stock_balances` includes the `value` field and has no data
+scope may also read stock
+through the plugin's actions (`balances`, `moves`, `ledgerFilters`, `reconcile`,
+`reconcileExport`, and `available`), as with `pm.mhd-inventory.view`. A View limited to
+other fields or to a data scope is not enough, since those actions show every balance
+with its value.
+
+`addStockFields` (configure) adds the reverse links: on the items collection `stock`
+(has many `mhd_stock_balances`) and `stock_on_hand` (has one `mhd_item_stock`), on the
+warehouses collection `stock` (has many `mhd_stock_balances`), all without constraints,
+so items and warehouses are deleted as before. It returns `added`, `kept` (already
+there) and `conflicts` (a field of that name made by someone else, left as it is).
+Refused with `INVALID_INPUT` while neither collection is set.
+
+`stockPagePlan` (configure) returns the `flowSurfaces:applyBlueprint` input for the
+Stock balances page: a table of `mhd_stock_balances` with item, warehouse, quantity,
+unit cost, value and last posting date, without zero rows, and the Filter, Refresh and
+Export actions.
+
 ## Default pages
 
 In **Settings > MHD Inventory > Pages**, **Create inventory pages** makes an
-**Inventory** menu with three pages: **Stock balances**, **Stock ledger** and **Stock
-reconciliation**, each with its block. It uses NocoBase's page builder
-(`flowSurfaces:createMenu` and `flowSurfaces:createPage`, then saves the block as the UI
-editor does), so they are ordinary pages: change them, move them, or give roles access
+**Inventory** menu with three pages: **Stock balances**, a table of the
+`mhd_stock_balances` collection, and **Stock ledger** and **Stock reconciliation**, each
+with its block. It uses NocoBase's page builder (`flowSurfaces:createMenu` and
+`flowSurfaces:createPage`; for the balances `flowSurfaces:applyBlueprint` with
+`stockPagePlan`, then `flowSurfaces:removeNode` for the write actions the builder adds
+to a table; for the others it saves the block as the UI editor does), so they are
+ordinary pages: change them, move them, or give roles access
 to them like any page. It needs the configure permission and the right to edit the UI.
 
 Only missing pages are made. The plugin keeps the menu route of each page it made

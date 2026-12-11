@@ -25,6 +25,7 @@ import {
 } from "./engine";
 import { documentPagePlan } from "./documentPage";
 import { RESOURCE } from "./schema";
+import { addStockFields, stockBalancesBlueprint, syncStockViews } from "./stockViews";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
 import { consistencyWorkbook, workbookTexts } from "./reportXlsx";
 import { eventOf, type EventSink } from "./events";
@@ -1487,7 +1488,39 @@ export class InventoryService {
     if (await repo.findOne({ filterByTk: 1 }))
       await repo.update({ filterByTk: 1, values: values1 });
     else await repo.create({ values: { id: 1, ...values1 } });
+    // The stock collections link to the item and warehouse collections set here.
+    await syncStockViews(this.db, values1);
     return this.getSettings();
+  }
+
+  /** The Stock balances page: see {@link stockBalancesBlueprint}. */
+  async stockPagePlan(values: unknown) {
+    const { pageSchemaUid } = parse(
+      z.object({ pageSchemaUid: z.string().min(1) }).strict(),
+      values,
+    );
+    const settings = (await this.getSettings()) as {
+      itemsCollection?: string | null;
+      warehousesCollection?: string | null;
+    };
+    await syncStockViews(this.db, settings);
+    return { blueprint: stockBalancesBlueprint(this.db, settings, pageSchemaUid) };
+  }
+
+  /** Adds the stock fields to the item and warehouse collections of the settings. */
+  async addStockFields() {
+    const settings = (await this.getSettings()) as {
+      itemsCollection?: string | null;
+      warehousesCollection?: string | null;
+    };
+    if (!settings.itemsCollection && !settings.warehousesCollection) {
+      throw new InventoryError(
+        "INVALID_INPUT",
+        "Choose the item and warehouse collections in the stock settings first.",
+      );
+    }
+    await syncStockViews(this.db, settings);
+    return addStockFields(this.db, settings);
   }
 
   async listWarehouseRules() {

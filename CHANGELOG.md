@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.9] - 2026-12-11
+
+### Added
+
+- **Stock collections**: the stock as two read-only collections, database views over the plugin's balances: **Stock balances** (`mhd_stock_balances`, per item, warehouse and dimensions, as ERPNext's Bin) and **Item stock** (`mhd_item_stock`, per item, as Odoo's quantity on hand). They work as any collection: tables, filters, sorting, export, charts, and relations to the items and warehouses set in Stock settings. Roles read them with a View permission given on each of them, with data scope and fields, or with the plugin's permissions; a View on every collection (general actions) does not include them, so no role sees stock it did not see before.
+- **Add stock fields** (Stock settings): adds `stock` and `stock_on_hand` to the items collection and `stock` to the warehouses collection, so an item's table can show or filter by its stock. Fields of the same name made by someone else are left as they are.
+
+### Changed
+
+- **Create inventory pages** makes the Stock balances page as an ordinary table of the Stock balances collection (Filter, Refresh, Export), to change in the UI editor like any table. Pages made before keep their block.
+- The **Stock balances** block is no longer offered in Add block; blocks already on pages keep working. Use a table of the Stock balances collection instead.
+- Reading stock can be given in the role screen: View on the Stock balances collection, with its value field and no data scope, also opens the plugin's blocks and the Available column. `pm.mhd-inventory.view` still works.
+
 ## [0.1.0-alpha.8] - 2026-12-10
 
 ### Changed

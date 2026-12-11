@@ -377,6 +377,78 @@ function TypesTab({ api }: { api: InventoryApi }) {
   );
 }
 
+/**
+ * The stock collections (Stock balances, Item stock) and the button that links them
+ * from the items and warehouses, so their pages can show the stock.
+ */
+function StockFieldsCard({ api, ready }: { api: InventoryApi; ready: boolean }) {
+  const { t } = useTranslation(NS);
+  const { message } = App.useApp();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{
+    added: string[];
+    kept: string[];
+    conflicts: string[];
+  } | null>(null);
+  const run = async () => {
+    setBusy(true);
+    try {
+      setResult(await api.addStockFields());
+    } catch (e) {
+      message.error(errorText(t, e as ApiError));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card
+      size="small"
+      style={{ maxWidth: 720, marginTop: 24 }}
+      title={
+        <Space>
+          {t("Stock collections")}
+          <Tip
+            title={t(
+              "Stock balances (an item in a warehouse) and Item stock (an item in all warehouses) are read-only collections of the stock ledger's balances. Use them like any collection: in tables, charts, filters and workflows. Who sees them is set in the roles' collection permissions.",
+            )}
+          />
+        </Space>
+      }
+    >
+      <Space direction="vertical">
+        <Button
+          data-testid="mhd-inv-add-stock-fields"
+          onClick={() => void run()}
+          loading={busy}
+          disabled={!ready}
+        >
+          {t("Add stock fields to items and warehouses")}
+        </Button>
+        <span style={{ opacity: 0.65 }}>
+          {t(
+            "Adds Stock (balances per warehouse) and On hand (the total) to the items, and Stock to the warehouses, so their pages can show them.",
+          )}
+        </span>
+        {result && (
+          <Alert
+            data-testid="mhd-inv-stock-fields-result"
+            type={result.conflicts.length ? "warning" : "success"}
+            message={[
+              result.added.length ? `${t("Added")}: ${result.added.join(", ")}` : "",
+              result.kept.length ? `${t("Already there")}: ${result.kept.join(", ")}` : "",
+              result.conflicts.length
+                ? `${t("Not added, another field has this name")}: ${result.conflicts.join(", ")}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(". ")}
+          />
+        )}
+      </Space>
+    </Card>
+  );
+}
+
 function StockSettingsTab({ api }: { api: InventoryApi }) {
   const { t } = useTranslation(NS);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -440,14 +512,16 @@ function StockSettingsTab({ api }: { api: InventoryApi }) {
         <Form.Item
           name="itemsCollection"
           label={t("Items collection")}
-          tooltip={t("For item names in stock lists.")}
+          tooltip={t("For item names in stock lists, and the Item link of the stock collections.")}
         >
           <Select options={collections} allowClear showSearch />
         </Form.Item>
         <Form.Item
           name="warehousesCollection"
           label={t("Warehouses collection")}
-          tooltip={t("For warehouse names in stock lists.")}
+          tooltip={t(
+            "For warehouse names in stock lists, and the Warehouse link of the stock collections.",
+          )}
         >
           <Select options={collections} allowClear showSearch />
         </Form.Item>
@@ -455,6 +529,11 @@ function StockSettingsTab({ api }: { api: InventoryApi }) {
           {t("Save")}
         </Button>
       </Form>
+
+      <StockFieldsCard
+        api={api}
+        ready={!!(settings?.itemsCollection || settings?.warehousesCollection)}
+      />
 
       <Card
         size="small"

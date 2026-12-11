@@ -197,7 +197,10 @@ function Ledger(props: {
   return <LedgerTable key={n} {...props} />;
 }
 
-/** Block: stock per item and warehouse, with value and average cost. */
+/**
+ * Block: stock per item and warehouse, with value and average cost. Earlier versions'
+ * balances page; new pages use a table of the Stock balances collection instead.
+ */
 export class StockBalancesBlockModel extends BlockModel {
   override renderComponent() {
     const api = new InventoryApi(this.context.api as unknown as RequestClient);
@@ -208,7 +211,9 @@ export class StockBalancesBlockModel extends BlockModel {
     );
   }
 }
-StockBalancesBlockModel.define({ label: tExpr("Stock balances", { ns: NS }) });
+// Replaced by a table of the Stock balances collection: kept for the pages that have it,
+// no longer offered when adding a block.
+StockBalancesBlockModel.define({ label: tExpr("Stock balances", { ns: NS }), hide: true });
 
 function AllMoves({ api }: { api: InventoryApi }) {
   const n = useChanged();

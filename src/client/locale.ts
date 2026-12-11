@@ -53,6 +53,19 @@ export const AR: Record<string, string> = {
     "للصنف {{item}} حركات بتاريخ {{lastPostingDate}} في هذا المخزن؛ رحّل في هذا التاريخ أو بعده.",
   Item: "الصنف",
   "Items collection": "جدول الأصناف",
+  "Stock collections": "جداول المخزون",
+  "Stock balances (an item in a warehouse) and Item stock (an item in all warehouses) are read-only collections of the stock ledger's balances. Use them like any collection: in tables, charts, filters and workflows. Who sees them is set in the roles' collection permissions.":
+    "أرصدة المخزون (صنف في مخزن) ومخزون الصنف (صنف في كل المخازن) جدولان للقراءة فقط من أرصدة دفتر المخزون. استخدمهما مثل أي جدول: في الجداول والرسوم البيانية والفلاتر وسير العمل. ويُحدَّد من يراهما في صلاحيات الجداول للأدوار.",
+  "Add stock fields to items and warehouses": "إضافة حقول المخزون إلى الأصناف والمخازن",
+  "Adds Stock (balances per warehouse) and On hand (the total) to the items, and Stock to the warehouses, so their pages can show them.":
+    "يضيف حقل المخزون (الرصيد في كل مخزن) والرصيد المتاح (الإجمالي) إلى الأصناف، وحقل المخزون إلى المخازن، لتعرضها صفحاتها.",
+  Added: "أُضيف",
+  "Already there": "موجود من قبل",
+  "Not added, another field has this name": "لم يُضف، يوجد حقل آخر بهذا الاسم",
+  "For item names in stock lists, and the Item link of the stock collections.":
+    "لأسماء الأصناف في قوائم المخزون، ولربط جداول المخزون بالصنف.",
+  "For warehouse names in stock lists, and the Warehouse link of the stock collections.":
+    "لأسماء المخازن في قوائم المخزون، ولربط جداول المخزون بالمخزن.",
   "Last move": "آخر حركة",
   Line: "البند",
   "Lines field": "حقل البنود",
