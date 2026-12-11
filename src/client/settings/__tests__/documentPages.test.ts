@@ -217,12 +217,12 @@ describe("createDocumentPage", () => {
       page: made.data.pageSchemaUid,
     });
     expect(pages()).toMatchObject({ "doc:receipts": "50", pending: {}, planned: {} });
-    // Made already: nothing more is made.
+    // Made already: nothing more is made (only its title is checked).
     requests.length = 0;
     expect(
       await createDocumentPage(api, (s) => s, { collectionName: "receipts", title: "Receipts" }),
     ).toBe(false);
-    expect(requests).toEqual([]);
+    expect(requests.map((r) => r.url)).toEqual(["desktopRoutes:get"]);
   });
 
   it("fills again a page whose filling stopped, rather than making another", async () => {

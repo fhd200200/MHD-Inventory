@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - **Physical inventory**: a document on a transaction type with the new `count` action (built-in **CNT**) gives the quantity found of each item; posting compares it with the stock on the books and posts only the difference, a shortage at the moving average and stock found at the average or the line's unit cost, as ERPNext's Stock Reconciliation and Odoo's inventory adjustment. The **Available** column shows the stock on the books and the difference beside each counted line. An installation from before adds the type under Transaction types ([docs/api.md](docs/api.md#physical-inventory)).
 
+### Fixed
+
+- Pages made by the plugin keep no title of their own, so their header follows the menu entry when it is renamed (NocoBase's page builder also saved the title in the page's settings). Create inventory pages puts right the pages it made before, unless their title was changed.
+
 ## [0.1.0-alpha.11] - 2026-12-11
 
 ### Added
