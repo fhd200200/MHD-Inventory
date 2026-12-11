@@ -7,6 +7,7 @@ import {
   mulDiv,
   parse,
   QTY_SCALE,
+  VALUE_SCALE,
   type Action,
   type LineInput,
 } from "./engine";
@@ -55,6 +56,10 @@ export const getItemsSource = z.discriminatedUnion("from", [
 
 export type GetItemsSource = z.infer<typeof getItemsSource>;
 
+/** How a landed cost's charges are spread over its lines. */
+export const ALLOCATIONS = ["quantity", "value", "manual"] as const;
+export type Allocation = (typeof ALLOCATIONS)[number];
+
 export const profileConfig = z
   .object({
     /** The one-to-many field of the document that holds its lines. */
@@ -78,7 +83,8 @@ export const profileConfig = z
         item: ref,
         warehouse: ref,
         toWarehouse: ref.nullish(),
-        qty: ref,
+        /** Every action but a revaluation, which changes the value only. */
+        qty: ref.nullish(),
         /** Units of the base unit in one unit of the line (e.g. 1000 for t → kg). */
         factor: ref.nullish(),
         unitCost: ref.nullish(),
@@ -87,8 +93,30 @@ export const profileConfig = z
          * unit cost is multiplied by it. Without one, the unit cost is in base currency.
          */
         exchangeRate: ref.nullish(),
+        /**
+         * Landed costs and revaluations: the line's amount, in the document's currency
+         * (times the exchange rate, when the profile has one). A landed cost spread by
+         * quantity or value writes each line's share here.
+         */
+        amount: ref.nullish(),
       })
       .strict(),
+    /**
+     * Landed costs: the document's charges and how they are spread over its lines (as
+     * ERPNext's "Distribute Charges Based On" and Odoo's split method). Without it, each
+     * line's amount is entered by hand.
+     */
+    landedCost: z
+      .object({
+        /** Document field with the total of the charges (e.g. `doc.charges_total`). */
+        total: ref.nullish(),
+        /** quantity | value (quantity × unit cost) | manual (each line's amount). */
+        allocation: z.enum(ALLOCATIONS).default("quantity"),
+        /** Document field whose value (quantity, value or manual) chooses per document. */
+        allocationField: fieldName.nullish(),
+      })
+      .strict()
+      .nullish(),
     /**
      * Only lines whose field has one of these values move stock (e.g. `stock_mode` is
      * "stocked"); the others are left out, as ERPNext leaves out non-stock items.
@@ -197,6 +225,15 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
   check(line.factor, "Conversion factor");
   check(line.unitCost, "Unit cost");
   check(line.exchangeRate, "Exchange rate");
+  check(line.amount, "Amount");
+  const charges = config.landedCost;
+  if (charges) {
+    check(charges.total, "Charges total");
+    if (charges.total && !charges.total.startsWith("doc.")) {
+      throw fail("Charges total: it must be a field of the document (doc.…).");
+    }
+    docField(charges.allocationField, "Allocation field");
+  }
   if (config.lineCondition) check(config.lineCondition.field, "Line condition");
   for (const [name, reference] of Object.entries(config.dimensions)) check(reference, name);
   for (const [name, reference] of Object.entries(config.attributes)) check(reference, name);
@@ -221,6 +258,20 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
   }
   if (action === "receive" && !line.unitCost) {
     throw fail("A receipt needs the unit cost.");
+  }
+  if (action !== "revalue" && !line.qty) throw fail("The quantity is required.");
+  if (action === "landedCost" || action === "revalue") {
+    if (!onLine(line.amount)) throw fail("A landed cost or revaluation needs the line's amount.");
+  }
+  if (action === "landedCost") {
+    const allocation = charges?.allocation ?? "manual";
+    const spread = allocation !== "manual" || !!charges?.allocationField;
+    if (spread && !charges?.total) {
+      throw fail("Spreading the charges needs the document's charges total.");
+    }
+    if ((allocation === "value" || charges?.allocationField) && !line.unitCost) {
+      throw fail("Spreading the charges by value needs the unit cost.");
+    }
   }
 }
 
@@ -284,11 +335,17 @@ export interface LoadedDocument {
   documentDate: string | null;
   lineCollection: string;
   lines: Array<MappedLine & { record: Model }>;
+  /** Landed costs: the charges total, and how it is spread. */
+  charges: { total: unknown; allocation: unknown } | null;
 }
 
 /** A document line as the engine takes it. */
 export interface MappedLine {
   factor: string | number | null;
+  /** The exchange rate the line's amounts are converted with (undefined: none). */
+  rate: unknown;
+  /** The line's amount as given, in the document's currency (null without the field). */
+  amount: unknown;
   /** False for a line the profile's line condition leaves out: it moves no stock. */
   stock: boolean;
   input: LineInput;
@@ -337,17 +394,28 @@ function lineMapper(db: Database, profile: Profile, lineCollection: string) {
     /** Base units in one line unit (null: 1). */
     factor: line.factor ? numeric(value(doc, row, line.factor)) : null,
     stock: stock(doc, row),
+    /** The line's exchange rate, as given (undefined without one). */
+    rate: line.exchangeRate ? value(doc, row, line.exchangeRate) : undefined,
+    amount: line.amount ? value(doc, row, line.amount) : null,
     input: {
       lineId,
       item: value(doc, row, line.item) as string,
       warehouse: value(doc, row, line.warehouse) as string,
       toWarehouse: line.toWarehouse ? (value(doc, row, line.toWarehouse) as string) : null,
-      qty: scaled(value(doc, row, line.qty), line.factor ? value(doc, row, line.factor) : null),
+      qty: line.qty
+        ? scaled(value(doc, row, line.qty), line.factor ? value(doc, row, line.factor) : null)
+        : 0,
       unitCost: line.unitCost
         ? baseUnitCost(
             value(doc, row, line.unitCost),
             line.exchangeRate ? value(doc, row, line.exchangeRate) : undefined,
             line.factor ? value(doc, row, line.factor) : null,
+          )
+        : null,
+      amount: line.amount
+        ? baseAmount(
+            value(doc, row, line.amount),
+            line.exchangeRate ? value(doc, row, line.exchangeRate) : undefined,
           )
         : null,
       dimensions: pick(doc, row, config.dimensions),
@@ -401,10 +469,21 @@ export async function loadDocument(
     postingDate: dateOf(config.postingDateField ? record.get(config.postingDateField) : null),
     documentDate: dateOf(config.documentDateField ? record.get(config.documentDateField) : null),
     lineCollection,
+    charges: chargesOf(config, (name) => record.get(name)),
     lines: rows.map((row) => ({
       record: row,
       ...map(record, row, String(row.get(lineModel.primaryKeyAttribute))),
     })),
+  };
+}
+
+/** A landed cost document's charges total and allocation, as the document gives them. */
+function chargesOf(config: ProfileConfig, get: (name: string) => unknown) {
+  const charges = config.landedCost;
+  if (!charges) return null;
+  return {
+    total: charges.total ? get(charges.total.slice(4)) : null,
+    allocation: charges.allocationField ? get(charges.allocationField) : charges.allocation,
   };
 }
 
@@ -522,6 +601,24 @@ function scaled(qty: unknown, factor: unknown): string | number {
 export function perLine(cost: string, factor: string | number | null): string {
   if (isOne(factor)) return cost;
   return format(mulDiv(exact(cost), exact(factor as string | number), ONE, COST_SCALE), COST_SCALE);
+}
+
+/**
+ * An amount in base currency: times the exchange rate, when the profile has one (an
+ * empty, zero or negative rate gives NaN, refused by the engine).
+ */
+export function baseAmount(amount: unknown, rate: unknown): string | number | null {
+  const a = numeric(amount);
+  if (a === null || a === "") return null;
+  if (rate === undefined) return a;
+  const r = numeric(rate);
+  if (r === null || r === "" || !(Number(r) > 0)) return NaN;
+  if (Number(r) === 1) return a;
+  try {
+    return format(mulDiv(exact(a), exact(r), ONE, VALUE_SCALE), VALUE_SCALE);
+  } catch {
+    return NaN;
+  }
 }
 
 /**

@@ -110,6 +110,17 @@ export default class MhdInventoryServer extends Plugin {
         this.log.error("Could not make the stock collections", { error });
       }
     });
+    // Types a newer version ships (an upgrade does not run install again).
+    this.app.on("afterStart", async () => {
+      try {
+        // Before the first install, the table is not there yet: install adds them.
+        if (await this.db.collectionExistsInDb("mhdInvTransactionTypes")) {
+          await ensureBuiltInTypes(this.db);
+        }
+      } catch (error) {
+        this.log.error("Could not add the built-in transaction types", { error });
+      }
+    });
     this.app.on("beforeStop", () => this.guards.stop());
 
     // The plugin's collections are written only by the plugin: generic writes are
@@ -297,11 +308,21 @@ export default class MhdInventoryServer extends Plugin {
   }
 
   override async install() {
-    const repo = this.db.getRepository("mhdInvTransactionTypes");
-    for (const type of BUILT_IN_TYPES) {
-      if (!(await repo.findOne({ filter: { code: type.code } }))) {
-        await repo.create({ values: { ...type, builtIn: true } });
-      }
-    }
+    await ensureBuiltInTypes(this.db);
   }
+}
+
+/** Creates the built-in transaction types that do not exist yet, by code. */
+export async function ensureBuiltInTypes(db: Plugin["db"]) {
+  const model = db.getModel("mhdInvTransactionTypes");
+  const codes = new Set(
+    (await model.findAll({ attributes: ["code"] })).map((r) => String(r.get("code"))),
+  );
+  const missing = BUILT_IN_TYPES.filter((t) => !codes.has(t.code));
+  if (missing.length === 0) return;
+  // Another node of a cluster may add them at the same time.
+  await model.bulkCreate(
+    missing.map((t) => ({ ...t, builtIn: true })),
+    { ignoreDuplicates: true },
+  );
 }

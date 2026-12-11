@@ -19,12 +19,14 @@ import {
   normalizeDimensions,
   parse as parseAmount,
   QTY_SCALE,
+  VALUE_ACTIONS,
   type Action,
   type LineInput,
   type StockKey,
 } from "./engine";
 import { documentPagePlan } from "./documentPage";
 import { ItemsFetcher } from "./getItems";
+import { spreadCharges } from "./landedCost";
 import { RESOURCE } from "./schema";
 import { addStockFields, stockBalancesBlueprint } from "./stockViews";
 import {
@@ -186,6 +188,8 @@ function flowOf(
   action: Action,
   line: LineInput,
 ): { out: bigint; in: bigint; into: StockKey | null; counted?: bigint } {
+  // Landed costs and revaluations change the value, not the quantity.
+  if (VALUE_ACTIONS.has(action)) return { out: 0n, in: 0n, into: null };
   let qty: bigint;
   try {
     qty = parseAmount(line.qty, QTY_SCALE);
@@ -355,6 +359,7 @@ export class InventoryService {
         );
       }
       await this.checkCondition(profile, doc.key, transaction);
+      const shares = spreadCharges(profile, action, doc);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
       // Read once: the lock and the check of the levels go together.
       const reorder = !!this.reorder?.wanted();
@@ -375,7 +380,7 @@ export class InventoryService {
           409,
         );
       }
-      const total = await this.writeBack(profile, action, doc, result, transaction);
+      const total = await this.writeBack(profile, action, doc, result, transaction, shares);
       await this.setStatus(profile, doc.key, config.statuses.posted, actor, transaction, total);
       const event = eventOf(result, {
         sourceCollection: profile.collectionName,
@@ -497,7 +502,7 @@ export class InventoryService {
     const input = parse(docInput, values);
     const transaction = await this.db.sequelize.transaction();
     try {
-      const { profile } = await this.profile(input.collection, transaction);
+      const { profile, action } = await this.profile(input.collection, transaction);
       await requireVisibleRecord(
         actor,
         this.db,
@@ -515,6 +520,8 @@ export class InventoryService {
         "preview",
       );
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
+      // The moves show each line's share of the charges, as the Post will spread them.
+      spreadCharges(profile, action, doc);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
       const result = await this.ledger.preview({
         sourceCollection: profile.collectionName,
@@ -790,15 +797,26 @@ export class InventoryService {
     doc: Awaited<ReturnType<typeof loadDocument>>,
     result: PostingResult,
     transaction: Transaction,
+    shares: Map<string, string> = new Map(),
   ): Promise<Row> {
     const target = profile.config.writeBack;
-    if (!target) return {};
-    const values = writeBackValues(
-      target,
-      action,
-      doc.lines.map((l) => ({ lineId: l.input.lineId, factor: l.factor })),
-      result.moves,
-    );
+    const values = target
+      ? writeBackValues(
+          target,
+          action,
+          doc.lines.map((l) => ({ lineId: l.input.lineId, factor: l.factor })),
+          result.moves,
+        )
+      : { lines: [], document: {} };
+    // A landed cost spread by quantity or value: each line's share, as its amount.
+    const amountField = profile.config.line.amount;
+    if (amountField && shares.size) {
+      for (const [lineId, share] of shares) {
+        let line = values.lines.find((l) => l.lineId === lineId);
+        if (!line) values.lines.push((line = { lineId, values: {} }));
+        line.values[amountField] = share;
+      }
+    }
     const repo = this.db.getRepository(doc.lineCollection);
     for (const line of values.lines) {
       await repo.update({
@@ -922,10 +940,10 @@ export class InventoryService {
 
   /** A profile's "Get items from" source, by its position. */
   private async itemsSource(collection: string, index: number, transaction: Transaction) {
-    const { profile } = await this.profile(collection, transaction, { any: true });
+    const { profile, action } = await this.profile(collection, transaction, { any: true });
     const source = profile.config.getItemsFrom[index];
     if (!source) throw new InventoryError("INVALID_INPUT", "No such source of items.");
-    return { profile, source };
+    return { profile, source, action };
   }
 
   /** The documents a "Get items from" source offers, for the user to pick one. */
@@ -949,7 +967,7 @@ export class InventoryService {
     const input = parse(getItemsInput, values);
     const transaction = await this.db.sequelize.transaction();
     try {
-      const { profile, source } = await this.itemsSource(
+      const { profile, source, action } = await this.itemsSource(
         input.collection,
         input.source,
         transaction,
@@ -964,7 +982,14 @@ export class InventoryService {
       if (input.sourceKey === undefined) {
         throw new InventoryError("INVALID_INPUT", "Choose the document to get the items from.");
       }
-      return await fetcher.fromDocument(actor, profile, source, input.sourceKey, transaction);
+      return await fetcher.fromDocument(
+        actor,
+        profile,
+        source,
+        input.sourceKey,
+        transaction,
+        action === "landedCost",
+      );
     } finally {
       await transaction.rollback();
     }
