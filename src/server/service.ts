@@ -356,9 +356,9 @@ export class InventoryService {
       }
       await this.checkCondition(profile, doc.key, transaction);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
-      if (this.reorder?.wanted()) {
-        await lockReorderLevels(this.db, stockLines(doc.lines).lines, transaction);
-      }
+      // Read once: the lock and the check of the levels go together.
+      const reorder = !!this.reorder?.wanted();
+      if (reorder) await lockReorderLevels(this.db, stockLines(doc.lines).lines, transaction);
       const result = await this.ledger.postIn(transaction, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
@@ -386,7 +386,15 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.emit(event, { transaction, stack: options.stack });
-      await this.raiseReorder(result, profile.collectionName, doc.key, transaction, options.stack);
+      if (reorder) {
+        await this.raiseReorder(
+          result,
+          profile.collectionName,
+          doc.key,
+          transaction,
+          options.stack,
+        );
+      }
       return result;
     });
   }
@@ -422,8 +430,15 @@ export class InventoryService {
       }
       const postingDate = input.postingDate ?? today();
       const reason = input.reason ?? null;
-      if (this.reorder?.wanted()) {
-        await lockReorderLevels(this.db, stockLines(doc.lines).lines, transaction);
+      // The moves the cancel reverses, which the lines may no longer give (a line
+      // condition changed since).
+      const reorder = !!this.reorder?.wanted();
+      if (reorder) {
+        await lockReorderLevels(
+          this.db,
+          await this.postedMoves(profile.collectionName, doc.key, transaction),
+          transaction,
+        );
       }
       const result = await this.ledger.cancelIn(transaction, {
         sourceCollection: profile.collectionName,
@@ -442,9 +457,36 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.emit(event, { transaction, stack: options.stack });
-      await this.raiseReorder(result, profile.collectionName, doc.key, transaction, options.stack);
+      if (reorder) {
+        await this.raiseReorder(
+          result,
+          profile.collectionName,
+          doc.key,
+          transaction,
+          options.stack,
+        );
+      }
       return result;
     });
+  }
+
+  /** The item and warehouse of each move a document's posting made. */
+  private async postedMoves(sourceCollection: string, sourceId: string, transaction: Transaction) {
+    const posting = await this.db.getModel("mhdInvPostings").findOne({
+      attributes: ["id"],
+      where: { sourceCollection, sourceId, kind: "post" },
+      transaction,
+    });
+    if (!posting) return [];
+    const moves = await this.db.getModel("mhdInvMoves").findAll({
+      attributes: ["item", "warehouse"],
+      where: { postingId: posting.get("id") },
+      transaction,
+    });
+    return moves.map((m) => ({
+      item: String(m.get("item")),
+      warehouse: String(m.get("warehouse")),
+    }));
   }
 
   /** The moves a Post would write now, with their cost; nothing is written. */
@@ -671,7 +713,7 @@ export class InventoryService {
     stack: Array<string | number> = [],
   ) {
     const reorder = this.reorder;
-    if (!reorder?.wanted()) return;
+    if (!reorder) return;
     const events = await reorderCrossings(
       this.db,
       result,

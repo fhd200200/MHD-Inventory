@@ -1,11 +1,18 @@
 import { Alert, App, Button, List, Space, Tag, Typography } from "antd";
 import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ApiError, InventoryApi, InventoryPages, PageName, ProfileRow } from "../api";
+import type {
+  ApiError,
+  InventoryApi,
+  InventoryPages,
+  PageName,
+  ProfileRow,
+  Settings,
+} from "../api";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
 import { createDocumentPage, documentPageKey } from "./documentPages";
-import { createInventoryPages, DEFAULT_PAGES } from "./pages";
+import { canMake, createInventoryPages, DEFAULT_PAGES } from "./pages";
 
 /**
  * "Create inventory pages": an "Inventory" menu with a page for the stock balances, the
@@ -18,6 +25,7 @@ export function PagesTab({ api }: { api: InventoryApi }) {
   const { message } = App.useApp();
   const [pages, setPages] = useState<InventoryPages | null>(null);
   const [profiles, setProfiles] = useState<ProfileRow[] | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
   // The document page being made, if any.
   const [making, setMaking] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -25,9 +33,14 @@ export function PagesTab({ api }: { api: InventoryApi }) {
 
   const load = useCallback(async () => {
     try {
-      const [saved, rows] = await Promise.all([api.getPages(), api.listProfiles()]);
+      const [saved, rows, stock] = await Promise.all([
+        api.getPages(),
+        api.listProfiles(),
+        api.getSettings(),
+      ]);
       setPages(saved);
       setProfiles(rows);
+      setSettings(stock);
       setError(null);
     } catch (e) {
       setError(e as ApiError);
@@ -81,7 +94,9 @@ export function PagesTab({ api }: { api: InventoryApi }) {
     !!pages?.[key] && (key === "group" || !pages.pending?.[key]);
   const tag = (key: "group" | PageName) =>
     made(key) ? <Tag color="green">{t("Made")}</Tag> : <Tag>{t("Not made")}</Tag>;
-  const missing = !made("group") || DEFAULT_PAGES.some((p) => !made(p.key));
+  // A page that waits for the stock settings is not missing yet.
+  const ready = (page: (typeof DEFAULT_PAGES)[number]) => !settings || canMake(page, settings);
+  const missing = !made("group") || DEFAULT_PAGES.some((p) => ready(p) && !made(p.key));
   return (
     <Space direction="vertical" style={{ width: "100%" }} data-testid="mhd-inv-pages">
       <Typography.Paragraph>
@@ -99,7 +114,11 @@ export function PagesTab({ api }: { api: InventoryApi }) {
         renderItem={(page) => (
           <List.Item>
             <span>{t(page.title)}</span>
-            {tag(page.key)}
+            {page.key !== "group" && !made(page.key) && !ready(page) ? (
+              <Tag>{t("Needs the items and warehouses in Stock settings")}</Tag>
+            ) : (
+              tag(page.key)
+            )}
           </List.Item>
         )}
       />

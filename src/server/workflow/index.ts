@@ -22,6 +22,7 @@ export function registerWorkflow(workflow: PluginWorkflowServer, service: Invent
   workflow.registerTrigger(REORDER_TRIGGER, reorder);
   service.reorder = {
     wanted: () => reorder.wanted(),
-    raise: (events, stack) => void reorder.raise(events, stack).catch(() => undefined),
+    raise: (events, stack) =>
+      void reorder.raise(events, stack).catch((error) => reorder.logFailure(null, error)),
   };
 }

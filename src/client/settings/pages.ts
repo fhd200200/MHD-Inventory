@@ -43,16 +43,27 @@ export const DEFAULT_PAGES = [
     title: "Reorder levels",
     icon: "AlertOutlined",
     block: null,
+    needsTargets: true,
   },
   {
     key: "reorderSuggestions",
     title: "Below reorder level",
     icon: "ShoppingCartOutlined",
     block: null,
+    needsTargets: true,
   },
 ] as const;
 
 export type DefaultPageKey = (typeof DEFAULT_PAGES)[number]["key"];
+
+/**
+ * Whether a page can be made: the reorder pages link to the items and warehouses, so
+ * they wait until both collections are chosen in Stock settings.
+ */
+export const canMake = (
+  page: (typeof DEFAULT_PAGES)[number],
+  settings: { itemsCollection?: string | null; warehousesCollection?: string | null },
+) => !("needsTargets" in page) || !!(settings.itemsCollection && settings.warehousesCollection);
 
 /** The key of a page's block: fixed by its grid, so saving it again changes nothing. */
 export const blockUid = (gridUid: string) => `${gridUid}-mhdinv`;
@@ -90,10 +101,11 @@ export async function createInventoryPages(
   api: InventoryApi,
   t: (text: string) => string,
 ): Promise<{ created: DefaultPageKey[]; kept: DefaultPageKey[] }> {
+  const settings = await api.getSettings();
   return makePages(
     api,
     t,
-    DEFAULT_PAGES.map((page) => ({
+    DEFAULT_PAGES.filter((page) => canMake(page, settings)).map((page) => ({
       key: page.key,
       title: t(page.title),
       icon: page.icon,

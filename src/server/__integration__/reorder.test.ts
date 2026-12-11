@@ -2,7 +2,13 @@ import type { Model } from "@nocobase/database";
 import { createMockServer, type MockServer } from "@nocobase/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import MhdInventoryServer from "../plugin";
-import { REORDER_LEVELS, REORDER_SUGGESTIONS } from "../reorder";
+import {
+  isDuplicateLevel,
+  lockReorderLevels,
+  reorderCrossings,
+  REORDER_LEVELS,
+  REORDER_SUGGESTIONS,
+} from "../reorder";
 
 let app: MockServer;
 type Agent = ReturnType<MockServer["agent"]>;
@@ -182,6 +188,30 @@ describe("reorder levels", () => {
     const below = await level({ item_id: CEMENT, min_qty: "20", max_qty: "5" });
     expect(below.status).toBe(400);
     expect((await level({ item_id: CEMENT, min_qty: "20" })).status).toBe(200);
+  });
+
+  it("keeps a second level of a pair out in the database too", async () => {
+    const Levels = app.db.getModel(REORDER_LEVELS);
+    // Past the check before saving (an import, or two saves at once).
+    const error = await Levels.bulkCreate([{ item_id: REBAR, warehouse_id: MAIN, min_qty: "3" }], {
+      hooks: false,
+    }).catch((e: unknown) => e);
+    expect(isDuplicateLevel(error)).toBe(true);
+  });
+
+  it("ignores keys a level cannot hold, as an item named by a code", async () => {
+    await app.db.sequelize.transaction(async (transaction) => {
+      await lockReorderLevels(app.db, [{ item: "RB-16", warehouse: "main" }], transaction);
+      const events = await reorderCrossings(
+        app.db,
+        {
+          moves: [{ item: "RB-16", warehouse: "main", qty: "-1.0000" }],
+        } as never,
+        { sourceCollection: "issues", sourceId: "1" },
+        transaction,
+      );
+      expect(events).toEqual([]);
+    });
   });
 
   it("takes a level given by its links, as the page's form sends it", async () => {

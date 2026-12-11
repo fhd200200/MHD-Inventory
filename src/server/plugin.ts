@@ -9,6 +9,7 @@ import { InventoryService, loadRules } from "./service";
 import { ITEM_STOCK, mayViewStock, STOCK_BALANCES } from "./stockViews";
 import {
   guardReorderLevels,
+  isDuplicateLevel,
   REORDER_LEVELS,
   REORDER_SUGGESTIONS,
   syncCollections,
@@ -139,6 +140,18 @@ export default class MhdInventoryServer extends Plugin {
         ctx.body = { errors: [{ message: e.message, code: e.code, details: e.details }] };
       },
     );
+    // A level saved at the same moment as another of its item and warehouse.
+    errors?.errorHandler?.register(isDuplicateLevel, (_error, ctx) => {
+      ctx.status = 409;
+      ctx.body = {
+        errors: [
+          {
+            message: "The item already has a reorder level in this warehouse.",
+            code: "DUPLICATE_REORDER_LEVEL",
+          },
+        ],
+      };
+    });
     const run =
       (fn: (actor: Actor, values: unknown) => Promise<unknown>) =>
       async (ctx: Context, next: Next) => {

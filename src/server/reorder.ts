@@ -108,6 +108,7 @@ export async function syncReorder(db: Database, targets: StockTargets): Promise<
   }
   const levels = db.getCollection(REORDER_LEVELS);
   if (!levels) return;
+  await uniquePair(db, levels);
 
   const qi = db.sequelize.getQueryInterface();
   const q = (name: string) => qi.quoteIdentifier(name);
@@ -155,6 +156,39 @@ export async function syncReorder(db: Database, targets: StockTargets): Promise<
   });
 }
 
+/** The unique index of the levels' item and warehouse, as the constraint errors name it. */
+export const REORDER_PAIR_INDEX = "mhd_reorder_levels_item_warehouse";
+
+/**
+ * One level per item and warehouse, held by the database too: the check before saving
+ * cannot see a level saved at the same moment by someone else, or by an import.
+ */
+async function uniquePair(db: Database, levels: ReturnType<Database["getCollection"]>) {
+  const qi = db.sequelize.getQueryInterface();
+  const table = levels.getTableNameWithSchema() as never;
+  const indexes = (await qi.showIndex(table)) as Array<{ name: string }>;
+  if (indexes.some((i) => i.name === REORDER_PAIR_INDEX)) return;
+  const attrs = levels.model.getAttributes();
+  const field = (name: string) => attrs[name]?.field ?? name;
+  try {
+    await qi.addIndex(table, [field("item_id"), field("warehouse_id")], {
+      name: REORDER_PAIR_INDEX,
+      unique: true,
+    });
+  } catch (error) {
+    // Two levels of a pair saved before the index: the check before saving still holds.
+    db.logger?.warn?.(`Reorder levels: unique index not added: ${String(error)}`);
+  }
+}
+
+/** Whether a database error is a second level for an item and warehouse. */
+export function isDuplicateLevel(error: unknown): boolean {
+  const e = error as { name?: string; parent?: { constraint?: string; sqlMessage?: string } };
+  if (e?.name !== "SequelizeUniqueConstraintError") return false;
+  const text = `${e.parent?.constraint ?? ""} ${e.parent?.sqlMessage ?? ""}`;
+  return text.includes(REORDER_PAIR_INDEX);
+}
+
 /** A number field the user fills in (the view's fields are read-only). */
 function editable(field: FieldOptions): FieldOptions {
   const uiSchema = { ...(field.uiSchema as Record<string, unknown>) };
@@ -165,7 +199,7 @@ function editable(field: FieldOptions): FieldOptions {
 /** A level or maximum as a quantity; anything else is refused as input, not a failure. */
 function quantity(value: unknown): bigint {
   try {
-    return parse(String(value), QTY_SCALE);
+    return parse(typeof value === "number" ? value : String(value), QTY_SCALE);
   } catch {
     throw new InventoryError("INVALID_INPUT", "The reorder level and maximum stock are numbers.");
   }
@@ -210,6 +244,16 @@ export function guardReorderLevels(db: Database): void {
 }
 
 /**
+ * The keys a levels column can hold: a number column cannot hold a key that is not a
+ * number (an item a line names by a code), and a query for one fails on PostgreSQL.
+ */
+function levelKeys(db: Database, column: "item_id" | "warehouse_id", keys: string[]): string[] {
+  const type = db.getCollection(REORDER_LEVELS).getField(column)?.type;
+  const numeric = ["bigInt", "integer", "unsignedBigInt", "snowflakeId"].includes(String(type));
+  return [...new Set(keys)].filter((k) => !numeric || /^-?\d+$/.test(k));
+}
+
+/**
  * Locks the reorder levels of the items and warehouses a posting is about to move,
  * before it locks their balances. Postings of an item with a level in a warehouse then
  * run one after the other, so each reads the stock on hand of every lot together as the
@@ -222,15 +266,20 @@ export async function lockReorderLevels(
   transaction: Transaction,
 ): Promise<void> {
   if (!db.hasCollection(REORDER_LEVELS) || lines.length === 0) return;
-  const warehouses = lines.flatMap((l) =>
-    l.toWarehouse ? [l.warehouse, l.toWarehouse] : [l.warehouse],
+  const items = levelKeys(
+    db,
+    "item_id",
+    lines.map((l) => l.item),
   );
+  const warehouses = levelKeys(
+    db,
+    "warehouse_id",
+    lines.flatMap((l) => (l.toWarehouse ? [l.warehouse, l.toWarehouse] : [l.warehouse])),
+  );
+  if (items.length === 0 || warehouses.length === 0) return;
   await db.getModel(REORDER_LEVELS).findAll({
     attributes: ["id"],
-    where: {
-      item_id: [...new Set(lines.map((l) => l.item))],
-      warehouse_id: [...new Set(warehouses)],
-    },
+    where: { item_id: items, warehouse_id: warehouses },
     order: [["id", "ASC"]],
     transaction,
     lock: transaction.LOCK.UPDATE,
@@ -276,7 +325,23 @@ export async function reorderCrossings(
     delta.set(k, entry);
   }
   // Only what took stock out can take it below.
-  const pairs = [...delta.values()].filter((p) => p.qty < 0n);
+  const validItems = new Set(
+    levelKeys(
+      db,
+      "item_id",
+      [...delta.values()].map((p) => p.item),
+    ),
+  );
+  const validStores = new Set(
+    levelKeys(
+      db,
+      "warehouse_id",
+      [...delta.values()].map((p) => p.warehouse),
+    ),
+  );
+  const pairs = [...delta.values()].filter(
+    (p) => p.qty < 0n && validItems.has(p.item) && validStores.has(p.warehouse),
+  );
   if (pairs.length === 0) return [];
   const items = [...new Set(pairs.map((p) => p.item))];
   const warehouses = [...new Set(pairs.map((p) => p.warehouse))];
