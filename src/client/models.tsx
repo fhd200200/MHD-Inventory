@@ -2,6 +2,7 @@ import {
   ActionModel,
   ActionSceneEnum,
   BlockModel,
+  FormActionModel,
   SubTableColumnModel,
   TableCustomColumnModel,
 } from "@nocobase/client-v2";
@@ -18,6 +19,7 @@ import { allowedOn, profileOf } from "./profileCache";
 import { AvailableCell } from "./documents/Availability";
 import { AvailabilityStore, type AvailabilityQuery } from "./documents/availabilityStore";
 import { CancelDialog } from "./documents/CancelDialog";
+import { GetItemsDialog } from "./documents/GetItemsDialog";
 import { PostDialog } from "./documents/PostDialog";
 import { Direction } from "./Direction";
 import { NS } from "./locale";
@@ -174,6 +176,98 @@ CancelPostingActionModel.registerFlow({
     open: {
       handler(ctx) {
         openDialog(ctx as Ctx, "Cancel posting", CancelDialog, "Posting cancelled.");
+      },
+    },
+  },
+});
+
+type FormCtx = FlowModelContext & {
+  blockModel?: {
+    collection?: { name: string };
+    form?: { getFieldsValue: (all: boolean) => Record<string, unknown> };
+    setFieldValue?: (name: string, value: unknown) => void;
+  };
+};
+
+/** The "Get items from" sources of the form's collection, from its profile. */
+async function itemsSourcesOf(ctx: FormCtx) {
+  const collection = ctx.blockModel?.collection?.name;
+  if (!collection) return null;
+  const info = await profileOf(new InventoryApi(ctx.api as unknown as RequestClient), collection);
+  return info?.getItemsFrom?.length ? { info, collection } : null;
+}
+
+/**
+ * Form action: fills the document's lines from the warehouse stock or from a source
+ * document (as ERPNext's Get Items From). The lines are put in the form; saving is the
+ * user's.
+ */
+export class GetItemsActionModel extends FormActionModel {
+  override defaultProps = {
+    title: tExpr("Get items from", { ns: NS }),
+    icon: "DownloadOutlined",
+  };
+}
+GetItemsActionModel.define({
+  label: tExpr("Get items from", { ns: NS }),
+  // Offered only in the form of a collection whose profile has sources of items.
+  hide: (async (ctx: FlowModelContext) => !(await itemsSourcesOf(ctx as FormCtx))) as never,
+});
+GetItemsActionModel.registerFlow({
+  key: "mhdInvGetItemsVisibility",
+  steps: {
+    visibility: {
+      async handler(ctx: unknown) {
+        const c = ctx as FormCtx;
+        const found = await itemsSourcesOf(c);
+        // Shown while the settings are open, so it can be removed or moved.
+        const model = c.model as unknown as { setHidden?: (hidden: boolean) => void };
+        model.setHidden?.(!found && !c.flowSettingsEnabled);
+      },
+    },
+  },
+});
+GetItemsActionModel.registerFlow({
+  key: "mhdInvGetItems",
+  on: "click",
+  steps: {
+    open: {
+      async handler(ctx: unknown) {
+        const c = ctx as FormCtx;
+        const found = await itemsSourcesOf(c);
+        const block = c.blockModel;
+        if (!found || !block?.form) {
+          c.message.error(c.t("This document has no sources of items.", { ns: NS }));
+          return;
+        }
+        const { info, collection } = found;
+        const values = block.form.getFieldsValue(true);
+        const current = values[info.linesField];
+        const api = new InventoryApi(c.api as unknown as RequestClient);
+        c.viewer.dialog({
+          title: c.t("Get items from", { ns: NS }),
+          width: 640,
+          content: (view: { close: () => unknown }) => (
+            <Direction>
+              <GetItemsDialog
+                api={api}
+                collection={collection}
+                sources={info.getItemsFrom ?? []}
+                values={values}
+                currentLines={Array.isArray(current) ? (current as Record<string, unknown>[]) : []}
+                onCancel={() => void view.close()}
+                onDone={(lines, document) => {
+                  if (document) block.setFieldValue?.(document.field, document.value);
+                  block.setFieldValue?.(info.linesField, lines);
+                  c.message.success(
+                    c.t("{{count}} lines in the document.", { ns: NS, count: lines.length }),
+                  );
+                  void view.close();
+                }}
+              />
+            </Direction>
+          ),
+        });
       },
     },
   },

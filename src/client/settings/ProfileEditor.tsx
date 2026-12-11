@@ -1,7 +1,7 @@
 import { Alert, Button, Divider, Form, Input, Modal, Select, Space, Switch } from "antd";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ApiError, InventoryApi, Metadata, ProfileRow } from "../api";
+import type { ApiError, GetItemsSource, InventoryApi, Metadata, ProfileRow } from "../api";
 import { errorText } from "../documents/errorText";
 import { NS } from "../locale";
 
@@ -37,7 +37,36 @@ interface Values {
   writeValue?: string;
   writeDocumentValue?: string;
   condition?: string;
+  sources?: SourceValues[];
 }
+
+/** A "Get items from" source as the form holds it. */
+interface SourceValues {
+  from: "stock" | "document";
+  title?: string;
+  collection?: string;
+  linesField?: string;
+  condition?: string;
+  link?: string;
+  lineLink?: string;
+  qty?: string;
+  fields?: Array<{ to?: string; from?: string }>;
+}
+
+const toSourceValues = (source: GetItemsSource): SourceValues =>
+  source.from === "stock"
+    ? { from: "stock", title: source.title ?? undefined }
+    : {
+        from: "document",
+        title: source.title ?? undefined,
+        collection: source.collection,
+        linesField: source.linesField,
+        condition: source.condition ? JSON.stringify(source.condition) : undefined,
+        link: source.link ?? undefined,
+        lineLink: source.lineLink,
+        qty: source.qty,
+        fields: Object.entries(source.fields).map(([to, from]) => ({ to, from })),
+      };
 
 const MANY = new Set(["hasMany", "belongsToMany", "hasOne"]);
 const DATE_TYPES = new Set(["date", "dateOnly", "datetime", "datetimeTz", "datetimeNoTz"]);
@@ -60,6 +89,7 @@ function initial(profile: ProfileRow | null): Partial<Values> {
       cancelled: "cancelled",
       attributes: [],
       dimensions: [],
+      sources: [],
     };
   }
   const c = profile.config;
@@ -90,6 +120,7 @@ function initial(profile: ProfileRow | null): Partial<Values> {
     writeValue: c.writeBack?.value ?? undefined,
     writeDocumentValue: c.writeBack?.documentValue ?? undefined,
     condition: c.condition ? JSON.stringify(c.condition, null, 2) : undefined,
+    sources: (c.getItemsFrom ?? []).map(toSourceValues),
   };
 }
 
@@ -153,6 +184,35 @@ export function ProfileEditor(props: {
         return;
       }
     }
+    const sources: GetItemsSource[] = [];
+    for (const source of v.sources ?? []) {
+      if (source.from === "stock") {
+        sources.push({ from: "stock", title: orNull(source.title) });
+        continue;
+      }
+      let sourceCondition: Record<string, unknown> | null = null;
+      if (source.condition?.trim()) {
+        try {
+          sourceCondition = JSON.parse(source.condition) as Record<string, unknown>;
+        } catch {
+          setError(t('The condition must be a JSON filter, e.g. {"approval_status": "approved"}.'));
+          return;
+        }
+      }
+      sources.push({
+        from: "document",
+        title: orNull(source.title),
+        collection: source.collection ?? "",
+        linesField: source.linesField ?? "",
+        condition: sourceCondition,
+        link: orNull(source.link),
+        lineLink: source.lineLink ?? "",
+        qty: source.qty ?? "",
+        fields: Object.fromEntries(
+          (source.fields ?? []).filter((f) => f?.to && f?.from).map((f) => [f.to, f.from]),
+        ),
+      });
+    }
     setBusy(true);
     try {
       await api.saveProfile({
@@ -190,6 +250,7 @@ export function ProfileEditor(props: {
                   documentValue: orNull(v.writeDocumentValue),
                 }
               : null,
+          getItemsFrom: sources,
         },
       });
       props.onSaved();
@@ -230,6 +291,201 @@ export function ProfileEditor(props: {
         )}
       </Form.List>
     </Form.Item>
+  );
+
+  const sourceValues = (Form.useWatch("sources", form) ?? []) as SourceValues[];
+  /** The many-to-one fields of a collection that point to `target`. */
+  const linksTo = (c: typeof doc, target?: string | null) =>
+    (c?.fields ?? [])
+      .filter((f) => f.type === "belongsTo" && f.target === target)
+      .map((f) => option(f));
+
+  const sourceEditor = (
+    <Form.List name="sources">
+      {(items, { add, remove }) => (
+        <>
+          {items.map((item) => {
+            const value = sourceValues[item.name] ?? ({} as SourceValues);
+            const source = metadata.collections.find((c) => c.name === value.collection);
+            const sourceLinesTarget = source?.fields.find(
+              (f) => f.name === value.linesField,
+            )?.target;
+            const sourceLines = metadata.collections.find((c) => c.name === sourceLinesTarget);
+            const sourceLineFields = valueFields(sourceLines).map((f) => option(f));
+            return (
+              <div
+                key={item.key}
+                data-testid="mhd-inv-items-source"
+                style={{
+                  border: "1px solid rgba(0,0,0,0.1)",
+                  borderRadius: 8,
+                  padding: 12,
+                  marginBottom: 12,
+                }}
+              >
+                <Space wrap align="baseline">
+                  <Form.Item
+                    name={[item.name, "from"]}
+                    label={t("Source")}
+                    tooltip={t(
+                      "Warehouse stock: every item with stock in the document's warehouse, the quantity left empty to be counted. Document: the lines of another document, with what is left of each.",
+                    )}
+                    rules={required}
+                  >
+                    <Select
+                      style={{ width: 200 }}
+                      options={[
+                        { value: "stock", label: t("Warehouse stock") },
+                        { value: "document", label: t("Document") },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name={[item.name, "title"]}
+                    label={t("Title")}
+                    tooltip={t("The name users see for this source, such as Purchase order.")}
+                  >
+                    <Input style={{ width: 220 }} />
+                  </Form.Item>
+                  <Button type="link" danger onClick={() => remove(item.name)}>
+                    {t("Remove")}
+                  </Button>
+                </Space>
+                {value.from === "document" && (
+                  <>
+                    <Space wrap>
+                      <Form.Item
+                        name={[item.name, "collection"]}
+                        label={t("Source collection")}
+                        tooltip={t("The documents the lines come from, such as purchase orders.")}
+                        rules={required}
+                      >
+                        <Select
+                          showSearch
+                          optionFilterProp="label"
+                          style={{ width: 260 }}
+                          options={metadata.collections.map((c) => ({
+                            value: c.name,
+                            label: `${c.title} (${c.name})`,
+                          }))}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name={[item.name, "linesField"]}
+                        label={t("Its lines field")}
+                        tooltip={t("The one-to-many field that holds the source document's lines.")}
+                        rules={required}
+                      >
+                        <Select
+                          style={{ width: 260 }}
+                          options={(source?.fields ?? [])
+                            .filter((f) => f.type === "hasMany")
+                            .map((f) => option(f))}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name={[item.name, "qty"]}
+                        label={t("Its quantity")}
+                        tooltip={t(
+                          "The source line's quantity. The line gets what is left of it: less what posted documents of this type took from that line.",
+                        )}
+                        rules={required}
+                      >
+                        <Select options={sourceLineFields} showSearch style={{ width: 260 }} />
+                      </Form.Item>
+                    </Space>
+                    <Space wrap>
+                      <Form.Item
+                        name={[item.name, "lineLink"]}
+                        label={t("Line link")}
+                        tooltip={t(
+                          "A many-to-one field of the line to the source's lines: it keeps where each line came from, to know what is left.",
+                        )}
+                        rules={required}
+                      >
+                        <Select
+                          options={linksTo(lines, sourceLinesTarget)}
+                          style={{ width: 260 }}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name={[item.name, "link"]}
+                        label={t("Document link (optional)")}
+                        tooltip={t(
+                          "A many-to-one field of the document to the source documents: it is set to the document the items came from.",
+                        )}
+                      >
+                        <Select
+                          options={linksTo(doc, value.collection)}
+                          allowClear
+                          style={{ width: 260 }}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name={[item.name, "condition"]}
+                        label={t("Condition (optional)")}
+                        tooltip={t(
+                          "A NocoBase filter the source document must match, e.g. an approved order.",
+                        )}
+                      >
+                        <Input style={{ width: 260 }} placeholder='{"status": "approved"}' />
+                      </Form.Item>
+                    </Space>
+                    <Form.Item
+                      label={t("Copied fields")}
+                      tooltip={t(
+                        "Line fields filled from the source line, such as the item and the unit cost from the price. The item is needed.",
+                      )}
+                    >
+                      <Form.List name={[item.name, "fields"]}>
+                        {(pairs, ops) => (
+                          <>
+                            {pairs.map((pair) => (
+                              <Space key={pair.key} align="baseline">
+                                <Form.Item name={[pair.name, "to"]} rules={required}>
+                                  <Select
+                                    options={lineFields}
+                                    showSearch
+                                    style={{ width: 240 }}
+                                    placeholder={t("Line field")}
+                                  />
+                                </Form.Item>
+                                <span>←</span>
+                                <Form.Item name={[pair.name, "from"]} rules={required}>
+                                  <Select
+                                    options={sourceLineFields}
+                                    showSearch
+                                    style={{ width: 240 }}
+                                    placeholder={t("Source line field")}
+                                  />
+                                </Form.Item>
+                                <Button type="link" danger onClick={() => ops.remove(pair.name)}>
+                                  {t("Remove")}
+                                </Button>
+                              </Space>
+                            ))}
+                            <Button type="dashed" onClick={() => ops.add({})}>
+                              {t("Add")}
+                            </Button>
+                          </>
+                        )}
+                      </Form.List>
+                    </Form.Item>
+                  </>
+                )}
+              </div>
+            );
+          })}
+          <Button
+            type="dashed"
+            data-testid="mhd-inv-add-items-source"
+            onClick={() => add({ from: action === "count" ? "stock" : "document", fields: [] })}
+          >
+            {t("Add source")}
+          </Button>
+        </>
+      )}
+    </Form.List>
   );
 
   return (
@@ -486,6 +742,16 @@ export function ProfileEditor(props: {
             <Select options={numberFields} allowClear style={{ width: 260 }} />
           </Form.Item>
         </Space>
+
+        <Divider>{t("Get items from")}</Divider>
+        <Alert
+          type="info"
+          style={{ marginBottom: 12 }}
+          message={t(
+            "Where the form's Get items from button fills the lines: the warehouse stock (for a count) or another document (a receipt from a purchase order).",
+          )}
+        />
+        {sourceEditor}
       </Form>
       {error && <Alert type="error" showIcon message={error} />}
     </Modal>

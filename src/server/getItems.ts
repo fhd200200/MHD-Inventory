@@ -74,7 +74,7 @@ export class ItemsFetcher {
     profile: Profile,
     values: Row,
     transaction: Transaction,
-  ): Promise<{ lines: Row[] }> {
+  ): Promise<{ lines: Row[]; match: string[] }> {
     await requireLineStock(
       actor,
       this.db,
@@ -117,7 +117,11 @@ export class ItemsFetcher {
         };
       })
       .sort((a, b) => title(a[config.line.item]).localeCompare(title(b[config.line.item])));
-    return { lines: lines.slice(0, GET_ITEMS_LIMIT) };
+    return {
+      lines: lines.slice(0, GET_ITEMS_LIMIT),
+      // A line already in the form is the same item (and dimensions).
+      match: [config.line.item, ...dims.map(([, ref]) => ref)],
+    };
   }
 
   /**
@@ -131,7 +135,7 @@ export class ItemsFetcher {
     source: Extract<GetItemsSource, { from: "document" }>,
     sourceKey: string | number,
     transaction: Transaction,
-  ): Promise<{ lines: Row[]; document: { field: string; value: Row } | null }> {
+  ): Promise<{ lines: Row[]; match: string[]; document: { field: string; value: Row } | null }> {
     const scope = await scopeOf(actor, this.db, source.collection, "view");
     if (scope === null) throw forbidden();
     const sourceCollection = this.db.getCollection(source.collection);
@@ -205,6 +209,8 @@ export class ItemsFetcher {
     }));
     return {
       lines,
+      // A line already in the form came from the same source line.
+      match: [source.lineLink],
       document: source.link ? { field: source.link, value: plain(doc) } : null,
     };
   }
