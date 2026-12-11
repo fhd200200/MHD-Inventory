@@ -90,6 +90,7 @@ async function receipt(
 
 type Filled = {
   lines: Array<Record<string, unknown>>;
+  match: Array<{ field: string; key: string | null; foreignKey: string | null }>;
   document: { field: string; value: Record<string, unknown> } | null;
 };
 
@@ -118,6 +119,7 @@ beforeAll(async () => {
     m2o("order", "orders"),
     qty("quantity"),
     field("price", "decimal", { precision: 20, scale: 6 }),
+    qty("factor"),
   ]);
   await hasMany("orders", "order_lines", "order_id");
   await collection("receipts", [
@@ -132,6 +134,7 @@ beforeAll(async () => {
     m2o("order_line", "order_lines"),
     qty("quantity"),
     field("unit_cost", "decimal", { precision: 20, scale: 6 }),
+    qty("factor"),
   ]);
   await hasMany("receipts", "receipt_lines", "doc_id");
   await collection("counts", [
@@ -227,6 +230,9 @@ describe("get items from a purchase order", () => {
       ["Rebar 16", "100", 20, po.lines[0]],
       ["Cement", "30", 4, po.lines[1]],
     ]);
+    // The item as the form shows it: its key and title, no other field.
+    expect(Object.keys(filled.lines[0]!.item as object).sort()).toEqual(["id", "name"]);
+    expect(filled.match).toEqual([{ field: "order_line", key: "id", foreignKey: "order_line_id" }]);
     expect(filled.document?.field).toBe("order");
     expect(filled.document?.value).toMatchObject({ id: po.id, code: "PO-1" });
   });
@@ -298,6 +304,38 @@ describe("get items from a purchase order", () => {
       sourceKey: po.id,
     });
     expect(get.status).toBe(403);
+  });
+
+  it("gives what is left in the order line's unit when the receipt used another", async () => {
+    const saved = await call(root, "saveProfile", {
+      collectionName: "receipts",
+      title: "receipts",
+      transactionType: "RCV-PO",
+      config: {
+        linesField: "lines",
+        statusField: "status",
+        statuses: STATUSES,
+        postingDateField: "doc_date",
+        line: { ...LINE, factor: "factor" },
+        getItemsFrom: [{ ...FROM_ORDER, fields: { ...FROM_ORDER.fields, factor: "factor" } }],
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    // 10 boxes of 12; 24 pieces received.
+    const boxes = await order("PO-4", "approved", [[REBAR, "10", "48"]]);
+    await app.db
+      .getRepository("order_lines")
+      .update({ filterByTk: boxes.lines[0], values: { factor: "12" } });
+    const got = await receipt(boxes.id, [
+      { item: REBAR, quantity: "24", unit_cost: "4", order_line_id: boxes.lines[0] },
+    ]);
+    expect(
+      (await call(root, "post", { collection: "receipts", filterByTk: got })).error,
+    ).toBeUndefined();
+    const filled = (
+      await call(root, "getItems", { collection: "receipts", source: 0, sourceKey: boxes.id })
+    ).data as Filled;
+    expect(filled.lines.map((l) => [l.quantity, Number(l.factor)])).toEqual([["8", 12]]);
   });
 
   it("checks the source's fields when the profile is saved", async () => {

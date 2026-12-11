@@ -73,9 +73,13 @@ export interface ItemsSourceInfo {
 /** Lines for a form, as it holds them, and the document field to set to the source. */
 export interface FilledItems {
   lines: Array<Record<string, unknown>>;
-  /** The line fields that tell a line is already in the form. */
-  match: string[];
-  document: { field: string; value: Record<string, unknown> } | null;
+  /**
+   * The line fields that tell a line is already in the form, with the key of the record
+   * a many-to-one field holds and its foreign key.
+   */
+  match: Array<{ field: string; key: string | null; foreignKey: string | null }>;
+  /** The source document, for the document's link field; `key` is its primary key. */
+  document: { field: string; key: string; value: Record<string, unknown> } | null;
 }
 
 /** A "Get items from" source in a profile's settings. */

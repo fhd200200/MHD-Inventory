@@ -448,6 +448,32 @@ export function formWarehouse(
     : String(warehouse);
 }
 
+/** The document-level dimensions in a form's values (`doc.*` references), by name. */
+export function formDimensions(
+  db: Database,
+  profile: Profile,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const lineCollection = lineCollectionOf(db, profile).target;
+  const all = lineMapper(db, profile, lineCollection)(values, {}, "").input.dimensions ?? {};
+  return Object.fromEntries(
+    Object.entries(profile.config.dimensions)
+      .filter(([, ref]) => ref.startsWith("doc."))
+      .map(([name]) => [name, (all as Record<string, unknown>)[name]]),
+  );
+}
+
+/** A quantity in a line's unit, in base units (a factor that is not a number counts as 1). */
+export function toBase(qty: bigint, factor: unknown): bigint {
+  const f = numeric(factor);
+  if (isOne(f)) return qty;
+  try {
+    return mulDiv({ value: qty, scale: QTY_SCALE }, exact(f as string | number), ONE, QTY_SCALE);
+  } catch {
+    return qty;
+  }
+}
+
 export { fieldOf, lineCollectionOf };
 
 /** A quantity in base units, in the line's unit (null if the factor is not a number). */

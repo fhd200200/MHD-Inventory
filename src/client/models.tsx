@@ -256,7 +256,8 @@ GetItemsActionModel.registerFlow({
                 values={values}
                 currentLines={Array.isArray(current) ? (current as Record<string, unknown>[]) : []}
                 onCancel={() => void view.close()}
-                onDone={(lines, document) => {
+                onDone={(lines, filled) => {
+                  const { document } = filled;
                   if (document) block.setFieldValue?.(document.field, document.value);
                   block.setFieldValue?.(info.linesField, lines);
                   c.message.success(

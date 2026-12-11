@@ -818,13 +818,6 @@ export class InventoryService {
     return { keys: rows.map((r: Model) => r.get(pk) as string | number) };
   }
 
-  /**
-   * The stock each line of a draft can take, for the "Available" column: the balance of
-   * its item in its warehouse (and dimensions) left for it by the lines before it, and
-   * whether it takes more than that (lines are applied in order, as a Post does). Reads
-   * a saved document (`filterByTk`) or a form's values, saved or not. A posted or
-   * cancelled document has nothing to check.
-   */
   /** A profile's "Get items from" source, by its position. */
   private async itemsSource(collection: string, index: number, transaction: Transaction) {
     const { profile } = await this.profile(collection, transaction, { any: true });
@@ -875,6 +868,13 @@ export class InventoryService {
     }
   }
 
+  /**
+   * The stock each line of a draft can take, for the "Available" column: the balance of
+   * its item in its warehouse (and dimensions) left for it by the lines before it, and
+   * whether it takes more than that (lines are applied in order, as a Post does). Reads
+   * a saved document (`filterByTk`) or a form's values, saved or not. A posted or
+   * cancelled document has nothing to check.
+   */
   async available(actor: Actor, values: unknown) {
     const input = parse(availableInput, values);
     const transaction = await this.db.sequelize.transaction();

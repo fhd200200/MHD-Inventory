@@ -7,13 +7,23 @@ import { errorText } from "./errorText";
 
 type Line = Record<string, unknown>;
 
-/** A many-to-one value as a form holds it (the record) or a plain value: its key. */
-function keyOf(value: unknown): string {
+/** A many-to-one value as a form holds it (the record, by `key`) or a plain value: its key. */
+function keyOf(value: unknown, key: string | null): string {
   if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return String(record.id ?? JSON.stringify(record));
+    const held = (value as Record<string, unknown>)[key ?? "id"];
+    return held === null || held === undefined ? "" : String(held);
   }
   return value === null || value === undefined ? "" : String(value);
+}
+
+/** Whether the form already links to another source document than the one got. */
+export function otherDocument(
+  values: Record<string, unknown>,
+  document: FilledItems["document"],
+): boolean {
+  if (!document) return false;
+  const held = keyOf(values[document.field], document.key);
+  return held !== "" && held !== keyOf(document.value, document.key);
 }
 
 /**
@@ -23,7 +33,9 @@ function keyOf(value: unknown): string {
 export function mergeLines(current: Line[], filled: FilledItems, mode: "replace" | "add"): Line[] {
   if (mode === "replace") return filled.lines;
   const key = (line: Line) =>
-    filled.match.map((f) => keyOf(line[f] ?? line[`${f}_id`])).join("\u0000");
+    filled.match
+      .map((m) => keyOf(line[m.field] ?? (m.foreignKey ? line[m.foreignKey] : null), m.key))
+      .join("\u0000");
   const present = new Set(current.map(key));
   return [...current, ...filled.lines.filter((line) => !present.has(key(line)))];
 }
@@ -45,7 +57,7 @@ export function GetItemsDialog(props: {
   values: Record<string, unknown>;
   currentLines: Line[];
   onCancel: () => void;
-  onDone: (lines: Line[], document: FilledItems["document"]) => void;
+  onDone: (lines: Line[], filled: FilledItems) => void;
 }) {
   const { t } = useTranslation(NS);
   const [sourceIndex, setSourceIndex] = useState(props.sources[0]?.index ?? 0);
@@ -86,7 +98,22 @@ export function GetItemsDialog(props: {
         setEmpty(true);
         return;
       }
-      props.onDone(mergeLines(props.currentLines, filled, mode), filled.document);
+      // Lines kept from another source document would be linked to this one.
+      if (
+        mode === "add" &&
+        props.currentLines.length > 0 &&
+        otherDocument(props.values, filled.document)
+      ) {
+        setError({
+          status: 400,
+          code: "GET_ITEMS_OTHER_DOCUMENT",
+          message: t(
+            "The lines come from another document: replace them, or get these into a new document.",
+          ),
+        });
+        return;
+      }
+      props.onDone(mergeLines(props.currentLines, filled, mode), filled);
     } catch (e) {
       setError(e as ApiError);
     } finally {

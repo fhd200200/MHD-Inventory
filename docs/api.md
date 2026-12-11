@@ -401,7 +401,8 @@ in, and saving is theirs. A profile lists its sources in `getItemsFrom` (the ite
 quantity must be fields of the line):
 
 - `{ "from": "stock" }`: every item with stock (not zero) in the warehouse the form names,
-  sorted by name, with the quantity left empty; dimensions the line holds are filled too.
+  sorted by name, with the quantity left empty; dimensions the line holds are filled too,
+  and dimensions of the document (`doc.*`) pick the balances of their values.
   For a count: the warehouse must be a field of the document. A count line left empty is
   refused at posting (`COUNT_QTY_MISSING`): write 0 for what was not found.
 - `{ "from": "document", ... }`: the lines of a document of `collection` (its lines in
@@ -411,20 +412,24 @@ quantity must be fields of the line):
   `lineLink`, a many-to-one field of the line to the source's lines, keeps where each
   line came from; `link`, an optional many-to-one field of the document, is set to the
   source document. Drafts and cancelled documents take nothing; lines with nothing left
-  are left out. A many-to-one field comes as the record it points to, as a form holds it.
+  are left out. With a conversion factor (`line.factor`, a line field) copied in `fields`,
+  what was taken is counted in base units and what is left is given in the source line's
+  unit. A many-to-one field comes as the record it points to, as a form holds it: its key
+  and title field only.
 
-| Action            | Input                                                                  | Result                                                                                                    |
-| ----------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `getItems`        | `collection`, `source` (0 first), `values` (the form's) or `sourceKey` | `lines`, `match` (line fields that tell a line is already there), `document` (`{ field, value }` or null) |
-| `sourceDocuments` | `collection`, `source`, `q?` (searched in the title field)             | Up to 50 `{ key, label }`, newest first                                                                   |
+| Action            | Input                                                                          | Result                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `getItems`        | `collection`, `source` (0 first), `values` (the form's) or `sourceKey`         | `lines`, `match` (`{ field, key, foreignKey }`: what tells a line is already there), `document` (`{ field, key, value }` or null) |
+| `sourceDocuments` | `collection`, `source`, `q?` (part of a text title field, else a whole number) | Up to 50 `{ key, label }`, newest first                                                                                           |
 
 The stock source needs what the Available column needs; a document source needs the
 View permission of its collection, within its data scope. `profileInfo` lists a
 profile's sources (`getItemsFrom`: `index`, `from`, `title`, `collection`). In the
 dialog the user chooses whether the new lines replace the form's lines or are added to
-them (only those not there yet: the same item, or the same source line). Pages made by
-the plugin have the button in their forms when the profile has sources; on another form,
-add it from the form's Actions.
+them (only those not there yet: the same item, or the same source line); lines kept from
+another source document are refused. Pages made by the plugin have the button in their
+forms; it shows while the profile has sources. On another form, add it from the form's
+Actions.
 
 ## Physical inventory
 

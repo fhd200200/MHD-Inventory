@@ -14,6 +14,8 @@ export const AR: Record<string, string> = {
   "Get items from": "جلب البنود من",
   Source: "المصدر",
   "Get items": "جلب البنود",
+  "The lines come from another document: replace them, or get these into a new document.":
+    "البنود الحالية من مستند آخر: استبدلها، أو اجلب هذه البنود في مستند جديد.",
   "Warehouse stock": "رصيد المخزن",
   "Every item with stock in the document's warehouse is added, with the quantity left empty: write what you count.":
     "يُضاف كل صنف له رصيد في مخزن المستند، وتبقى الكمية فارغة: اكتب ما تعدّه.",
