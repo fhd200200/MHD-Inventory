@@ -209,7 +209,10 @@ async function makeEach<K extends PageName>(
       const made = await api
         .request<{ schemaUid?: string } | null>("desktopRoutes:get", { filterByTk: route }, "get")
         .catch(() => null);
-      if (made?.schemaUid) await followMenuTitle(api, made.schemaUid, page.title);
+      // The header is a nicety: a failure here does not stop the run.
+      if (made?.schemaUid) {
+        await followMenuTitle(api, made.schemaUid, page.title).catch(() => undefined);
+      }
       kept.push(page.key);
       continue;
     }
@@ -232,7 +235,7 @@ async function makeEach<K extends PageName>(
     }
     await page.fill({ grid, page: planned });
     // After the fill: a page blueprint saves the page title again.
-    if (planned) await followMenuTitle(api, planned, page.title);
+    if (planned) await followMenuTitle(api, planned, page.title).catch(() => undefined);
     await save({ ...at(route), pending: at(null), planned: at(null) });
     created.push(page.key);
   }
