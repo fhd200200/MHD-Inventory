@@ -36,7 +36,7 @@ import { ReconciliationTab } from "./ReconciliationTab";
 import { RewriteValues, writesBack } from "./RewriteValues";
 import { Tip } from "../Tip";
 
-const ACTIONS = ["receive", "issue", "transfer", "adjust"] as const;
+const ACTIONS = ["receive", "issue", "transfer", "adjust", "count"] as const;
 
 /** Plugin settings: document profiles, transaction types, stock settings. */
 export function SettingsPage({ api }: { api: InventoryApi }) {
@@ -328,7 +328,7 @@ function TypesTab({ api }: { api: InventoryApi }) {
             name="action"
             label={t("Action")}
             tooltip={t(
-              "Receive adds stock, issue takes it out, transfer moves it between warehouses, adjust corrects it up or down.",
+              "Receive adds stock, issue takes it out, transfer moves it between warehouses, adjust corrects it up or down, count sets it to the quantity found and posts the difference.",
             )}
             rules={[{ required: true }]}
           >

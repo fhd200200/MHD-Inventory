@@ -50,7 +50,11 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    **OPEN**), fill its lines from Excel with the **Import** action on its lines, and post
    it. It must be the first move of each item in the warehouse, with a unit cost. See
    [docs/api.md](docs/api.md#opening-balances).
-7. To check the numbers, set where the cost entries are in **Consistency check** settings,
+7. For a physical inventory, make a document type on the **CNT** transaction type
+   (action Count): its lines give the quantity found of each item. The **Available**
+   column shows the stock on the books and the difference; posting posts only the
+   differences, at the moving average. See [docs/api.md](docs/api.md#physical-inventory).
+8. To check the numbers, set where the cost entries are in **Consistency check** settings,
    and add the block **Stock consistency check** to a page. It shows, up to a date, any
    balance that does not match its moves and any document whose stock value does not
    match its cost entries, with an export for Excel. See

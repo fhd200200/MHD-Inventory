@@ -273,7 +273,7 @@ export function ProfileEditor(props: {
           name="transactionType"
           label={t("Transaction type")}
           tooltip={t(
-            "What posting does to the stock (receive, issue, transfer or adjust) and the code on each stock move.",
+            "What posting does to the stock (receive, issue, transfer, adjust or count) and the code on each stock move.",
           )}
           rules={required}
         >
@@ -412,7 +412,7 @@ export function ProfileEditor(props: {
             name="unitCost"
             label={t("Unit cost")}
             rules={action === "receive" ? required : []}
-            tooltip={t("Receipts need it; adjustments use it when given.")}
+            tooltip={t("Receipts need it; adjustments and counts use it when given.")}
           >
             <Select options={refs} showSearch allowClear style={{ width: 260 }} />
           </Form.Item>

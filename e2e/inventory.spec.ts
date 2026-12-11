@@ -1269,3 +1269,134 @@ test("an administrator makes the page of a document type", async ({ page, reques
   await expect(view.locator(".ant-table-row").first()).toBeVisible();
   await docShot(page, "document-view");
 });
+
+test("the storekeeper counts the stock and posts the differences", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  await admin("collections:create", {
+    name: "e2e_counts",
+    title: "Stock counts",
+    titleField: "code",
+    fields: [
+      { name: "code", type: "string", interface: "input", uiSchema: ui("Code") },
+      {
+        name: "status",
+        type: "string",
+        interface: "select",
+        defaultValue: "draft",
+        uiSchema: {
+          title: "Status",
+          type: "string",
+          "x-component": "Select",
+          enum: [
+            { value: "draft", label: "Draft" },
+            { value: "posted", label: "Posted" },
+            { value: "cancelled", label: "Cancelled" },
+          ],
+        },
+      },
+      {
+        name: "doc_date",
+        type: "dateOnly",
+        interface: "date",
+        uiSchema: { title: "Count date", type: "string", "x-component": "DatePicker" },
+      },
+      m2o("warehouse", "Warehouse", "e2e_warehouses"),
+    ],
+  });
+  await admin("collections:create", {
+    name: "e2e_count_lines",
+    title: "Count lines",
+    fields: [
+      m2o("item", "Item", "e2e_items"),
+      m2o("count", "Count", "e2e_counts"),
+      decimal("quantity", "Counted quantity", 4),
+      decimal("unit_cost", "Unit cost", 6),
+    ],
+  });
+  await admin("collections/e2e_counts/fields:create", {
+    name: "lines",
+    type: "hasMany",
+    target: "e2e_count_lines",
+    foreignKey: "count_id",
+    interface: "o2m",
+    uiSchema: { title: "Lines", "x-component": "AssociationField" },
+  });
+  // The built-in CNT type sets the stock to the quantity found.
+  await admin("mhdInventory:saveProfile", {
+    collectionName: "e2e_counts",
+    title: "Stock counts",
+    transactionType: "CNT",
+    config: {
+      linesField: "lines",
+      statusField: "status",
+      statuses: { draft: "draft", posted: "posted", cancelled: "cancelled" },
+      postingDateField: "doc_date",
+      line: { item: "item", warehouse: "doc.warehouse", qty: "quantity", unitCost: "unit_cost" },
+    },
+  });
+
+  // A yard of its own, with stock received into it.
+  const items = await admin<Array<{ id: number; name: string }>>("e2e_items:list");
+  const id = (name: string) => items.find((i) => i.name === name)?.id ?? 0;
+  const yard = await admin<{ id: number }>("e2e_warehouses:create", { name: "Count yard" });
+  const receipt = await admin<{ id: number }>("e2e_receipts:create", {
+    code: "RCV-YARD",
+    status: "draft",
+    doc_date: today(),
+    warehouse: yard.id,
+    lines: [
+      { item: id("Rebar 16"), quantity: 10, unit_cost: 25 },
+      { item: id("Cement"), quantity: 40, unit_cost: 3.5 },
+    ],
+  });
+  await admin("mhdInventory:post", { collection: "e2e_receipts", filterByTk: receipt.id });
+  // Found: 2 rebar short, 5 cement more.
+  await admin("e2e_counts:create", {
+    code: "CNT-1",
+    status: "draft",
+    doc_date: today(),
+    warehouse: yard.id,
+    lines: [
+      { item: id("Rebar 16"), quantity: 8 },
+      { item: id("Cement"), quantity: 45 },
+    ],
+  });
+
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Pages" }).click();
+  const counts = page.getByTestId("mhd-inv-document-page-e2e_counts");
+  await counts.getByRole("button", { name: "Make page" }).click();
+  await expect(counts).toContainText("Made");
+  const pages = await admin<Record<string, string>>("mhdInventory:getPages");
+  const route = await admin<{ schemaUid: string }>(
+    `desktopRoutes:get?filterByTk=${pages["doc:e2e_counts"]}`,
+  );
+  await page.goto(`/admin/${route.schemaUid}`);
+
+  // The form shows the stock on the books and the difference of each line.
+  const draft = row(page, "CNT-1");
+  await draft.getByText("Edit", { exact: true }).click();
+  const form = page.locator(".ant-drawer-open").last();
+  await expect(form.getByTestId("mhd-inv-book")).toHaveText(["10", "40"]);
+  await expect(form.getByTestId("mhd-inv-difference")).toHaveText(["(-2)", "(+5)"]);
+  await form.getByTestId("mhd-inv-difference").first().scrollIntoViewIfNeeded();
+  await docShot(page, "count-form");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
+
+  await draft.getByRole("button", { name: "Post", exact: true }).click();
+  await page.getByTestId("mhd-inv-confirm-post").click();
+  await expect(page.getByText("Posted.")).toBeVisible();
+  await expect(row(page, "CNT-1")).toContainText("Posted");
+
+  // The stock is what was found; the cement found is valued at the average.
+  const stock = await admin<Array<{ item_id: number; quantity: string; value: string }>>(
+    `mhd_stock_balances:list?filter=${encodeURIComponent(JSON.stringify({ warehouse_id: yard.id }))}`,
+  );
+  const of = (name: string) => stock.find((s) => s.item_id === id(name));
+  expect(Number(of("Rebar 16")?.quantity)).toBe(8);
+  expect(Number(of("Rebar 16")?.value)).toBe(200);
+  expect(Number(of("Cement")?.quantity)).toBe(45);
+  expect(Number(of("Cement")?.value)).toBe(157.5);
+});

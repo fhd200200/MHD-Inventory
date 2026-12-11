@@ -148,13 +148,15 @@ function stockKeyOf(line: LineInput): StockKey | null {
 function flowOf(
   action: Action,
   line: LineInput,
-): { out: bigint; in: bigint; into: StockKey | null } {
+): { out: bigint; in: bigint; into: StockKey | null; counted?: bigint } {
   let qty: bigint;
   try {
     qty = parseAmount(line.qty, QTY_SCALE);
   } catch {
     return { out: 0n, in: 0n, into: null };
   }
+  // A count sets the stock to what was found: its move depends on the stock itself.
+  if (action === "count") return { out: 0n, in: 0n, into: null, counted: qty };
   const plus = qty > 0n ? qty : 0n;
   const minus = qty < 0n ? -qty : 0n;
   if (action === "receive") return { out: 0n, in: plus, into: null };
@@ -874,6 +876,17 @@ export class InventoryService {
           if (!l.key) return { index: l.index, lineId: l.lineId, available: null, short: false };
           const negative = rules.warehouse(l.key.warehouse).allowNegative;
           const before = running.get(keyString(l.key)) ?? 0n;
+          if (l.counted !== undefined) {
+            // A count: the stock on the books, and how far what was found is from it.
+            running.set(keyString(l.key), l.counted);
+            return {
+              index: l.index,
+              lineId: l.lineId,
+              available: inLineUnit(before, l.factor),
+              difference: inLineUnit(l.counted - before, l.factor),
+              short: false,
+            };
+          }
           // Without negative stock, below zero only follows a line that is short already.
           const available = before < 0n && !negative ? 0n : before;
           add(l.key, l.in - l.out);

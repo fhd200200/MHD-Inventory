@@ -78,6 +78,7 @@ describe("install", () => {
     const types = await app.db.getRepository("mhdInvTransactionTypes").find({ sort: ["code"] });
     expect(types.map((t: Model) => [t.get("code"), t.get("action"), t.get("builtIn")])).toEqual([
       ["ADJ", "adjust", true],
+      ["CNT", "count", true],
       ["ISS-PRJ", "issue", true],
       ["OPEN", "receive", true],
       ["RCV-PO", "receive", true],

@@ -41,9 +41,9 @@ const KEY = new Set([
   "nanoid",
 ]);
 
-/** A first guess for a type: issues and adjustments are compared, as a cost of the opposite sign. */
+/** A first guess for a type: issues, adjustments and counts are compared, as a cost of the opposite sign. */
 const guess = (type: TransactionType): Choice =>
-  type.affectsCost && (type.action === "issue" || type.action === "adjust") ? "opposite" : "off";
+  type.affectsCost && ["issue", "adjust", "count"].includes(type.action) ? "opposite" : "off";
 
 /** Where the cost entries of stock documents are, for the reconciliation report. */
 export function ReconciliationTab({ api }: { api: InventoryApi }) {
