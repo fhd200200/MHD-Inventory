@@ -979,8 +979,14 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   // The column moves like the others: drag it by its handle in front of "Item".
   const heads = () => lines().locator("thead th");
   const moveColumn = async (from: string, to: string) => {
-    await heads().filter({ hasText: from }).first().hover();
-    const handle = page.locator(".anticon-drag:visible").first();
+    const head = heads().filter({ hasText: from }).first();
+    await head.hover();
+    // The handle in the column's own toolbar, not one of the form's.
+    const uid = await head
+      .locator("[data-float-menu-model-uid]")
+      .first()
+      .getAttribute("data-float-menu-model-uid");
+    const handle = page.locator(`.nb-toolbar-container[data-model-uid="${uid}"] .anticon-drag`);
     await expect(handle).toBeVisible();
     const a = await handle.boundingBox();
     const b = await heads().filter({ hasText: to }).first().boundingBox();
