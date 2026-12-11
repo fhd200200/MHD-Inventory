@@ -100,8 +100,13 @@ export async function addFrom(page: Page, button: Locator, item: string | RegExp
 export async function docShot(page: Page, name: string) {
   if (!process.env.E2E_SCREENSHOTS) return;
   mkdirSync("docs/screenshots", { recursive: true });
+  // Without the passing "Saved." messages, which would cover the screen.
+  const hide = await page.addStyleTag({
+    content: ".ant-message, .ant-notification { visibility: hidden !important; }",
+  });
   await page.waitForTimeout(300);
   await page.screenshot({ path: `docs/screenshots/${name}.png` });
+  await hide.evaluate((el) => el.remove());
 }
 
 /** Checks a table row's selection box (it is shown only on hover). */

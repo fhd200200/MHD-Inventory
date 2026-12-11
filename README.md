@@ -5,7 +5,8 @@ moving-average cost, and Post/Cancel for any document collection, configured
 from the UI.
 
 Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
-[docs/api.md](docs/api.md) for the API.
+[docs/api.md](docs/api.md) for the API. A user guide in Arabic, with screenshots, is in
+[docs/guide-ar](docs/guide-ar/README.md).
 
 ## Using it
 

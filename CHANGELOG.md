@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- A user guide in Arabic, with screenshots: install, settings, pages, permissions, daily work, reports and workflows ([docs/guide-ar](docs/guide-ar/README.md)). The browser tests take its screenshots (`e2e/screens.spec.ts`, with `E2E_SCREENSHOTS=1`).
+
 ## [0.1.0-alpha.10] - 2026-12-11
 
 ### Fixed
