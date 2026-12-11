@@ -1,4 +1,5 @@
 import { Alert, DatePicker, Select, Space, Table, Tag } from "antd";
+import dayjs from "dayjs";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApiError, InventoryApi, LedgerRow, Option } from "../api";
@@ -12,7 +13,7 @@ const PAGE_SIZE = 20;
 /** A date picker's value: only its day is sent. */
 type Day = { format: (pattern: string) => string } | null;
 
-type Filters = {
+export type Filters = {
   item?: string;
   warehouse?: string;
   transactionType?: string;
@@ -24,10 +25,10 @@ type Filters = {
  * The stock ledger of every document, newest first, narrowed by item, warehouse,
  * transaction type and posting dates (as ERPNext's Stock Ledger or SAP's MB51).
  */
-export function StockLedger(props: { api: InventoryApi }) {
-  const { api } = props;
+export function StockLedger(props: { api: InventoryApi; initial?: Filters }) {
+  const { api, initial } = props;
   const { t } = useTranslation(NS);
-  const [filters, setFilters] = useState<Filters>({});
+  const [filters, setFilters] = useState<Filters>(initial ?? {});
   const [page, setPage] = useState(1);
   const [options, setOptions] = useState<{
     items: Option[];
@@ -99,11 +100,13 @@ export function StockLedger(props: { api: InventoryApi }) {
         <DatePicker
           data-testid="mhd-inv-ledger-from"
           placeholder={t("From")}
+          defaultValue={initial?.fromDate ? dayjs(initial.fromDate) : undefined}
           onChange={(value: Day) => narrow({ fromDate: day(value) })}
         />
         <DatePicker
           data-testid="mhd-inv-ledger-to"
           placeholder={t("To")}
+          defaultValue={initial?.toDate ? dayjs(initial.toDate) : undefined}
           onChange={(value: Day) => narrow({ toDate: day(value) })}
         />
         <Tip

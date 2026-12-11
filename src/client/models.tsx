@@ -5,7 +5,13 @@ import {
   SubTableColumnModel,
   TableCustomColumnModel,
 } from "@nocobase/client-v2";
-import { FlowsFloatContextMenu, tExpr, type FlowModelContext } from "@nocobase/flow-engine";
+import {
+  DragHandler,
+  Droppable,
+  FlowsFloatContextMenu,
+  tExpr,
+  type FlowModelContext,
+} from "@nocobase/flow-engine";
 import React from "react";
 import { InventoryApi, type RequestClient } from "./api";
 import { allowedOn, profileOf } from "./profileCache";
@@ -17,6 +23,7 @@ import { Direction } from "./Direction";
 import { NS } from "./locale";
 import { BalancesTable } from "./stock/BalancesTable";
 import { LedgerTable } from "./stock/LedgerTable";
+import { MovementSummaryReport } from "./stock/MovementSummary";
 import { ReconciliationReport } from "./stock/ReconciliationReport";
 import { StockLedger } from "./stock/StockLedger";
 
@@ -263,6 +270,24 @@ export class StockReconciliationBlockModel extends BlockModel {
 }
 StockReconciliationBlockModel.define({ label: tExpr("Stock consistency check", { ns: NS }) });
 
+function Summary({ api }: { api: InventoryApi }) {
+  const n = useChanged();
+  return <MovementSummaryReport key={n} api={api} />;
+}
+
+/** Block: opening, in, out and closing stock of a period. */
+export class StockMovementSummaryBlockModel extends BlockModel {
+  override renderComponent() {
+    const api = new InventoryApi(this.context.api as unknown as RequestClient);
+    return (
+      <Direction>
+        <Summary api={api} />
+      </Direction>
+    );
+  }
+}
+StockMovementSummaryBlockModel.define({ label: tExpr("Stock movement summary", { ns: NS }) });
+
 // ---- "Available" columns -------------------------------------------------------
 
 /** Settings of an "Available" column: its title (empty: "Available") and width. */
@@ -319,16 +344,22 @@ type ColumnModel = {
   };
 };
 
-/** The column's header, with the settings menu in the UI editor. */
+/**
+ * The column's header, with the settings menu and the drag handle in the UI
+ * editor, as NocoBase's own table and sub-table columns have them.
+ */
 function columnTitle(model: ColumnModel) {
   return (
-    <FlowsFloatContextMenu
-      model={model as never}
-      containerStyle={{ display: "block", padding: "11px 8px", margin: "-11px -8px" }}
-      showBorder={false}
-    >
-      <span>{model.props.title}</span>
-    </FlowsFloatContextMenu>
+    <Droppable model={model as never}>
+      <FlowsFloatContextMenu
+        model={model as never}
+        containerStyle={{ display: "block", padding: "11px 8px", margin: "-11px -8px" }}
+        showBorder={false}
+        extraToolbarItems={[{ key: "drag-handler", component: DragHandler, sort: 1 }]}
+      >
+        <span>{model.props.title}</span>
+      </FlowsFloatContextMenu>
+    </Droppable>
   );
 }
 

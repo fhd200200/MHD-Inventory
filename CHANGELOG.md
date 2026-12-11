@@ -6,7 +6,18 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- **Stock movement summary**: the stock at the start of a period, what came in, what went out and the stock at the end, in quantity and value, per item and warehouse, per item or per warehouse (as SAP's MB5B and ERPNext's Stock Balance). A cancellation lowers the column of what it reverses; per item across all warehouses, transfers are left out. A row opens its moves in the stock ledger, and the summary exports to Excel. **Create inventory pages** adds its page ([docs/api.md](docs/api.md#stock-movement-summary)).
 - A user guide in Arabic, with screenshots: install, settings, pages, permissions, daily work, reports and workflows ([docs/guide-ar](docs/guide-ar/README.md)). The browser tests take its screenshots (`e2e/screens.spec.ts`, with `E2E_SCREENSHOTS=1`).
+- The **Available** column has the drag handle of the other columns in the UI editor, in a form's sub-table and in a table of lines, so it can be moved.
+
+### Changed
+
+- Clearing the items or warehouses collection in Stock settings asks first when stock is on the books: without them, stock pages and reports show keys in place of names. Through the API, `saveSettings` refuses with `CONFIRM_CLEAR` (409) unless `confirmClear: true` is sent.
+
+### Fixed
+
+- `saveSettings` cleared every field the request left out, so saving only `lockedThrough` cleared the items and warehouses collections. A field left out now keeps its value; send `null` to clear it.
+- A refused posting (not enough stock, a backdated move, an opening balance after other moves) named the item and warehouse by their keys. It now names them as the stock lists do; the error's details carry `itemLabel` and `warehouseLabel` next to the keys.
 
 ## [0.1.0-alpha.10] - 2026-12-11
 

@@ -12,6 +12,7 @@ import {
   PostDocumentActionModel,
   StockBalancesBlockModel,
   StockLedgerBlockModel,
+  StockMovementSummaryBlockModel,
   StockReconciliationBlockModel,
 } from "./models";
 import { SettingsPage } from "./settings/SettingsPage";
@@ -28,6 +29,7 @@ export default class MhdInventoryClient extends Plugin {
       StockLedgerBlockModel,
       DocumentStockMovesBlockModel,
       StockReconciliationBlockModel,
+      StockMovementSummaryBlockModel,
       AvailableStockColumnModel,
       AvailableStockSubTableColumnModel,
     });

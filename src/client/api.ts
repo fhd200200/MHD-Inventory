@@ -97,7 +97,7 @@ export interface Option {
 }
 
 /** A page this plugin makes: a stock page, or the page of a document collection. */
-export type PageName = "balances" | "ledger" | "reconciliation" | `doc:${string}`;
+export type PageName = "balances" | "summary" | "ledger" | "reconciliation" | `doc:${string}`;
 
 /** What "Create inventory pages" made, by page: the menu route, or null if missing. */
 export type InventoryPages = { group: string | null } & Partial<Record<PageName, string | null>> & {
@@ -267,6 +267,50 @@ export interface Reconciliation {
         rows: CostCheckRow[];
         truncated: boolean;
       };
+}
+
+export type SummaryGrouping = "itemWarehouse" | "item" | "warehouse";
+
+export interface SummaryQuery {
+  fromDate: string;
+  toDate: string;
+  groupBy?: SummaryGrouping;
+  item?: string;
+  warehouse?: string;
+  transactionType?: string;
+}
+
+export interface Amounts {
+  qty: string;
+  value: string;
+}
+
+export interface SummaryFigures {
+  opening: Amounts;
+  in: Amounts;
+  out: Amounts;
+  closing: Amounts;
+  averageCost: string | null;
+}
+
+export interface SummaryRow extends SummaryFigures {
+  /** Empty when the grouping leaves it out. */
+  item: string;
+  warehouse: string;
+  itemLabel: string;
+  warehouseLabel: string;
+}
+
+export interface MovementSummary {
+  fromDate: string;
+  toDate: string;
+  groupBy: SummaryGrouping;
+  transfersLeftOut: boolean;
+  transactionType: string | null;
+  items: SummaryRow[];
+  totals: SummaryFigures;
+  total: number;
+  truncated: boolean;
 }
 
 /** A failed file request carries its JSON error body as a Blob: read it back as JSON. */
@@ -461,15 +505,22 @@ export class InventoryApi {
   reconcile = (query: { asOf?: string; all?: boolean }) =>
     this.call<Reconciliation>("reconcile", query);
   /** The report as an Excel file, its texts in the reader's language. */
-  reconcileExport = async (
+  reconcileExport = (
     query: { asOf?: string; all?: boolean },
     texts: { labels: Record<string, string>; rtl: boolean },
-  ): Promise<Blob> => {
+  ) => this.file("reconcileExport", { ...query, ...texts });
+  movementSummary = (query: SummaryQuery) => this.call<MovementSummary>("movementSummary", query);
+  /** The summary as an Excel file, its texts in the reader's language. */
+  movementSummaryExport = (
+    query: SummaryQuery,
+    texts: { labels: Record<string, string>; rtl: boolean },
+  ) => this.file("movementSummaryExport", { ...query, ...texts });
+  private file = async (action: string, data: Record<string, unknown>): Promise<Blob> => {
     try {
       const res = await this.client.request({
-        url: "mhdInventory:reconcileExport",
+        url: `mhdInventory:${action}`,
         method: "post",
-        data: { ...query, ...texts },
+        data,
         responseType: "blob",
         skipNotify: true,
       });
@@ -482,7 +533,8 @@ export class InventoryApi {
   saveReconciliation = (values: ReconciliationSettings) =>
     this.call<ReconciliationSettings>("saveReconciliation", values);
   getSettings = () => this.call<Settings>("getSettings");
-  saveSettings = (values: Settings) => this.call<Settings>("saveSettings", values);
+  saveSettings = (values: Partial<Settings> & { confirmClear?: boolean }) =>
+    this.call<Settings>("saveSettings", values);
   listWarehouseRules = () => this.call<WarehouseRule[]>("listWarehouseRules");
   saveWarehouseRule = (values: WarehouseRule) =>
     this.call<WarehouseRule>("saveWarehouseRule", values);

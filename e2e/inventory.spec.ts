@@ -976,6 +976,47 @@ test("the storekeeper sees the stock available while typing an issue", async ({
   const lines = () => drawer.locator(".ant-form-item", { hasText: "Lines" }).first();
   const columns = lines().getByRole("button", { name: "Fields" }).first();
   for (const c of [/^Item$/, /^Quantity$/, /^Available stock$/]) await addFrom(page, columns, c);
+  // The column moves like the others: drag it by its handle in front of "Item". The form
+  // is opened again first, so the new column's toolbar is settled.
+  await openPage(page, issuesUrl, "Issues", true);
+  await page.getByRole("button", { name: "Add new" }).first().click();
+  drawer = page.locator(".ant-drawer").last();
+  await expect(lines().locator("thead th", { hasText: "Available" })).toBeVisible();
+  await page.waitForTimeout(2000);
+  const heads = () => lines().locator("thead th");
+  const moveColumn = async (from: string, to: string) => {
+    const head = heads().filter({ hasText: from }).first();
+    await head.hover();
+    await page.waitForTimeout(500);
+    // The handle in the column's own toolbar, not one of the form's.
+    const uid = await head
+      .locator("[data-float-menu-model-uid]")
+      .first()
+      .getAttribute("data-float-menu-model-uid");
+    const handle = page.locator(`.nb-toolbar-container[data-model-uid="${uid}"] .anticon-drag`);
+    await expect(handle).toBeVisible();
+    const a = await handle.boundingBox();
+    const b = await heads().filter({ hasText: to }).first().boundingBox();
+    if (!a || !b) throw new Error("The column header is not on screen.");
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x + 10, a.y + 5, { steps: 5 });
+    // NocoBase drops on what the dragged box covers, drawn left of the pointer: aim right.
+    await page.mouse.move(b.x + b.width * 0.8, b.y + b.height / 2, { steps: 15 });
+    await page.waitForTimeout(300);
+    await page.mouse.up();
+    await page.mouse.move(5, 880);
+    await page.waitForTimeout(1000);
+  };
+  const order = async () =>
+    (await heads().allInnerTexts())
+      .map((t) => t.trim())
+      .filter((t) => /Item|Quantity|Available/.test(t));
+  await moveColumn("Available", "Item");
+  await expect.poll(order).toEqual(["Available", "Item", "Quantity"]);
+  // And back to the end, as the guide's screenshots show it.
+  await moveColumn("Available", "Quantity");
+  await expect.poll(order).toEqual(["Item", "Quantity", "Available"]);
 
   // The storekeeper's view: the column follows the lines and the warehouse as they are typed.
   await openPage(page, issuesUrl, "Issues", false);
@@ -1071,19 +1112,31 @@ test("the storekeeper sees the stock available while typing an issue", async ({
 test("an administrator creates the inventory pages", async ({ page, request }) => {
   await login(page, ADMIN.account, ADMIN.password);
   await page.goto("/admin/settings/mhd-inventory");
+  // Stock is on the books now: clearing the items collection asks first, and No keeps it.
+  await page.getByRole("tab", { name: "Stock settings" }).click();
+  const settings = page.locator(".ant-tabs-tabpane-active");
+  const items = settings.locator(".ant-form-item", { hasText: "Items collection" });
+  await items.locator(".ant-select").hover();
+  await items.locator(".ant-select-clear").click();
+  await settings.getByRole("button", { name: "Save" }).first().click();
+  const confirm = page.locator(".ant-modal-confirm", { hasText: "Clear the collection?" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(items).toContainText("Items (e2e_items)");
+
   await page.getByRole("tab", { name: "Pages" }).click();
   const tab = page.getByTestId("mhd-inv-stock-pages");
   const create = page.getByRole("button", { name: "Create inventory pages" });
-  await expect(tab.getByText("Not made")).toHaveCount(4);
+  await expect(tab.getByText("Not made")).toHaveCount(5);
   await create.click();
-  await expect(page.getByText("Pages made: 3.", { exact: false })).toBeVisible();
-  await expect(tab.getByText("Made", { exact: true })).toHaveCount(4);
+  await expect(page.getByText("Pages made: 4.", { exact: false })).toBeVisible();
+  await expect(tab.getByText("Made", { exact: true })).toHaveCount(5);
   await expect(create).toBeDisabled();
 
   // Ordinary pages in an "Inventory" menu, each with its block.
   await page.reload();
   await expect(page.getByRole("menuitem", { name: "Inventory" }).first()).toBeVisible();
-  const made = await call<Record<"balances" | "ledger" | "reconciliation", string>>(
+  const made = await call<Record<"balances" | "ledger" | "reconciliation" | "summary", string>>(
     request,
     adminToken,
     "mhdInventory:getPages",
@@ -1111,6 +1164,23 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   await expect(page.getByRole("menuitem", { name: "Stock ledger" }).first()).toBeVisible();
   await open("reconciliation", "Stock consistency check");
   await expect(page.getByTestId("mhd-inv-reconciliation")).toBeVisible();
+  await open("summary", "Stock movement summary");
+  // This month's stock per item and warehouse, with a total row.
+  const summary = page.getByTestId("mhd-inv-movement-summary");
+  await expect(summary.locator(".ant-table-tbody")).toContainText("Rebar 16");
+  await expect(summary.locator(".ant-table-thead")).toContainText("Opening");
+  await expect(summary.locator(".ant-table-summary")).toContainText("Total");
+  await docShot(page, "movement-summary");
+  // A row opens its moves in the stock ledger.
+  await summary.locator(".ant-table-row-expand-icon").first().click();
+  await expect(summary.getByTestId("mhd-inv-stock-ledger")).toBeVisible();
+  const [summaryFile] = await Promise.all([
+    page.waitForEvent("download"),
+    summary.getByRole("button", { name: "Export to Excel" }).click(),
+  ]);
+  expect(summaryFile.suggestedFilename()).toMatch(
+    /^stock-movement-summary-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.xlsx$/,
+  );
   await open("ledger", "Stock ledger");
   const ledger = page.getByTestId("mhd-inv-stock-ledger");
   const rows = ledger.locator(".ant-table-tbody tr.ant-table-row");

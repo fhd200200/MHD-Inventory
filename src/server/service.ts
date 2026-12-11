@@ -27,7 +27,8 @@ import { documentPagePlan } from "./documentPage";
 import { RESOURCE } from "./schema";
 import { addStockFields, stockBalancesBlueprint, syncStockViews } from "./stockViews";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
-import { consistencyWorkbook, workbookTexts } from "./reportXlsx";
+import { consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
+import { MovementSummarizer } from "./movements";
 import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
 import { OWN_WRITE } from "./guards";
@@ -48,7 +49,7 @@ import {
 } from "./reconcile";
 
 /** The pages "Create inventory pages" makes: a menu group and the stock pages in it. */
-export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation"] as const;
+export const PAGE_KEYS = ["group", "balances", "ledger", "reconciliation", "summary"] as const;
 /** How long a run of "Create inventory pages" holds the pages after each of its calls. */
 export const PAGES_RUN_MS = 2 * 60 * 1000;
 /**
@@ -56,7 +57,7 @@ export const PAGES_RUN_MS = 2 * 60 * 1000;
  * document collection with a profile, as `doc:<collection>`.
  */
 export type PageKey = (typeof PAGE_KEYS)[number] | `doc:${string}`;
-const PAGE_KEY = /^(group|balances|ledger|reconciliation|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$/;
+const PAGE_KEY = /^(group|balances|summary|ledger|reconciliation|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$/;
 const isPageKey = (key: string): key is PageKey => PAGE_KEY.test(key);
 /** The pages recorded: the fixed ones, and each document page saved so far. */
 const pageKeys = (saved: Row): PageKey[] => [
@@ -226,6 +227,8 @@ const settingsInput = z
     lockedThrough: z.string().nullish(),
     itemsCollection: z.string().nullish(),
     warehousesCollection: z.string().nullish(),
+    /** Clear the item or warehouse collection although stock has moves. */
+    confirmClear: z.boolean().optional(),
   })
   .strict();
 
@@ -1055,6 +1058,25 @@ export class InventoryService {
     return map;
   }
 
+  /**
+   * Adds the names of the item and warehouse an error is about (`itemLabel`,
+   * `warehouseLabel`), so the message shows them rather than their keys.
+   */
+  async labelError(error: InventoryError) {
+    const d = error.details;
+    if (d.item === undefined && d.warehouse === undefined) return;
+    try {
+      const row = { item: String(d.item ?? ""), warehouse: String(d.warehouse ?? "") };
+      const labels = await this.labels([row]);
+      if (d.item !== undefined) d.itemLabel = labels.items.get(row.item) ?? row.item;
+      if (d.warehouse !== undefined) {
+        d.warehouseLabel = labels.warehouses.get(row.warehouse) ?? row.warehouse;
+      }
+    } catch {
+      // The keys are enough when the names cannot be read.
+    }
+  }
+
   /** Titles of the items and warehouses in these rows, from the collections in the settings. */
   async labels(rows: Row[]) {
     const settings = (await this.getSettings()) as Row;
@@ -1148,6 +1170,24 @@ export class InventoryService {
     return {
       fileName: `stock-consistency-check-${report.asOf}.xlsx`,
       content: await consistencyWorkbook(report, texts),
+    };
+  }
+
+  // ---- Stock movement summary ------------------------------------------------
+
+  /** Opening, In, Out and closing stock of a period (see movements.ts). */
+  async movementSummary(values: unknown) {
+    return new MovementSummarizer(this.db, (rows) => this.labels(rows)).run(values);
+  }
+
+  /** The same summary as an Excel workbook, named for its period. */
+  async movementSummaryExport(values: unknown) {
+    const { labels, rtl, ...query } = (values ?? {}) as Record<string, unknown>;
+    const texts = parse(workbookTexts, { labels, rtl });
+    const summary = await this.movementSummary(query);
+    return {
+      fileName: `stock-movement-summary-${summary.fromDate}-${summary.toDate}.xlsx`,
+      content: await movementWorkbook(summary, texts),
     };
   }
 
@@ -1470,6 +1510,14 @@ export class InventoryService {
     return documentPagePlan(this.db, toProfile(plain(row)), pageSchemaUid);
   }
 
+  /** Whether anything was ever posted: a balance or a stock move. */
+  private async hasStock() {
+    for (const name of ["mhdInvBalances", "mhdInvMoves"]) {
+      if ((await this.db.getModel(name).count()) > 0) return true;
+    }
+    return false;
+  }
+
   async saveSettings(values: unknown) {
     const input = parse(settingsInput, values);
     if (input.lockedThrough) checkDate(input.lockedThrough, "Locked through");
@@ -1479,12 +1527,28 @@ export class InventoryService {
       }
     }
     const repo = this.db.getRepository("mhdInvSettings");
+    const { confirmClear, ...given } = input;
+    // A field left out keeps its saved value; only an explicit null clears it.
+    const saved = (await this.getSettings()) as Record<string, unknown>;
     const values1 = {
-      lockedThrough: null,
-      itemsCollection: null,
-      warehousesCollection: null,
-      ...input,
+      lockedThrough: (saved.lockedThrough as string | null) ?? null,
+      itemsCollection: (saved.itemsCollection as string | null) ?? null,
+      warehousesCollection: (saved.warehousesCollection as string | null) ?? null,
+      ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)),
     };
+    // Clearing them turns item and warehouse names back into keys on every stock
+    // page, so with stock on the books it needs a second, explicit request.
+    const cleared = (["itemsCollection", "warehousesCollection"] as const).filter(
+      (f) => saved[f] && !values1[f],
+    );
+    if (cleared.length && !confirmClear && (await this.hasStock())) {
+      throw new InventoryError(
+        "CONFIRM_CLEAR",
+        `Stock has moves: clearing ${cleared.join(" and ")} shows keys in place of names. Send confirmClear: true to clear.`,
+        409,
+        { fields: cleared },
+      );
+    }
     if (await repo.findOne({ filterByTk: 1 }))
       await repo.update({ filterByTk: 1, values: values1 });
     else await repo.create({ values: { id: 1, ...values1 } });

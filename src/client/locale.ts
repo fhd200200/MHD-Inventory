@@ -108,6 +108,11 @@ export const AR: Record<string, string> = {
   "Stock dimensions": "أبعاد المخزون",
   "Stock moves of this document": "حركات المخزون لهذا المستند",
   "Stock period closed through": "فترة المخزون مقفلة حتى",
+  "Clear the collection?": "هل تريد إفراغ المجموعة؟",
+  "Stock has moves. Without the items or warehouses collection, stock pages and reports show keys in place of names, and the stock collections lose their Item and Warehouse links.":
+    "في المخزون حركات. من غير مجموعة الأصناف أو المخازن تعرض صفحات المخزون وتقاريره المفاتيح بدل الأسماء، وتفقد مجموعات المخزون روابط الصنف والمخزن.",
+  Clear: "إفراغ",
+  Cancel: "إلغاء",
   "Stock settings": "إعدادات المخزون",
   "Stored on each move, such as the project or cost code an issue is charged to.":
     "تُسجَّل على كل حركة، مثل المشروع أو بند التكلفة الذي يُحمَّل عليه الصرف.",
@@ -390,6 +395,32 @@ export const AR: Record<string, string> = {
   "Every value matches the stock ledger.": "كل القيم مطابقة لدفتر حركات المخزون.",
   "Current value": "القيمة الحالية",
   "From the stock ledger": "من دفتر حركات المخزون",
+  "Stock movement summary": "ملخص حركة المخزون",
+  Opening: "رصيد أول المدة",
+  Closing: "رصيد آخر المدة",
+  Period: "الفترة",
+  Total: "الإجمالي",
+  "Opening quantity": "كمية أول المدة",
+  "Opening value": "قيمة أول المدة",
+  "In quantity": "كمية الوارد",
+  "In value": "قيمة الوارد",
+  "Out quantity": "كمية المنصرف",
+  "Out value": "قيمة المنصرف",
+  "Closing quantity": "كمية آخر المدة",
+  "Closing value": "قيمة آخر المدة",
+  "The period, both days included.": "الفترة، شاملة اليومين.",
+  "By item and warehouse": "حسب الصنف والمخزن",
+  "By item": "حسب الصنف",
+  "By warehouse": "حسب المخزن",
+  "No stock in this period.": "لا يوجد مخزون في هذه الفترة.",
+  "Only the first 2,000 rows are listed; the total covers all.":
+    "تُعرض أول 2,000 صف فقط؛ والإجمالي يشمل الكل.",
+  "Transfers between warehouses are left out of In and Out.":
+    "التحويلات بين المخازن غير محسوبة في الوارد والمنصرف.",
+  "In and Out hold only the chosen transaction type; opening and closing are the whole stock.":
+    "الوارد والمنصرف لنوع الحركة المختار فقط؛ أما رصيد أول المدة وآخر المدة فللمخزون كله.",
+  "Values are at each move's cost when it was posted. A cancellation lowers the column of what it reverses. Open a row to see its moves.":
+    "القيم بتكلفة كل حركة وقت ترحيلها. إلغاء الترحيل يُنقص العمود الذي تقع فيه الحركة الأصلية. افتح الصف لعرض حركاته.",
 };
 
 export function registerLocale(i18n: {
