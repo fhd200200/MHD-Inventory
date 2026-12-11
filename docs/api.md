@@ -26,7 +26,7 @@ Permission: `pm.mhd-inventory.configure`.
 | `saveProfile`                              | `collectionName`, `title`, `transactionType`, `config`, `enabled?` (creates or replaces the collection's profile)                                                                                                                            |
 | `deleteProfile`                            | `collectionName` (refused with `PROFILE_IN_USE` once the collection has postings: disable the profile instead)                                                                                                                               |
 | `listTypes`                                | —                                                                                                                                                                                                                                            |
-| `saveType`                                 | `code`, `title`, `action` (`receive`, `issue`, `transfer`, `adjust`), `affectsCost?`, `opening?` (receive only: see [Opening balances](#opening-balances)), `enabled?`                                                                       |
+| `saveType`                                 | `code`, `title`, `action` (`receive`, `issue`, `transfer`, `adjust`, `count`: see [Physical inventory](#physical-inventory)), `affectsCost?`, `opening?` (receive only: see [Opening balances](#opening-balances)), `enabled?`               |
 | `getSettings` / `saveSettings`             | `lockedThrough?`, `itemsCollection?`, `warehousesCollection?`, `confirmClear?`: a field left out keeps its value, `null` clears it; clearing a collection while stock is on the books needs `confirmClear: true` (else `CONFIRM_CLEAR`, 409) |
 | `listWarehouseRules` / `saveWarehouseRule` | `warehouse`, `allowNegative`                                                                                                                                                                                                                 |
 | `getReconciliation` / `saveReconciliation` | `cost` (see [Reconciliation](#reconciliation)), or `cost: null` to turn the cost check off                                                                                                                                                   |
@@ -179,13 +179,14 @@ order, as a Post applies them: each line sees the stock that the lines before it
 brought in (a transfer into its warehouse, a receipt, a positive adjustment). For each
 line:
 
-| Field       | Meaning                                                                                                         |
-| ----------- | --------------------------------------------------------------------------------------------------------------- |
-| `index`     | Position of the line (0 first)                                                                                  |
-| `lineId`    | The line's key once saved, else `null`                                                                          |
-| `available` | Stock of its item in its warehouse (and dimensions) left for this line, in the line's unit; `null` without both |
-| `needed`    | What this line takes out, in the line's unit                                                                    |
-| `short`     | The line takes more than is left for it, in a warehouse that does not allow negative stock                      |
+| Field        | Meaning                                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------------------------- |
+| `index`      | Position of the line (0 first)                                                                                  |
+| `lineId`     | The line's key once saved, else `null`                                                                          |
+| `available`  | Stock of its item in its warehouse (and dimensions) left for this line, in the line's unit; `null` without both |
+| `needed`     | What this line takes out, in the line's unit                                                                    |
+| `difference` | A count only: the quantity found less `available` (the stock on the books), in the line's unit                  |
+| `short`      | The line takes more than is left for it, in a warehouse that does not allow negative stock                      |
 
 Receipts take nothing, so they are never short; a negative adjustment takes its
 quantity. In a warehouse without negative stock, a line after a short one sees no less
@@ -195,7 +196,9 @@ are in the ledger. "Available" is the stock on hand; there are no reservations y
 In the UI, the **Available stock** column shows it: in a sub-table of lines in a
 document's form (while the lines are typed, before saving), and in a table of a
 document's lines (its association block, such as in the document's popup). The number
-is red when the line is short, with what the line needs in a tooltip.
+is red when the line is short, with what the line needs in a tooltip. On a count it is the
+stock on the books, followed by the difference the count posts: green for stock found,
+red for a shortage.
 
 ## Stock ledger
 
@@ -376,6 +379,31 @@ The lines can come from Excel with NocoBase's **Import** action on the document'
 such as their name or code). Lines cannot be added to a posted document, by import or
 otherwise. After posting, close the stock period through the opening date.
 
+## Physical inventory
+
+A document whose transaction type has the `count` action records what was found on the
+shelf: each line gives the item, its warehouse and the quantity counted (zero or more).
+Posting compares each line with the stock on the books and posts only the difference,
+as ERPNext's Stock Reconciliation and Odoo's inventory adjustment do (SAP's physical
+inventory document posts its differences the same way). The built-in type is `CNT`,
+"Physical inventory"; an installation from before it adds it under Transaction types
+(action Count).
+
+- A shortage leaves at the moving average, as an issue does.
+- Stock found comes in at the moving average, or at the line's unit cost when it has
+  one. An item that has no average in the warehouse yet (never received there) needs
+  the unit cost (`COUNT_COST_MISSING`, with the `line`).
+- A line that matches the books moves nothing. Each item is counted once per warehouse
+  (and dimensions) in a document (`INVALID_INPUT` otherwise).
+- Postings cannot be dated before an item's last move (`BACKDATED`), so the stock on
+  the books is the stock on the count's date. Post the count before any new move of its
+  items: once an item has a later move, a count dated before it is refused.
+- Cancel posting reverses the differences, at their values.
+
+The **Available stock** column shows the stock on the books and the difference beside
+each line before posting, and **Preview** lists the moves. The differences appear in the
+stock ledger and the movement summary (a shortage in Out, stock found in In).
+
 ## Reconciliation
 
 Shown in the UI as the **Stock consistency check** block and the **Consistency check**
@@ -423,20 +451,21 @@ A cost workflow on the Inventory event fills these fields from `sourceCollection
 
 ## Error codes
 
-| Code                                                     | Status    | Meaning                                                                |
-| -------------------------------------------------------- | --------- | ---------------------------------------------------------------------- |
-| `INVALID_INPUT`                                          | 400       | Bad input or profile                                                   |
-| `FORBIDDEN`                                              | 403       | The document is not visible to the user, or outside the action's scope |
-| `NO_PROFILE`                                             | 404       | The collection has no enabled profile                                  |
-| `NOT_FOUND`                                              | 404       | The document does not exist                                            |
-| `WRONG_STATUS`                                           | 409       | Not a draft (post) or not posted (cancel)                              |
-| `CONDITION_NOT_MET`                                      | 409       | The profile's condition is not met                                     |
-| `INSUFFICIENT_STOCK`                                     | 409       | An issue above the stock                                               |
-| `BACKDATED`                                              | 409       | Dated before the item's last move in the warehouse                     |
-| `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                                               |
-| `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                                                |
-| `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                                              |
-| `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed                          |
-| `OPENING_NOT_FIRST`                                      | 409       | An opening balance after other moves of the item in the warehouse      |
-| `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero                 |
-| `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing          |
+| Code                                                     | Status    | Meaning                                                                                       |
+| -------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------- |
+| `INVALID_INPUT`                                          | 400       | Bad input or profile                                                                          |
+| `FORBIDDEN`                                              | 403       | The document is not visible to the user, or outside the action's scope                        |
+| `NO_PROFILE`                                             | 404       | The collection has no enabled profile                                                         |
+| `NOT_FOUND`                                              | 404       | The document does not exist                                                                   |
+| `WRONG_STATUS`                                           | 409       | Not a draft (post) or not posted (cancel)                                                     |
+| `CONDITION_NOT_MET`                                      | 409       | The profile's condition is not met                                                            |
+| `INSUFFICIENT_STOCK`                                     | 409       | An issue above the stock                                                                      |
+| `BACKDATED`                                              | 409       | Dated before the item's last move in the warehouse                                            |
+| `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                                                                      |
+| `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                                                                       |
+| `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                                                                     |
+| `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed                                                 |
+| `OPENING_NOT_FIRST`                                      | 409       | An opening balance after other moves of the item in the warehouse                             |
+| `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero                                        |
+| `COUNT_COST_MISSING`                                     | 400       | Stock found by a count, of an item with no average cost in the warehouse, without a unit cost |
+| `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing                                 |

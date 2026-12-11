@@ -8,6 +8,7 @@ export const AR: Record<string, string> = {
   issue: "صرف",
   transfer: "تحويل",
   adjust: "تسوية",
+  count: "جرد",
   "A NocoBase filter the document must match, e.g. an approval status.":
     "فلتر يجب أن يطابقه المستند، مثل حالة الاعتماد.",
   Action: "الحركة",
@@ -92,8 +93,8 @@ export const AR: Record<string, string> = {
   "Postings dated on or before this day are refused.": "يُرفض أي ترحيل بتاريخ هذا اليوم أو قبله.",
   Quantity: "الكمية",
   Reason: "السبب",
-  "Receipts need it; adjustments use it when given.":
-    "مطلوب في الاستلام، وتستخدمه التسوية إذا أُدخل.",
+  "Receipts need it; adjustments and counts use it when given.":
+    "مطلوب في الاستلام، وتستخدمه التسوية والجرد إذا أُدخل.",
   "Receiving warehouse": "المخزن المستلم",
   Remove: "إزالة",
   Required: "مطلوب",
@@ -108,6 +109,10 @@ export const AR: Record<string, string> = {
   "Stock dimensions": "أبعاد المخزون",
   "Stock moves of this document": "حركات المخزون لهذا المستند",
   "Stock period closed through": "فترة المخزون مقفلة حتى",
+  "Line {{line}}: the item has no average cost in this warehouse; give the unit cost of what was found.":
+    "السطر {{line}}: ليس للصنف متوسط تكلفة في هذا المخزن؛ أدخل تكلفة الوحدة للكمية الموجودة.",
+  "On the books: {{book}}. Found: {{difference}} against it.":
+    "الرصيد الدفتري: {{book}}. الفرق في الجرد: {{difference}}.",
   "Clear the collection?": "هل تريد إفراغ المجموعة؟",
   "Stock has moves. Without the items or warehouses collection, stock pages and reports show keys in place of names, and the stock collections lose their Item and Warehouse links.":
     "في المخزون حركات. من غير مجموعة الأصناف أو المخازن تعرض صفحات المخزون وتقاريره المفاتيح بدل الأسماء، وتفقد مجموعات المخزون روابط الصنف والمخزن.",
@@ -307,8 +312,8 @@ export const AR: Record<string, string> = {
     "جدول المستندات التي تُرحَّل، مثل أذون الاستلام.",
   "The name users see for this document type.":
     "الاسم الذي يراه المستخدمون لهذا النوع من المستندات.",
-  "What posting does to the stock (receive, issue, transfer or adjust) and the code on each stock move.":
-    "ما يفعله الترحيل بالمخزون (استلام أو صرف أو تحويل أو تسوية)، والرمز المسجل على كل حركة مخزون.",
+  "What posting does to the stock (receive, issue, transfer, adjust or count) and the code on each stock move.":
+    "ما يفعله الترحيل بالمخزون (استلام أو صرف أو تحويل أو تسوية أو جرد)، والرمز المسجل على كل حركة مخزون.",
   "When off, new documents cannot be posted; posted ones stay as they are.":
     "عند الإيقاف لا يمكن ترحيل مستندات جديدة، وتبقى المستندات المرحّلة كما هي.",
   "The one-to-many field that holds the document's lines.":
@@ -340,8 +345,8 @@ export const AR: Record<string, string> = {
   "A short unique code, such as RCV-MAT, kept on each stock move. It cannot change later.":
     "رمز قصير فريد، مثل RCV-MAT، يُسجَّل على كل حركة مخزون. لا يمكن تغييره لاحقًا.",
   "The name users see for this transaction type.": "الاسم الذي يراه المستخدمون لنوع الحركة هذا.",
-  "Receive adds stock, issue takes it out, transfer moves it between warehouses, adjust corrects it up or down.":
-    "الاستلام يضيف للمخزون، والصرف يُخرج منه، والتحويل ينقله بين المخازن، والتسوية تصحّحه بالزيادة أو النقص.",
+  "Receive adds stock, issue takes it out, transfer moves it between warehouses, adjust corrects it up or down, count sets it to the quantity found and posts the difference.":
+    "الاستلام يضيف للمخزون، والصرف يُخرج منه، والتحويل ينقله بين المخازن، والتسوية تصحّحه بالزيادة أو النقص، والجرد يجعله مساويًا للكمية الموجودة فعلًا ويرحّل الفرق.",
   "Its postings count as cost: workflows on the Inventory event can take only these, and the consistency check compares them with the cost entries.":
     "تُعد ترحيلاته تكلفة: يمكن لـ workflow حدث المخزون أن يأخذها وحدها، وتقارنها مراجعة التطابق بقيود التكاليف.",
   "When off, documents of this type cannot be posted.":

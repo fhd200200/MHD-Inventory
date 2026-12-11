@@ -56,6 +56,11 @@ export function errorText(t: TFunction, error: ApiError): string {
       );
     case "OPENING_COST_MISSING":
       return t("Line {{line}}: an opening balance needs a unit cost above zero.", d);
+    case "COUNT_COST_MISSING":
+      return t(
+        "Line {{line}}: the item has no average cost in this warehouse; give the unit cost of what was found.",
+        d,
+      );
     case "WORKFLOW_FAILED":
       return t('The workflow "{{title}}" failed, so nothing was posted.', d);
     case "PAGES_BUSY":

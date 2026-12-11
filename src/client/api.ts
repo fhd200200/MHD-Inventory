@@ -167,7 +167,7 @@ export interface TransactionType {
   id?: number;
   code: string;
   title: string;
-  action: "receive" | "issue" | "transfer" | "adjust";
+  action: "receive" | "issue" | "transfer" | "adjust" | "count";
   affectsCost: boolean;
   /** An opening balance: the first move of an item in a warehouse, with a unit cost. */
   opening?: boolean;
@@ -350,6 +350,8 @@ export interface LineAvailability {
   available: string | null;
   /** What this line takes out, in the line's unit. */
   needed?: string | null;
+  /** A count: what was found less the stock on the books (in `available`). */
+  difference?: string | null;
   short: boolean;
 }
 

@@ -186,4 +186,5 @@ export const BUILT_IN_TYPES = [
   { code: "ISS-PRJ", title: "Issue to project", action: "issue", affectsCost: true },
   { code: "TRF", title: "Transfer between warehouses", action: "transfer", affectsCost: false },
   { code: "ADJ", title: "Stock adjustment", action: "adjust", affectsCost: true },
+  { code: "CNT", title: "Physical inventory", action: "count", affectsCost: true },
 ] as const;

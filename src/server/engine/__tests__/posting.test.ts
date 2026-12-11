@@ -232,6 +232,81 @@ describe("adjust", () => {
   });
 });
 
+describe("count", () => {
+  const count = (lines: Array<{ qty: string; unitCost?: string; item?: string }>) =>
+    ({
+      action: "count",
+      postingDate: "2026-12-05",
+      lines: lines.map((l, i) => ({
+        lineId: String(i + 1),
+        item: l.item ?? "rebar",
+        warehouse: "w1",
+        qty: l.qty,
+        unitCost: l.unitCost,
+      })),
+    }) satisfies PostingRequest;
+
+  it("posts the difference from the stock, at the average", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    // Found 7 of 10: 3 leave at 5.
+    const short = book.post(count([{ qty: "7" }]));
+    expect(short.moves.map((m) => [format(m.qty, 4), format(m.value, 2)])).toEqual([
+      ["-3.0000", "-15.00"],
+    ]);
+    // Found 9 of 7: 2 come in at the average, 5.
+    const over = book.post(count([{ qty: "9" }]));
+    expect(over.moves.map((m) => [format(m.qty, 4), format(m.value, 2)])).toEqual([
+      ["2.0000", "10.00"],
+    ]);
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "9.0000",
+      value: "45.00",
+      unitCost: "5.000000",
+    });
+  });
+
+  it("moves nothing when the count matches, and takes all when nothing is found", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    expect(book.post(count([{ qty: "10" }])).moves).toEqual([]);
+    const none = book.post(count([{ qty: "0" }]));
+    expect(format(none.moves[0]!.value, 2)).toBe("-50.00");
+    expect(book.show("rebar", "w1").qty).toBe("0.0000");
+  });
+
+  it("values found stock at a given cost, and needs one where there is no average", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    expect(format(book.post(count([{ qty: "12", unitCost: "8" }])).moves[0]!.value, 2)).toBe(
+      "16.00",
+    );
+    // Cement was never received: found stock has nothing to be valued at.
+    expect(codeOf(() => book.post(count([{ item: "cement", qty: "3" }])))).toBe(
+      "COUNT_COST_MISSING",
+    );
+    expect(
+      format(book.post(count([{ item: "cement", qty: "3", unitCost: "4" }])).moves[0]!.value, 2),
+    ).toBe("12.00");
+  });
+
+  it("refuses a negative count and a balance counted twice", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    expect(codeOf(() => book.post(count([{ qty: "-1" }])))).toBe("INVALID_INPUT");
+    expect(codeOf(() => book.post(count([{ qty: "4" }, { qty: "5" }])))).toBe("INVALID_INPUT");
+  });
+
+  it("raises a negative stock to what was found", () => {
+    const book = new Book(loose);
+    book.post(receive("10", "5"));
+    book.post(issue("12"));
+    const found = book.post(count([{ qty: "1" }]));
+    expect(format(found.moves[0]!.qty, 4)).toBe("3.0000");
+    expect(book.show("rebar", "w1").qty).toBe("1.0000");
+  });
+});
+
 describe("reversal", () => {
   it("reverses an issue at its original value", () => {
     const book = new Book();

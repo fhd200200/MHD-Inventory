@@ -11,8 +11,8 @@ import {
   type Balance,
 } from "./valuation";
 
-/** The four fixed actions; transaction types are defined on top of them. */
-export const ACTIONS = ["receive", "issue", "transfer", "adjust"] as const;
+/** The fixed actions; transaction types are defined on top of them. */
+export const ACTIONS = ["receive", "issue", "transfer", "adjust", "count"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** A document line, as read from the document through its profile. */
@@ -29,9 +29,15 @@ export interface LineInput {
    * code an issue is charged to. Stored on the move and sent with the event.
    */
   attributes?: unknown;
-  /** Positive, in the item's base unit; adjustments may be negative (a shortage). */
+  /**
+   * Positive, in the item's base unit; adjustments may be negative (a shortage). A count
+   * gives the quantity found, zero or more: the move is the difference from the stock.
+   */
   qty: string | number;
-  /** Receipts, and positive adjustments (optional: the current average by default). */
+  /**
+   * Receipts, and positive adjustments and counts (optional: the current average by
+   * default).
+   */
   unitCost?: string | number | null;
 }
 
@@ -159,6 +165,8 @@ export function planPosting(
   }
 
   const state = new State(current, rules, postingDate);
+  // A count: the line that counted each balance, so a balance is counted once.
+  const counted = new Map<string, number>();
   request.lines.forEach((line, index) => {
     const label = `Line ${index + 1}`;
     const lineId = checkId(line.lineId, `${label}: line id`);
@@ -208,6 +216,48 @@ export function planPosting(
           }
           state.inflow(at, base, q, valueAt(q, cost));
         }
+        break;
+      }
+      case "count": {
+        // As ERPNext's Stock Reconciliation and Odoo's inventory adjustment: the line
+        // gives what was found, and the move is the difference from the stock.
+        if (q < 0n) {
+          throw new InventoryError("INVALID_INPUT", `${label}: counted quantity is negative.`);
+        }
+        const first = counted.get(keyString(at));
+        if (first !== undefined) {
+          throw new InventoryError(
+            "INVALID_INPUT",
+            `${label}: the item is counted on line ${first} too, in the same warehouse.`,
+          );
+        }
+        counted.set(keyString(at), index + 1);
+        const before = state.balance(at);
+        const difference = q - before.qty;
+        if (difference < 0n) {
+          // A shortage leaves at the average, as any issue does.
+          state.outflow(at, base, -difference);
+        } else if (difference > 0n) {
+          const given = line.unitCost;
+          const cost =
+            given === null || given === undefined || given === ""
+              ? before.unitCost
+              : amount(given, COST_SCALE, `${label}: unit cost`);
+          if (cost < 0n) {
+            throw new InventoryError("INVALID_INPUT", `${label}: unit cost is negative.`);
+          }
+          // Found stock of an item never received here has no average to value it at.
+          if (cost === 0n && (given === null || given === undefined || given === "")) {
+            throw new InventoryError(
+              "COUNT_COST_MISSING",
+              `${label}: the item has no average cost in this warehouse; give the unit cost of what was found.`,
+              400,
+              { line: index + 1, ...at },
+            );
+          }
+          state.inflow(at, base, difference, valueAt(difference, cost));
+        }
+        // A count that matches the stock moves nothing.
         break;
       }
     }
