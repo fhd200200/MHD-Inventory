@@ -48,8 +48,11 @@ export const getItemsSource = z.discriminatedUnion("from", [
       lineLink: fieldName,
       /** The source line's quantity: what is left of it is the line's quantity. */
       qty: fieldName,
-      /** Line fields copied from the source line (line field: source line field). */
-      fields: z.record(fieldName, fieldName),
+      /**
+       * Line fields copied from the source line (line field: source line field), or from
+       * the source document with `doc.` (e.g. a receipt's warehouse, for a landed cost).
+       */
+      fields: z.record(fieldName, ref),
     })
     .strict(),
 ]);
@@ -318,8 +321,10 @@ function validateSource(
   for (const [to, from] of Object.entries(source.fields)) {
     if (!fieldOf(db, lineCollection, to))
       throw fail(`${label}: ${lineCollection} has no field ${to}.`);
-    if (!fieldOf(db, lines.target, from))
-      throw fail(`${label}: ${lines.target} has no field ${from}.`);
+    const [owner, name] = from.startsWith("doc.")
+      ? [source.collection, from.slice(4)]
+      : [lines.target, from];
+    if (!fieldOf(db, owner, name)) throw fail(`${label}: ${owner} has no field ${name}.`);
   }
   if (!source.fields[line.item]) {
     throw fail(`${label}: the line's item (${line.item}) must be copied from the source line.`);

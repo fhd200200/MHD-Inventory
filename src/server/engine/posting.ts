@@ -354,16 +354,16 @@ function planLandedCost(lines: LineInput[], state: State): void {
     positive(q, label);
     return { at, base, q, charge: amount(line.amount, VALUE_SCALE, `${label}: amount`) };
   });
-  const groups = new Map<string, typeof read>();
+  const groups = new Map<string, { at: StockKey; lines: typeof read }>();
   for (const line of read) {
-    const group = groups.get(keyString(line.at)) ?? [];
-    group.push(line);
+    const group = groups.get(keyString(line.at)) ?? { at: line.at, lines: [] };
+    group.lines.push(line);
     groups.set(keyString(line.at), group);
   }
-  for (const group of groups.values()) {
+  for (const { at, lines: group } of groups.values()) {
     const received = group.reduce((sum, l) => sum + l.q, 0n);
     const total = group.reduce((sum, l) => sum + l.charge, 0n);
-    const onHand = state.balance(group[0]!.at).qty;
+    const onHand = state.balance(at).qty;
     const kept = onHand <= 0n ? 0n : onHand < received ? onHand : received;
     const share = (v: bigint) => mulDiv(money(v), qty(kept), qty(received), VALUE_SCALE);
     // The last line takes what is left, so the shares add up to the group's.

@@ -548,7 +548,11 @@ describe("landed cost", () => {
     book.post(receive("10", "5"));
     const plan = book.post(charge([{ qty: "10", amount: "20" }]));
     expect(plan.moves[0]).toMatchObject({ qty: 0n, unitCost: 0n, value: 2000n, variance: 0n });
-    expect(book.show("rebar", "w1")).toEqual({ qty: "10.0000", value: "70.00", unitCost: "7.000000" });
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "10.0000",
+      value: "70.00",
+      unitCost: "7.000000",
+    });
   });
 
   it("keeps the share of goods already issued off the stock, as variance", () => {
@@ -558,7 +562,11 @@ describe("landed cost", () => {
     const plan = book.post(charge([{ qty: "10", amount: "20" }]));
     // 4 of 10 still here: 8 goes to the stock, 12 is the variance.
     expect(plan.moves[0]).toMatchObject({ value: 800n, variance: 1200n });
-    expect(book.show("rebar", "w1")).toEqual({ qty: "4.0000", value: "28.00", unitCost: "7.000000" });
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "4.0000",
+      value: "28.00",
+      unitCost: "7.000000",
+    });
   });
 
   it("takes the lines of one balance together", () => {
@@ -594,7 +602,11 @@ describe("landed cost", () => {
     book.post(receive("10", "5"));
     const plan = book.post(charge([{ qty: "10", amount: "20" }]));
     book.reverse(plan, "2026-12-06");
-    expect(book.show("rebar", "w1")).toEqual({ qty: "10.0000", value: "50.00", unitCost: "5.000000" });
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "10.0000",
+      value: "50.00",
+      unitCost: "5.000000",
+    });
   });
 
   it("refuses a line without a quantity or an amount", () => {
@@ -662,7 +674,11 @@ describe("revalue", () => {
     const book = new Book();
     book.post(receive("10", "5"));
     book.post(revalue("-10"));
-    expect(book.show("rebar", "w1")).toEqual({ qty: "10.0000", value: "40.00", unitCost: "4.000000" });
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "10.0000",
+      value: "40.00",
+      unitCost: "4.000000",
+    });
   });
 
   it("refuses an item with no stock, or a value below zero", () => {

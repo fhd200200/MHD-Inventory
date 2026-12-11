@@ -260,11 +260,16 @@ export class ItemsFetcher {
     const copied = await Promise.all(
       Object.entries(source.fields).map(async ([to, from]) => {
         const field = fieldOf(this.db, lineCollection, to);
-        const fromField = fieldOf(this.db, linesField.target, from);
-        const raw = (line: Model) =>
-          fromField?.type === "belongsTo" && fromField.foreignKey
-            ? line.get(fromField.foreignKey)
-            : line.get(from);
+        // `doc.x`: a field of the source document, the same for each of its lines.
+        const onDoc = from.startsWith("doc.");
+        const name = onDoc ? from.slice(4) : from;
+        const fromField = fieldOf(this.db, onDoc ? source.collection : linesField.target, name);
+        const raw = (line: Model) => {
+          const record = onDoc ? doc : line;
+          return fromField?.type === "belongsTo" && fromField.foreignKey
+            ? record.get(fromField.foreignKey)
+            : record.get(name);
+        };
         const records =
           field?.type === "belongsTo"
             ? (

@@ -75,7 +75,7 @@ export function spreadCharges(
     allocation,
   );
   lines.forEach((line, i) => {
-    const share = format(amounts[i]!, VALUE_SCALE);
+    const share = format(amounts[i] ?? 0n, VALUE_SCALE);
     line.amount = share;
     line.input.amount = baseAmount(share, line.rate);
     shares.set(line.input.lineId, share);
