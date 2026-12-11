@@ -1337,7 +1337,7 @@ test("the storekeeper counts the stock and posts the differences", async ({ page
 
   // A yard of its own, with stock received into it.
   const items = await admin<Array<{ id: number; name: string }>>("e2e_items:list");
-  const id = (name: string) => items.find((i) => i.name === name)!.id;
+  const id = (name: string) => items.find((i) => i.name === name)?.id ?? 0;
   const yard = await admin<{ id: number }>("e2e_warehouses:create", { name: "Count yard" });
   const receipt = await admin<{ id: number }>("e2e_receipts:create", {
     code: "RCV-YARD",
