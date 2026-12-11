@@ -297,6 +297,19 @@ describe("count", () => {
     expect(codeOf(() => book.post(count([{ qty: "4" }, { qty: "5" }])))).toBe("INVALID_INPUT");
   });
 
+  it("refuses a line left uncounted, and takes 0 as counted", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    for (const empty of ["", "  ", NaN as unknown as string, null as unknown as string]) {
+      expect(codeOf(() => book.post(count([{ qty: "3" }, { qty: empty, item: "cement" }])))).toBe(
+        "COUNT_QTY_MISSING",
+      );
+    }
+    expect(book.show("rebar", "w1").qty).toBe("10.0000");
+    book.post(count([{ qty: "0" }]));
+    expect(book.show("rebar", "w1").qty).toBe("0.0000");
+  });
+
   it("raises a negative stock to what was found", () => {
     const book = new Book(loose);
     book.post(receive("10", "5"));

@@ -176,6 +176,8 @@ export default class MhdInventoryServer extends Plugin {
         allowedDocuments: run((a, v) => s.allowedDocuments(a, v)),
         balances: run((_a, v) => s.balances(v)),
         available: run((a, v) => s.available(a, v)),
+        getItems: run((a, v) => s.getItems(a, v)),
+        sourceDocuments: run((a, v) => s.sourceDocuments(a, v)),
         moves: run((_a, v) => s.moves(v)),
         ledgerFilters: run(() => s.ledgerFilters()),
         metadata: run(() => s.metadata()),
@@ -244,9 +246,19 @@ export default class MhdInventoryServer extends Plugin {
     // Whether a collection has a profile, and whether the user may post: for the buttons.
     // Post, Cancel and their preview check the document's collection permission themselves.
     // So does the Available column, also open to who may post the collection's documents.
+    // Get items from checks the View permission of its source (or, for stock, as Available).
     this.app.acl.allow(
       RESOURCE,
-      ["profileInfo", "allowedDocuments", "post", "cancel", "preview", "available"],
+      [
+        "profileInfo",
+        "allowedDocuments",
+        "post",
+        "cancel",
+        "preview",
+        "available",
+        "getItems",
+        "sourceDocuments",
+      ],
       "loggedIn",
     );
   }

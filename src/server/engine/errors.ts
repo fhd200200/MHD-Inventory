@@ -36,4 +36,5 @@ export type InventoryErrorCode =
   | "PAGES_BUSY"
   | "NO_WRITE_BACK"
   | "CONFIRM_CLEAR"
-  | "COUNT_COST_MISSING";
+  | "COUNT_COST_MISSING"
+  | "COUNT_QTY_MISSING";

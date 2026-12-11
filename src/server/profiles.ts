@@ -18,6 +18,42 @@ import { INTERNAL_PREFIX } from "./schema";
  */
 const ref = z.string().regex(/^(doc\.)?[A-Za-z_][A-Za-z0-9_]*$/, "Invalid field reference");
 const names = z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/), ref);
+const fieldName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Invalid field name");
+
+/**
+ * Where "Get items from" fills a form's lines (as ERPNext's Get Items From): the stock
+ * of the document's warehouse, with the quantity left empty to be counted, or the lines
+ * of another document, with what is left of each (as a receipt from a purchase order).
+ */
+export const getItemsSource = z.discriminatedUnion("from", [
+  z
+    .object({
+      from: z.literal("stock"),
+      title: z.string().max(100).nullish(),
+    })
+    .strict(),
+  z
+    .object({
+      from: z.literal("document"),
+      title: z.string().max(100).nullish(),
+      /** The source documents, and the one-to-many field that holds their lines. */
+      collection: z.string().min(1),
+      linesField: fieldName,
+      /** A NocoBase filter the source document must match, e.g. an approved order. */
+      condition: z.record(z.string(), z.unknown()).nullish(),
+      /** Many-to-one field of the document that is set to the source document. */
+      link: fieldName.nullish(),
+      /** Many-to-one field of the line that points to the source line it came from. */
+      lineLink: fieldName,
+      /** The source line's quantity: what is left of it is the line's quantity. */
+      qty: fieldName,
+      /** Line fields copied from the source line (line field: source line field). */
+      fields: z.record(fieldName, fieldName),
+    })
+    .strict(),
+]);
+
+export type GetItemsSource = z.infer<typeof getItemsSource>;
 
 export const profileConfig = z
   .object({
@@ -81,6 +117,8 @@ export const profileConfig = z
       })
       .strict()
       .nullish(),
+    /** The sources of the form's "Get items from" button. */
+    getItemsFrom: z.array(getItemsSource).max(5).default([]),
   })
   .strict();
 
@@ -175,11 +213,65 @@ export function validateProfile(db: Database, profile: Profile, action: Action):
       throw fail(`Document total: ${total} must be a decimal number field.`);
     }
   }
+  config.getItemsFrom.forEach((source, index) =>
+    validateSource(db, profile, lineCollection, source, `Get items from ${index + 1}`),
+  );
   if (action === "transfer" && !line.toWarehouse) {
     throw fail("A transfer needs the receiving warehouse.");
   }
   if (action === "receive" && !line.unitCost) {
     throw fail("A receipt needs the unit cost.");
+  }
+}
+
+/** A line field a "Get items from" source fills: a field of the line, not of the document. */
+const onLine = (reference: string | null | undefined) =>
+  !!reference && !reference.startsWith("doc.");
+
+function validateSource(
+  db: Database,
+  profile: Profile,
+  lineCollection: string,
+  source: GetItemsSource,
+  label: string,
+): void {
+  const { line } = profile.config;
+  if (!onLine(line.item) || !onLine(line.qty)) {
+    throw fail(`${label}: the item and the quantity must be fields of the line.`);
+  }
+  if (source.from === "stock") {
+    if (line.warehouse.startsWith("doc.")) return;
+    throw fail(`${label}: the stock needs the warehouse on the document.`);
+  }
+  if (source.collection.startsWith(INTERNAL_PREFIX) || !db.hasCollection(source.collection)) {
+    throw fail(`${label}: unknown collection ${source.collection}.`);
+  }
+  const lines = fieldOf(db, source.collection, source.linesField);
+  if (!lines || lines.type !== "hasMany" || !lines.target) {
+    throw fail(
+      `${label}: ${source.linesField} is not a one-to-many field of ${source.collection}.`,
+    );
+  }
+  const manyToOne = (owner: string, name: string, target: string, what: string) => {
+    const field = fieldOf(db, owner, name);
+    if (field?.type !== "belongsTo" || field.target !== target) {
+      throw fail(`${label}: ${what} ${name} must be a many-to-one field to ${target}.`);
+    }
+  };
+  if (source.link)
+    manyToOne(profile.collectionName, source.link, source.collection, "the document's");
+  manyToOne(lineCollection, source.lineLink, lines.target, "the line's");
+  if (!fieldOf(db, lines.target, source.qty)) {
+    throw fail(`${label}: ${lines.target} has no field ${source.qty}.`);
+  }
+  for (const [to, from] of Object.entries(source.fields)) {
+    if (!fieldOf(db, lineCollection, to))
+      throw fail(`${label}: ${lineCollection} has no field ${to}.`);
+    if (!fieldOf(db, lines.target, from))
+      throw fail(`${label}: ${lines.target} has no field ${from}.`);
+  }
+  if (!source.fields[line.item]) {
+    throw fail(`${label}: the line's item (${line.item}) must be copied from the source line.`);
   }
 }
 
@@ -342,6 +434,21 @@ export function documentFromValues(
     }),
   };
 }
+
+/** The warehouse a form's document names, when the profile's warehouse is on the document. */
+export function formWarehouse(
+  db: Database,
+  profile: Profile,
+  values: Record<string, unknown>,
+): string | null {
+  const lineCollection = lineCollectionOf(db, profile).target;
+  const warehouse = lineMapper(db, profile, lineCollection)(values, {}, "").input.warehouse;
+  return warehouse === null || warehouse === undefined || warehouse === ""
+    ? null
+    : String(warehouse);
+}
+
+export { fieldOf, lineCollectionOf };
 
 /** A quantity in base units, in the line's unit (null if the factor is not a number). */
 export function inLineUnit(qty: bigint, factor: string | number | null): string | null {

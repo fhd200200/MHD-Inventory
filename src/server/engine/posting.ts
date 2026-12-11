@@ -110,6 +110,16 @@ function checkId(value: unknown, label: string): string {
   return String(value);
 }
 
+/** No value: null, an empty string, or NaN (what an empty quantity maps to). */
+function isEmpty(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    (typeof value === "string" && value.trim() === "") ||
+    (typeof value === "number" && Number.isNaN(value))
+  );
+}
+
 function amount(value: unknown, scale: number, label: string): bigint {
   if (typeof value !== "string" && typeof value !== "number") {
     throw new InventoryError("INVALID_INPUT", `${label} must be a number.`);
@@ -175,6 +185,15 @@ export function planPosting(
     const dimensions = normalizeDimensions(line.dimensions);
     const attributes = normalizeDimensions(line.attributes);
     const at = { item, warehouse, dimKey: dimKeyOf(dimensions) };
+    // A count line left empty (as "Get items from" fills them) was not counted yet.
+    if (request.action === "count" && isEmpty(line.qty)) {
+      throw new InventoryError(
+        "COUNT_QTY_MISSING",
+        `${label}: no counted quantity; write 0 if none was found.`,
+        400,
+        { line: index + 1, ...at },
+      );
+    }
     const q = amount(line.qty, QTY_SCALE, `${label}: quantity`);
     const base = { lineId, dimensions, attributes };
 
