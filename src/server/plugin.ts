@@ -52,6 +52,8 @@ const READ_STOCK = [
   "reconcileExport",
   "movementSummary",
   "movementSummaryExport",
+  "stockAgeing",
+  "stockAgeingExport",
   "available",
 ];
 /** ACL snippets; fixed, since the plugin's own name is its package name in an app. */
@@ -227,6 +229,8 @@ export default class MhdInventoryServer extends Plugin {
         reconcileExport: file((a, v) => s.reconcileExport(a, v)),
         movementSummary: run((_a, v) => s.movementSummary(v)),
         movementSummaryExport: file((_a, v) => s.movementSummaryExport(v)),
+        stockAgeing: run((_a, v) => s.stockAgeing(v)),
+        stockAgeingExport: file((_a, v) => s.stockAgeingExport(v)),
         getReconciliation: run(() => s.getReconciliation()),
         saveReconciliation: run((_a, v) => s.saveReconciliation(v)),
         getPages: run(() => s.getPages()),
