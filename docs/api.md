@@ -629,7 +629,7 @@ takes an item below its level ([Workflows](#trigger-reorder-level-reached-mhd-in
 
 ## Reconciliation
 
-Shown in the UI as the **Stock consistency check** block and the **Consistency check**
+Shown in the UI as the **Stock consistency check** block and the **Cost entries**
 settings tab (not to be confused with ERPNext's Stock Reconciliation, a stock count).
 `reconcile` (permission `pm.mhd-inventory.view`): input `asOf?` (`YYYY-MM-DD`, default
 today) and `all?` (also list rows that match; default only differences). It reads and
@@ -669,8 +669,38 @@ The cost source (`saveReconciliation`, permission `pm.mhd-inventory.configure`):
 | `filter?`                 | A NocoBase filter on the entries, such as `{"entry_type": "actual"}`                                                                                                |
 | `types`                   | Transaction types to compare: `{ "ISS-PRJ": "opposite" }`. `opposite`: an issue (negative in stock) is a positive cost; `same`: the cost has the stock value's sign |
 
-A cost workflow on the Inventory event fills these fields from `sourceCollection`,
-`sourceId` and the moves' values.
+The entries are written either by a cost workflow on the Inventory event (from
+`sourceCollection`, `sourceId` and the moves' values) or by cost posting, below.
+
+### Cost posting
+
+With `posting` set on the cost source, posting a document of a type in `types` writes
+its cost entries itself: one entry per stock move with a value, in the posting's
+transaction, so the stock and its cost are written together or not at all (as ERPNext's
+perpetual inventory, SAP's account determination and Dynamics 365's posting profiles,
+which post the stock and its accounting entry in one step). A cancel writes the
+reversing entries: its moves are the opposite of the posted ones, dated on the cancel.
+Receipts into stock usually have no cost entry and stay out of `types`.
+
+| Field            | Meaning                                                                                                                           |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `moveField`      | The text or number field that takes the stock move's id. Make it unique: a move never gets a second entry                         |
+| `reversalField?` | A yes/no field set to true on the entries a cancel writes                                                                         |
+| `values`         | Up to 50 more fields: `{ field, from, value }`, `from` being `attribute` (a line attribute of the profile), `document` or `fixed` |
+
+Each entry also gets the document's collection and key, the amount (the move's value,
+signed as `types` says) and, with `dateField`, the posting date. A many-to-one field
+takes the linked record's id; an empty attribute or document field is left out, so the
+collection's default applies. The entries are made through the collection's repository,
+so its hooks, sequences and workflows run as for any record.
+
+Saving refuses a field that is missing, set twice or cannot be written (a formula or a
+to-many field), a formula amount field, and a value with no source. Posting refuses with
+`COST_ALREADY_POSTED` when an entry already exists for one of the moves, and with
+`COST_POSTING_FAILED` when an entry cannot be written (a required field left empty, a
+hook that refuses it); nothing is posted in either case. Turn off the cost workflows that
+wrote the same entries before turning cost posting on. A move's variance (a landed
+cost's share of goods already issued) is not posted yet.
 
 ## Valuation (moving average)
 
@@ -722,6 +752,8 @@ Rules that keep the figures consistent:
 | `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                                                                      |
 | `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                                                                       |
 | `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                                                                     |
+| `COST_ALREADY_POSTED`                                    | 409       | Cost posting found an entry for one of the moves                                              |
+| `COST_POSTING_FAILED`                                    | 400       | Cost posting could not write an entry                                                         |
 | `WORKFLOW_FAILED`                                        | 422       | A synchronous Inventory event workflow failed                                                 |
 | `OPENING_NOT_FIRST`                                      | 409       | An opening balance after other moves of the item in the warehouse                             |
 | `OPENING_COST_MISSING`                                   | 400       | An opening balance line without a unit cost above zero                                        |

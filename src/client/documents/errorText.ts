@@ -71,6 +71,12 @@ export function errorText(translate: TFunction, error: ApiError): string {
         "Line {{line}}: the item has no average cost in this warehouse; give the unit cost of what was found.",
         d,
       );
+    case "COST_ALREADY_POSTED":
+      return t("Cost entries were already written for these stock moves, so nothing was posted.");
+    case "COST_POSTING_FAILED":
+      return t("The cost entry could not be written, so nothing was posted: {{reason}}", {
+        reason: error.message.replace(/^The cost entry could not be written: /, ""),
+      });
     case "WORKFLOW_FAILED":
       return t('The workflow "{{title}}" failed, so nothing was posted.', d);
     case "DUPLICATE_REORDER_LEVEL":

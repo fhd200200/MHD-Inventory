@@ -8,8 +8,39 @@ import { INTERNAL_PREFIX } from "./schema";
 type Row = Record<string, unknown>;
 
 /**
- * Where the cost entries of stock documents are, for the cost check. Cost control is
- * the customer's own collection (filled by a workflow), so every part is mapped.
+ * Where a cost entry's other fields come from when the plugin writes it (Cost posting):
+ * a move's attribute (such as the project), a field of the document, or a fixed value.
+ */
+export const costValue = z
+  .object({
+    /** The cost collection's field. */
+    field: z.string().min(1),
+    from: z.enum(["attribute", "document", "fixed"]),
+    /** The attribute's name, the document's field, or the value itself. */
+    value: z.string().max(500),
+  })
+  .strict();
+export type CostValue = z.infer<typeof costValue>;
+
+/**
+ * Cost posting: the plugin writes one cost entry per stock move of the types set to
+ * post, inside the posting (as SAP's account determination, Odoo's automated valuation
+ * and ERPNext's perpetual inventory do), and the reversing entry when it is cancelled.
+ */
+export const costPosting = z
+  .object({
+    /** Its field holding the stock move's id: one entry per move, never two. */
+    moveField: z.string().min(1),
+    /** Its yes/no field set on the entries of a cancel. */
+    reversalField: z.string().min(1).nullish(),
+    values: z.array(costValue).max(50).default([]),
+  })
+  .strict();
+export type CostPosting = z.infer<typeof costPosting>;
+
+/**
+ * Where the cost entries of stock documents are, for the cost check and for cost
+ * posting. Cost control is the customer's own collection, so every part is mapped.
  */
 export const costSource = z
   .object({
@@ -30,6 +61,8 @@ export const costSource = z
      * `opposite` when an issue (negative in stock) is a positive cost.
      */
     types: z.record(z.string().min(1), z.enum(["same", "opposite"])),
+    /** The plugin writes the entries itself; without it, a workflow does. */
+    posting: costPosting.nullish(),
   })
   .strict();
 export type CostSource = z.infer<typeof costSource>;
@@ -106,10 +139,60 @@ export function validateCostSource(db: Database, source: CostSource): void {
       throw fail("Date field: use a date field.");
     }
   }
+  if (source.posting) validatePosting(c, source, source.posting);
+}
+
+const WRITABLE_KEY = new Set(["string", "text", "bigInt", "integer", "attribute"]);
+
+/** Checks what Cost posting writes: every field exists and can take its value. */
+function validatePosting(
+  c: ReturnType<Database["getCollection"]>,
+  source: CostSource,
+  posting: CostPosting,
+) {
+  const typeOf = (name: string, label: string) => {
+    const f = c.getField(name);
+    if (!f && !c.model.rawAttributes[name]) {
+      throw fail(`${label}: ${source.collection} has no field ${name}.`);
+    }
+    const options = f?.options as { type?: string; interface?: string } | undefined;
+    // A formula field keeps its result type under some setups; its interface says formula.
+    return options?.interface === "formula" ? "formula" : String(options?.type ?? "attribute");
+  };
+  if (typeOf(source.amountField, "Amount field") === "formula") {
+    throw fail("Amount field: cost posting writes it, so it cannot be a formula.");
+  }
+  if (!WRITABLE_KEY.has(typeOf(posting.moveField, "Stock move field"))) {
+    throw fail("Stock move field: use a text or number field.");
+  }
+  if (posting.reversalField && typeOf(posting.reversalField, "Reversal field") !== "boolean") {
+    throw fail("Reversal field: use a yes/no field.");
+  }
+  const taken = new Set(
+    [
+      source.documentCollectionField,
+      source.documentIdField,
+      source.amountField,
+      source.dateField,
+      posting.moveField,
+      posting.reversalField,
+    ].filter(Boolean),
+  );
+  for (const v of posting.values) {
+    const type = typeOf(v.field, "Field");
+    if (taken.has(v.field)) throw fail(`Field ${v.field} is set twice.`);
+    taken.add(v.field);
+    if (type === "formula" || type === "hasMany" || type === "belongsToMany") {
+      throw fail(`Field ${v.field}: cost posting cannot write it.`);
+    }
+    if (v.from !== "fixed" && !v.value.trim()) {
+      throw fail(`Field ${v.field}: choose where its value comes from.`);
+    }
+  }
 }
 
 /** The column of a cost field (a many-to-one gives its foreign key). */
-function costColumn(db: Database, source: CostSource, name: string): string {
+export function costColumn(db: Database, source: CostSource, name: string): string {
   const c = db.getCollection(source.collection);
   const options = c.getField(name)?.options as { type?: string; foreignKey?: string } | undefined;
   return options?.type === "belongsTo" && options.foreignKey ? options.foreignKey : name;

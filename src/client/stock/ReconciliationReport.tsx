@@ -247,7 +247,7 @@ export function ReconciliationReport({ api }: { api: InventoryApi }) {
               type="info"
               showIcon
               message={t(
-                "The cost check is not set up. An administrator sets where the cost entries are in Inventory settings, Consistency check.",
+                "The cost check is not set up. An administrator sets where the cost entries are in Inventory settings, Cost entries.",
               )}
             />
           )}
