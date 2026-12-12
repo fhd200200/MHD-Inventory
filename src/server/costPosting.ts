@@ -71,7 +71,9 @@ export async function postCost(
     const value = parse(move.value, VALUE_SCALE);
     const values: Record<string, unknown> = {
       [source.documentCollectionField]: document.sourceCollection,
-      [costColumn(db, source, source.documentIdField)]: document.sourceId,
+      // A link field is written by its name with the linked record's key, as a form does:
+      // its validation (such as required) checks the field, not the foreign key column.
+      [source.documentIdField]: document.sourceId,
       [source.amountField]: format(sign === "opposite" ? -value : value, VALUE_SCALE),
       [moveColumn]: move.id,
     };
@@ -84,7 +86,7 @@ export async function postCost(
           : v.from === "attribute"
             ? move.attributes?.[v.value]
             : record?.[v.value];
-      if (!empty(given)) values[costColumn(db, source, v.field)] = given;
+      if (!empty(given)) values[v.field] = given;
     }
     try {
       await repo.create({ values, transaction });

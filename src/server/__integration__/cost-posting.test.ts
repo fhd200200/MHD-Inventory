@@ -103,7 +103,11 @@ beforeAll(async () => {
     field("entry_date", "dateOnly"),
     field("amount", "decimal", { precision: 20, scale: 2 }),
     field("amount_base", "decimal", { interface: "formula", dataType: "decimal" }),
-    m2o("project", "projects"),
+    // Required, as on a real cost ledger: the rule checks the link field, not its key column.
+    {
+      ...m2o("project", "projects"),
+      validation: { type: "object", rules: [{ key: "r_required", name: "required", args: {} }] },
+    },
     field("description", "string"),
     field("is_reversal", "boolean"),
     field("stock_move_id", "string", { unique: true }),
