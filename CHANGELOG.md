@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.17] - 2026-12-12
+
 ### Added
 
 - **Cost posting**: posting a document can write its cost entries itself, one per stock move, in the same transaction, so the stock and its cost are written together or not at all; a cancel writes the reversing entries. Set it in Inventory settings, **Cost entries** (the former **Consistency check** tab): the field for the stock move (a move never gets a second entry), an optional reversal field, and the other fields of each entry from a line attribute, a document field or a fixed value. It replaces a cost workflow on the Inventory event; new errors `COST_ALREADY_POSTED` and `COST_POSTING_FAILED`.
