@@ -68,6 +68,7 @@ export const PAGE_KEYS = [
   "ledger",
   "reconciliation",
   "summary",
+  "ageing",
   "reorderLevels",
   "reorderSuggestions",
 ] as const;

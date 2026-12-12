@@ -39,6 +39,12 @@ export const DEFAULT_PAGES = [
     block: "StockMovementSummaryBlockModel",
   },
   {
+    key: "ageing",
+    title: "Stock ageing",
+    icon: "FieldTimeOutlined",
+    block: "StockAgeingBlockModel",
+  },
+  {
     key: "reorderLevels",
     title: "Reorder levels",
     icon: "AlertOutlined",

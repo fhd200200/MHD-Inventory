@@ -300,6 +300,48 @@ with a total row.
 In the UI, the **Stock movement summary** block shows it, with those filters; a row opens
 its moves in the stock ledger. **Create inventory pages** adds a page for it.
 
+## Stock ageing
+
+`stockAgeing` (permission `pm.mhd-inventory.view`, like the stock ledger): the age of
+the stock on hand on a day, in age ranges, in quantity and value (as ERPNext's Stock
+Ageing and Dynamics 365's Inventory aging), with each row's last issue, for the
+slow-moving stock (as SAP's MC46).
+
+| Input          | Meaning                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| `asOf`         | The day (`YYYY-MM-DD`, required): the stock at its end                                     |
+| `ranges`       | The upper ends of the ranges in days, rising, 1 to 6 of them (default `[30, 60, 90, 120]`) |
+| `groupBy`      | `itemWarehouse` (default) or `item`                                                        |
+| `item`         | Only this item                                                                             |
+| `warehouse`    | Only this warehouse                                                                        |
+| `notIssuedFor` | Only stock not issued for at least this many days (never issued: held that long)           |
+
+It returns `{ asOf, ranges, groupBy, notIssuedFor, transfersLeftOut, items, totals,
+total, truncated }`. Each item has `item`, `warehouse` (empty per item), their labels,
+`qty` and `value` on hand, `buckets` (one `{ qty, value }` per range and one for what is
+older than the last), `averageAge` (days, weighted by quantity, to one decimal),
+`oldestAge` (days), `lastIssue` (a date or null) and `daysSinceIssue`. `totals` has
+`qty`, `value` and `buckets` for all rows. Up to 2,000 rows are listed (`truncated`).
+
+- The stock on hand is taken from the latest moves into stock back (receipts, transfers
+  in, adjustments and counts up, returns from site), so the oldest goes out first and
+  each part is as old as the move it came in with. This is for the age only: the cost
+  stays the moving average, and each range's value is its share of the stock value (the
+  last range with stock takes the rounding).
+- A move cancelled on or before the day is left out with its reversal. Dimensions are
+  added together. Rows without stock on hand are left out.
+- With `groupBy: "item"` and no warehouse, transfers are left out (`transfersLeftOut`):
+  stock keeps the age it came into the company with. Per warehouse, a transfer is a
+  move into the receiving warehouse on its date.
+- `lastIssue` counts issues only: not transfers, count or adjustment shortages, nor
+  returns to the supplier (issues of a profile with `returnOf`).
+
+`stockAgeingExport`: the same input, plus `labels` and `rtl` as for `reconcileExport`.
+It answers an Excel file, `stock-ageing-<asOf>.xlsx`, with a total row.
+
+For the stock and its value on a day, use the movement summary: its closing stock for a
+period that ends on that day.
+
 ## Stock collections
 
 Two read-only collections show the stock. They are database views over the balances
@@ -322,7 +364,7 @@ Member role, does not show stock. The plugin's permissions (`pm.mhd-inventory.vi
 A role whose View on `mhd_stock_balances` includes the `value` field and has no data
 scope may also read stock
 through the plugin's actions (`balances`, `moves`, `ledgerFilters`, `reconcile`,
-`reconcileExport`, and `available`), as with `pm.mhd-inventory.view`. A View limited to
+`movementSummary`, `stockAgeing`, their exports, and `available`), as with `pm.mhd-inventory.view`. A View limited to
 other fields or to a data scope is not enough, since those actions show every balance
 with its value.
 
@@ -344,9 +386,9 @@ warehouses collections (`INVALID_INPUT` otherwise).
 ## Default pages
 
 In **Settings > MHD Inventory > Pages**, **Create inventory pages** makes an
-**Inventory** menu with six pages: **Stock balances**, a table of the
-`mhd_stock_balances` collection; **Stock ledger**, **Stock consistency check** and
-**Stock movement summary**, each with its block; and **Reorder levels** and **Below
+**Inventory** menu with seven pages: **Stock balances**, a table of the
+`mhd_stock_balances` collection; **Stock ledger**, **Stock consistency check**,
+**Stock movement summary** and **Stock ageing**, each with its block; and **Reorder levels** and **Below
 reorder level**, tables of the [reorder collections](#reorder-levels). It uses NocoBase's
 page builder (`flowSurfaces:createMenu` and `flowSurfaces:createPage`; for the tables
 `flowSurfaces:applyBlueprint` with `stockPagePlan`, then, on the read-only ones,

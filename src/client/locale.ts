@@ -491,6 +491,31 @@ export const AR: Record<string, string> = {
   "Current value": "القيمة الحالية",
   "From the stock ledger": "من دفتر حركات المخزون",
   "Stock movement summary": "ملخص حركة المخزون",
+  "Stock ageing": "أعمار المخزون",
+  "Average age (days)": "متوسط العمر (يوم)",
+  "Oldest (days)": "الأقدم (يوم)",
+  "Last issue": "آخر صرف",
+  "Days since last issue": "أيام منذ آخر صرف",
+  "Over {{days}}": "أكثر من {{days}}",
+  "Age (days)": "العمر (يوم)",
+  "Age ranges (days)": "فترات العمر (يوم)",
+  "Not issued for (days)": "لم يُصرف منذ (يوم)",
+  Never: "لم يُصرف",
+  "No stock on hand.": "لا يوجد رصيد.",
+  "The stock on hand at the end of this day, and its age on it.":
+    "الرصيد في نهاية هذا اليوم، وعمره فيه.",
+  "The upper end of each range, rising, such as 30, 60, 90, 120. Older stock goes in the last column.":
+    "نهاية كل فترة بترتيب تصاعدي، مثل 30, 60, 90, 120. والمخزون الأقدم يظهر في العمود الأخير.",
+  "Slow-moving stock: only what was not issued for this many days, or was never issued and held that long. Returns to the supplier and transfers are not issues.":
+    "المخزون الراكد: ما لم يُصرف منذ هذا العدد من الأيام، أو لم يُصرف قط وبقي في المخزن هذه المدة. ولا يُعد المرتجع إلى المورد ولا التحويل صرفًا.",
+  "Enter up to six rising whole numbers of days, such as 30, 60, 90, 120.":
+    "أدخل حتى ستة أعداد صحيحة متزايدة من الأيام، مثل 30, 60, 90, 120.",
+  "Transfers between warehouses are left out: stock keeps the age it came in with.":
+    "التحويلات بين المخازن مستبعدة: يحتفظ المخزون بعمره منذ دخوله.",
+  "Only stock not issued for {{days}} days or more, or never issued and held that long.":
+    "المخزون الذي لم يُصرف منذ {{days}} يومًا أو أكثر، أو لم يُصرف قط وبقي هذه المدة.",
+  "The stock on hand is taken from the latest receipts back, so each part is as old as the receipt it came with. Each range's value is its share of the stock value, at the moving average. Open a row to see its moves.":
+    "يُنسب الرصيد إلى أحدث الاستلامات فما قبلها، فيكون عمر كل جزء عمر الاستلام الذي دخل به. وقيمة كل فترة نصيبها من قيمة المخزون بالمتوسط المتحرك. افتح الصف لعرض حركاته.",
   Opening: "رصيد أول المدة",
   Closing: "رصيد آخر المدة",
   Period: "الفترة",

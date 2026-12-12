@@ -28,7 +28,10 @@ export const stockAgeingInput = z
     groupBy: z.enum(AGEING_GROUPINGS).default("itemWarehouse"),
     item: id,
     warehouse: id,
-    /** Slow-moving: only stock not issued for at least this many days (or never). */
+    /**
+     * Slow-moving: only stock not issued for at least this many days (never issued: held
+     * at least that long).
+     */
     notIssuedFor: z.number().int().min(1).max(36500).nullish(),
   })
   .strict();
@@ -247,13 +250,9 @@ export class StockAgeingReport {
       const aged = ageStock(e.moves, asOf, input.ranges);
       if (!aged) continue;
       const daysSinceIssue = e.lastIssue === null ? null : daysBetween(e.lastIssue, asOf);
-      if (
-        isSet(input.notIssuedFor) &&
-        daysSinceIssue !== null &&
-        daysSinceIssue < (input.notIssuedFor ?? 0)
-      ) {
-        continue;
-      }
+      // Slow-moving: not issued for that long; never issued, held at least that long.
+      const idle = daysSinceIssue ?? aged.oldestAge;
+      if (isSet(input.notIssuedFor) && idle < (input.notIssuedFor ?? 0)) continue;
       rows.push({ ...e, aged, daysSinceIssue });
     }
     const labels = await this.labels(rows.map((r) => ({ item: r.item, warehouse: r.warehouse })));

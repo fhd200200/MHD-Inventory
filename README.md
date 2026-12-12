@@ -28,7 +28,9 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    Stock balances collection), **Stock ledger**
    (every move, by item, warehouse, type and dates), **Stock consistency check** and
    **Stock movement summary** (opening, in, out and closing stock of a period, per item
-   and warehouse, with an Excel export), **Reorder levels** and **Below reorder level**.
+   and warehouse, with an Excel export), **Stock ageing** (the stock on hand in age
+   ranges, with each item's last issue, to find slow-moving stock), **Reorder levels**
+   and **Below reorder level**.
    On the same tab, **Make page** next to a document type makes its page: the list with
    Post and Cancel posting, the add and edit forms with the lines and **Available**, and
    the view with the document's stock moves.

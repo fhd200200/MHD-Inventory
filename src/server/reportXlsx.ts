@@ -301,10 +301,9 @@ export async function ageingWorkbook(report: StockAgeing, texts: Texts): Promise
     ...(report.truncated ? ["Only the first 2,000 rows are listed; the total covers all."] : []),
     ...(report.notIssuedFor !== null
       ? [
-          t("Only stock not issued for {{days}} days or more, or never.").replace(
-            "{{days}}",
-            String(report.notIssuedFor),
-          ),
+          t(
+            "Only stock not issued for {{days}} days or more, or never issued and held that long.",
+          ).replace("{{days}}", String(report.notIssuedFor)),
         ]
       : []),
     ...(report.transfersLeftOut

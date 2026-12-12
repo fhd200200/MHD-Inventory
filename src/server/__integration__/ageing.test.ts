@@ -269,12 +269,22 @@ describe("stock ageing", () => {
     expect(report.items[1]?.averageAge).toBe("45.3");
   });
 
-  it("lists the slow-moving stock: not issued for so many days, or never", async () => {
-    const { data } = await call(root, "stockAgeing", { ...DEC1, notIssuedFor: 30 });
-    expect((data as Ageing).items.map((r) => [r.itemLabel, r.warehouseLabel])).toEqual([
+  it("lists the slow-moving stock: not issued for so many days, or never and held that long", async () => {
+    const rows = async (days: number) =>
+      ((await call(root, "stockAgeing", { ...DEC1, notIssuedFor: days })).data as Ageing).items.map(
+        (r) => [r.itemLabel, r.warehouseLabel],
+      );
+    // Rebar in Main was issued 26 days ago; the rebar in Site came 21 days ago.
+    expect(await rows(20)).toEqual([
       ["Cement", "Main"],
+      ["Rebar 16", "Main"],
       ["Rebar 16", "Site"],
     ]);
+    expect(await rows(22)).toEqual([
+      ["Cement", "Main"],
+      ["Rebar 16", "Main"],
+    ]);
+    expect(await rows(30)).toEqual([["Cement", "Main"]]);
   });
 
   it("takes the moves as they stood on the day", async () => {
