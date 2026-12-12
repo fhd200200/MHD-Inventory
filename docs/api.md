@@ -14,7 +14,7 @@ Permission: the collection action **Post to stock** (`mhdInvPost`: post, preview
 
 The posting date is, in order: `postingDate`, the profile's posting date field, today.
 
-`preview` also returns `planKey`, a fingerprint of its moves. Pass it to `post` to post exactly what the user saw: if the stock changed in between and the moves would differ, the post is refused with `PLAN_CHANGED` (409) and nothing is written.
+`preview` also returns `planKey`, a fingerprint of its moves: quantities, costs, values, stock after, and what goes to the cost side with each move (its attributes, such as the project, and its variance). Pass it to `post` to post exactly what the user saw: if the document or the stock changed in between and the moves would differ, the post is refused with `PLAN_CHANGED` (409) and nothing is written.
 
 ## Configuration
 

@@ -224,16 +224,22 @@ function stockLines(lines: Array<{ stock: boolean; input: LineInput }>) {
   return { lines: stock, noStockLines: lines.length > 0 && stock.length === 0 };
 }
 
-/** A short fingerprint of a plan as the user sees it: date, moves, costs, values, stock after. */
+/**
+ * A short fingerprint of a plan as the user confirmed it: date, moves, costs, values, stock
+ * after, and what goes to the cost side with each move (its attributes, such as the
+ * project, and its variance, such as a landed cost's share of goods already issued).
+ */
 export function planKeyOf(moves: MoveResult[], postingDate: string): string {
   const parts = moves.map((m) => [
     m.lineId,
     m.item,
     m.warehouse,
-    m.dimensions,
+    sorted(m.dimensions),
+    sorted(m.attributes),
     m.qty,
     m.unitCost,
     m.value,
+    m.variance,
     m.qtyAfter,
     m.valueAfter,
   ]);
@@ -242,6 +248,10 @@ export function planKeyOf(moves: MoveResult[], postingDate: string): string {
     .digest("hex")
     .slice(0, 32);
 }
+
+/** An object's entries in key order, so the fingerprint does not depend on it. */
+const sorted = (o: Record<string, unknown> | null | undefined) =>
+  Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
 const profileInput = z
   .object({

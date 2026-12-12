@@ -33,7 +33,8 @@
     "test:integration": "vitest run -c vitest.integration.config.mts",
     "test:mysql": "DB_DIALECT=mysql DB_PORT=3306 vitest run -c vitest.integration.config.mts",
     "test:e2e": "playwright test",
-    "package": "node scripts/package.mjs"
+    "package": "node scripts/package.mjs",
+    "audit:bundled": "node scripts/audit-bundled.mjs"
   },
   "nocobase": {
     "supportedVersions": [

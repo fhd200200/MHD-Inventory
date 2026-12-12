@@ -700,6 +700,21 @@ describe("review fixes", () => {
     const fresh = await preview();
     expect(fresh.moves).toMatchObject([{ value: "-40.00" }]);
 
+    // The same moves charged to another project are not what the user confirmed.
+    const projectB = (
+      await app.db.getRepository("projects").create({ values: { name: "Tower B" } })
+    ).get("id") as number;
+    await app.db
+      .getRepository("issues")
+      .update({ filterByTk: issueId, values: { project_id: projectB } });
+    const otherProject = await call(keeper, "post", {
+      collection: "issues",
+      filterByTk: issueId,
+      planKey: fresh.planKey,
+    });
+    expect([otherProject.status, otherProject.error?.code]).toEqual([409, "PLAN_CHANGED"]);
+    await app.db.getRepository("issues").update({ filterByTk: issueId, values: { project_id: 1 } });
+
     // The same moves on another posting date are not what the user confirmed either.
     const issues = app.db.getRepository("issues");
     await issues.update({ filterByTk: issueId, values: { doc_date: "2026-12-12" } });
