@@ -730,7 +730,7 @@ test("an administrator turns on cost posting", async ({ page, request }) => {
   await page
     .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Fixed value" })
     .click();
-  await row.getByPlaceholder("Value").fill("posted by inventory");
+  await row.locator(".ant-select-auto-complete input").fill("posted by inventory");
   await docShot(page, "cost-posting-settings");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Saved.").first()).toBeVisible();
