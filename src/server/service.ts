@@ -6,91 +6,30 @@ import {
   type DocumentOperation,
   operationScope,
   requireDocumentAction,
-  requireLineStock,
   requireVisibleRecord,
   scopeOf,
 } from "./access";
-import {
-  ACTIONS,
-  checkDate,
-  dimKeyOf,
-  InventoryError,
-  keyString,
-  normalizeDimensions,
-  parse as parseAmount,
-  QTY_SCALE,
-  VALUE_ACTIONS,
-  type Action,
-  type LineInput,
-  type StockKey,
-} from "./engine";
-import { documentPagePlan } from "./documentPage";
-import { ItemsFetcher } from "./getItems";
-import { spreadCharges } from "./landedCost";
-import { Returns } from "./returns";
 import { StockAgeingReport } from "./ageing";
-import { RESOURCE } from "./schema";
-import { addStockFields, stockBalancesBlueprint } from "./stockViews";
-import {
-  checkReorderTargets,
-  lockReorderLevels,
-  reorderBlueprint,
-  reorderCrossings,
-  type ReorderEvent,
-  syncCollections,
-} from "./reorder";
-import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
-import { ageingWorkbook, consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
-import { MovementSummarizer } from "./movements";
+import { Availability } from "./availability";
+import { checkDate, InventoryError, type Action, type LineInput } from "./engine";
 import { eventOf, type EventSink } from "./events";
-import type { Ledger, MoveResult, PostingResult } from "./ledger";
+import { ItemsFetcher } from "./getItems";
 import { OWN_WRITE } from "./guards";
-import {
-  documentFromValues,
-  inLineUnit,
-  loadDocument,
-  profileConfig,
-  validateProfile,
-  type Profile,
-} from "./profiles";
-import {
-  reconcileInput,
-  Reconciler,
-  reconciliationSettings,
-  validateCostSource,
-  type ReconciliationSettings,
-} from "./reconcile";
-
-/** The pages "Create inventory pages" makes: a menu group and the stock pages in it. */
-export const PAGE_KEYS = [
-  "group",
-  "balances",
-  "ledger",
-  "reconciliation",
-  "summary",
-  "ageing",
-  "reorderLevels",
-  "reorderSuggestions",
-] as const;
-/** How long a run of "Create inventory pages" holds the pages after each of its calls. */
-export const PAGES_RUN_MS = 2 * 60 * 1000;
-/**
- * A page "Create inventory pages" makes: one of {@link PAGE_KEYS}, or the page of a
- * document collection with a profile, as `doc:<collection>`.
- */
-export type PageKey = (typeof PAGE_KEYS)[number] | `doc:${string}`;
-const PAGE_KEY = new RegExp(`^(${PAGE_KEYS.join("|")}|doc:[A-Za-z_][A-Za-z0-9_]{0,62})$`);
-const isPageKey = (key: string): key is PageKey => PAGE_KEY.test(key);
-/** The pages recorded: the fixed ones, and each document page saved so far. */
-const pageKeys = (saved: Row): PageKey[] => [
-  ...PAGE_KEYS,
-  ...(Object.keys(saved)
-    .filter((k) => k.startsWith("doc:") && isPageKey(k))
-    .sort() as PageKey[]),
-];
-
-type Row = Record<string, unknown>;
-const plain = (row: { toJSON: () => unknown }) => row.toJSON() as Row;
+import { parse, plain, today, type Row } from "./input";
+import { InventoryPages } from "./inventoryPages";
+import { spreadCharges } from "./landedCost";
+import type { Ledger, MoveResult, PostingResult } from "./ledger";
+import { MovementSummarizer } from "./movements";
+import { ProfileStore } from "./profileStore";
+import { allProfiles, loadDocument, profileOf, toProfile, type Profile } from "./profiles";
+import { reconcileInput, Reconciler } from "./reconcile";
+import { lockReorderLevels, reorderCrossings, type ReorderEvent } from "./reorder";
+import { ageingWorkbook, consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
+import { Returns } from "./returns";
+import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
+import { RESOURCE } from "./schema";
+import { SettingsStore } from "./settings";
+import { StockQueries } from "./stockQueries";
 
 const docInput = z
   .object({
@@ -103,19 +42,6 @@ const docInput = z
     planKey: z.string().max(128).nullish(),
   })
   .strict();
-
-const availableInput = z
-  .object({
-    collection: z.string().min(1),
-    /** A saved document: its saved lines. */
-    filterByTk: z.union([z.string().min(1), z.number()]).optional(),
-    /** A form's values, with the lines field. */
-    values: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict()
-  .refine((v) => (v.filterByTk === undefined) !== (v.values === undefined), {
-    message: "Give either filterByTk or values.",
-  });
 
 const getItemsInput = z
   .object({
@@ -137,9 +63,9 @@ const sourceDocumentsInput = z
   })
   .strict();
 
+/** The most documents `allowedDocuments` checks at once: a page of a table. */
+export const ALLOWED_KEYS_LIMIT = 200;
 /** The most documents one run of "Rewrite after-posting values" goes through. */
-export /** The most documents `allowedDocuments` checks at once: a page of a table. */
-const ALLOWED_KEYS_LIMIT = 200;
 const REWRITE_LIMIT = 500;
 
 const rewriteInput = z
@@ -165,54 +91,6 @@ export interface RewriteChange {
   field: string;
   old: unknown;
   new: string;
-}
-
-/** The balance a line takes stock from, or null when it is not filled in enough. */
-function stockKeyOf(line: LineInput): StockKey | null {
-  const present = (v: unknown) =>
-    (typeof v === "string" || typeof v === "number") && String(v).trim() !== "";
-  if (!present(line.item) || !present(line.warehouse)) return null;
-  try {
-    return {
-      item: String(line.item),
-      warehouse: String(line.warehouse),
-      dimKey: dimKeyOf(normalizeDimensions(line.dimensions)),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * What a line takes out of its balance and puts into it, in base units, and the
- * balance a transfer puts its quantity into. Unfinished quantities count as nothing.
- */
-function flowOf(
-  action: Action,
-  line: LineInput,
-): { out: bigint; in: bigint; into: StockKey | null; counted?: bigint } {
-  // Landed costs and revaluations change the value, not the quantity.
-  if (VALUE_ACTIONS.has(action)) return { out: 0n, in: 0n, into: null };
-  let qty: bigint;
-  try {
-    qty = parseAmount(line.qty, QTY_SCALE);
-  } catch {
-    return { out: 0n, in: 0n, into: null };
-  }
-  // A count sets the stock to what was found: its move depends on the stock itself.
-  if (action === "count") return { out: 0n, in: 0n, into: null, counted: qty };
-  const plus = qty > 0n ? qty : 0n;
-  const minus = qty < 0n ? -qty : 0n;
-  if (action === "receive") return { out: 0n, in: plus, into: null };
-  if (action === "issue") return { out: plus, in: 0n, into: null };
-  if (action === "adjust") return { out: minus, in: plus, into: null };
-  const from = stockKeyOf(line);
-  const to = line.toWarehouse;
-  const into =
-    from && plus > 0n && (typeof to === "string" || typeof to === "number") && String(to) !== ""
-      ? { ...from, warehouse: String(to) }
-      : null;
-  return { out: plus, in: 0n, into };
 }
 
 /**
@@ -253,62 +131,6 @@ export function planKeyOf(moves: MoveResult[], postingDate: string): string {
 const sorted = (o: Record<string, unknown> | null | undefined) =>
   Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
-const profileInput = z
-  .object({
-    collectionName: z.string().min(1),
-    title: z.string().min(1).max(200),
-    transactionType: z.string().min(1),
-    config: profileConfig,
-    enabled: z.boolean().default(true),
-  })
-  .strict();
-
-const typeInput = z
-  .object({
-    code: z.string().regex(/^[A-Z0-9][A-Z0-9_-]{0,29}$/, "Use capitals, digits, - or _"),
-    title: z.string().min(1).max(200),
-    action: z.enum(ACTIONS),
-    affectsCost: z.boolean().default(true),
-    opening: z.boolean().default(false),
-    enabled: z.boolean().default(true),
-  })
-  .strict()
-  .refine((t) => !t.opening || t.action === "receive", {
-    message: "Only a receive type can be an opening balance.",
-    path: ["opening"],
-  });
-
-const settingsInput = z
-  .object({
-    lockedThrough: z.string().nullish(),
-    itemsCollection: z.string().nullish(),
-    warehousesCollection: z.string().nullish(),
-    /** Clear the item or warehouse collection although stock has moves. */
-    confirmClear: z.boolean().optional(),
-  })
-  .strict();
-
-const ruleInput = z
-  .object({ warehouse: z.union([z.string().min(1), z.number()]), allowNegative: z.boolean() })
-  .strict();
-
-export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
-  const result = schema.safeParse(value);
-  if (!result.success) {
-    const issue = result.error.issues[0];
-    const path = issue?.path.join(".") || "input";
-    throw new InventoryError("INVALID_INPUT", `${path}: ${issue?.message ?? "invalid"}`);
-  }
-  return result.data;
-}
-
-/** "YYYY-MM-DD" of today in the server's time zone. */
-const today = () => {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
-
 /** A Post or Cancel inside a transaction that is already open (a workflow's). */
 export interface RunOptions {
   transaction?: Transaction;
@@ -316,7 +138,10 @@ export interface RunOptions {
   stack?: Array<string | number>;
 }
 
-/** Posting documents through their profiles, and the plugin's settings. */
+/**
+ * Posting documents through their profiles, and the actions of the document pages. The
+ * settings, profiles, pages and stock queries have their own classes, reached from here.
+ */
 export class InventoryService {
   /** Called after a profile is saved or deleted (the lock guards reload). */
   onProfilesChanged: () => void = () => undefined;
@@ -336,25 +161,22 @@ export class InventoryService {
   } | null = null;
 
   private readonly returns: Returns;
+  readonly settings: SettingsStore;
+  readonly profiles: ProfileStore;
+  readonly pages: InventoryPages;
+  readonly queries: StockQueries;
+  readonly availability: Availability;
 
   constructor(
     private readonly db: Database,
     private readonly ledger: Ledger,
   ) {
-    this.returns = new Returns(db, (transaction) => this.allProfiles(transaction));
-  }
-
-  /** Every profile, with its transaction type's action. */
-  private async allProfiles(transaction?: Transaction) {
-    const [rows, types] = await Promise.all([
-      this.db.getModel("mhdInvDocumentProfiles").findAll({ transaction }),
-      this.db.getModel("mhdInvTransactionTypes").findAll({ transaction }),
-    ]);
-    const actions = new Map(types.map((t: Model) => [String(t.get("code")), t.get("action")]));
-    return rows.map((row: Model) => {
-      const profile = toProfile(plain(row));
-      return { ...profile, action: (actions.get(profile.transactionType) ?? "issue") as Action };
-    });
+    this.returns = new Returns(db, (transaction) => allProfiles(db, transaction));
+    this.settings = new SettingsStore(db);
+    this.profiles = new ProfileStore(db, this.returns, () => this.onProfilesChanged());
+    this.pages = new InventoryPages(db, this.settings);
+    this.queries = new StockQueries(db, this.settings);
+    this.availability = new Availability(db);
   }
 
   // ---- Documents -------------------------------------------------------------
@@ -363,7 +185,7 @@ export class InventoryService {
   post(actor: Actor, values: unknown, options: RunOptions = {}): Promise<PostingResult> {
     const input = parse(docInput, values);
     return this.within(options, async (transaction) => {
-      const { profile, action } = await this.profile(input.collection, transaction);
+      const { profile, action } = await profileOf(this.db, input.collection, transaction);
       await requireVisibleRecord(
         actor,
         this.db,
@@ -439,7 +261,7 @@ export class InventoryService {
   cancel(actor: Actor, values: unknown, options: RunOptions = {}): Promise<PostingResult> {
     const input = parse(docInput, values);
     return this.within(options, async (transaction) => {
-      const { profile } = await this.profile(input.collection, transaction, { any: true });
+      const { profile } = await profileOf(this.db, input.collection, transaction, { any: true });
       await requireVisibleRecord(
         actor,
         this.db,
@@ -540,7 +362,7 @@ export class InventoryService {
     const input = parse(docInput, values);
     const transaction = await this.db.sequelize.transaction();
     try {
-      const { profile, action } = await this.profile(input.collection, transaction);
+      const { profile, action } = await profileOf(this.db, input.collection, transaction);
       await requireVisibleRecord(
         actor,
         this.db,
@@ -569,7 +391,7 @@ export class InventoryService {
         postingDate,
         ...stockLines(doc.lines),
       });
-      const labels = await this.labels(result.moves as unknown as Row[]);
+      const labels = await this.queries.labels(result.moves as unknown as Row[]);
       return {
         ...result,
         planKey: planKeyOf(result.moves, postingDate),
@@ -598,7 +420,7 @@ export class InventoryService {
     const from = input.from ? checkDate(input.from, "From") : null;
     const to = input.to ? checkDate(input.to, "To") : null;
     const work = async (transaction: Transaction) => {
-      const { profile } = await this.profile(input.collection, transaction, { any: true });
+      const { profile } = await profileOf(this.db, input.collection, transaction, { any: true });
       const target = profile.config.writeBack;
       if (!target || !(target.unitCost || target.value || target.documentValue)) {
         throw new InventoryError(
@@ -782,33 +604,6 @@ export class InventoryService {
     return this.db.sequelize.transaction({ transaction: options.transaction }, work);
   }
 
-  private async profile(
-    collection: string,
-    transaction: Transaction,
-    options: { any?: boolean } = {},
-  ) {
-    // A shared lock: posts run side by side, while a profile edit (which takes the
-    // exclusive lock) waits for them and sees their postings.
-    const row = await this.db.getModel("mhdInvDocumentProfiles").findOne({
-      where: { collectionName: collection },
-      transaction,
-      lock: transaction.LOCK.SHARE,
-    });
-    if (!row || (!options.any && !row.get("enabled"))) {
-      throw new InventoryError(
-        "NO_PROFILE",
-        `${collection} has no enabled inventory profile.`,
-        404,
-      );
-    }
-    const profile = toProfile(plain(row));
-    const type = await this.db
-      .getRepository("mhdInvTransactionTypes")
-      .findOne({ filter: { code: profile.transactionType }, transaction });
-    const action = (type?.get("action") ?? "issue") as Action;
-    return { profile, action };
-  }
-
   private async checkCondition(profile: Profile, key: string, transaction: Transaction) {
     const condition = profile.config.condition;
     if (!condition || Object.keys(condition).length === 0) return;
@@ -979,7 +774,7 @@ export class InventoryService {
 
   /** A profile's "Get items from" source, by its position. */
   private async itemsSource(collection: string, index: number, transaction: Transaction) {
-    const { profile, action } = await this.profile(collection, transaction, { any: true });
+    const { profile, action } = await profileOf(this.db, collection, transaction, { any: true });
     const source = profile.config.getItemsFrom[index];
     if (!source) throw new InventoryError("INVALID_INPUT", "No such source of items.");
     return { profile, source, action };
@@ -1034,385 +829,13 @@ export class InventoryService {
     }
   }
 
-  /**
-   * The stock each line of a draft can take, for the "Available" column: the balance of
-   * its item in its warehouse (and dimensions) left for it by the lines before it, and
-   * whether it takes more than that (lines are applied in order, as a Post does). Reads
-   * a saved document (`filterByTk`) or a form's values, saved or not. A posted or
-   * cancelled document has nothing to check.
-   */
-  async available(actor: Actor, values: unknown) {
-    const input = parse(availableInput, values);
-    const transaction = await this.db.sequelize.transaction();
-    try {
-      const { profile, action } = await this.profile(input.collection, transaction, {
-        any: true,
-      });
-      // Who may read stock, or post this collection's documents, sees what lines can take.
-      await requireLineStock(
-        actor,
-        this.db,
-        profile.collectionName,
-        input.filterByTk,
-        RESOURCE,
-        transaction,
-      );
-      let doc: ReturnType<typeof documentFromValues>;
-      if (input.filterByTk !== undefined) {
-        await requireVisibleRecord(
-          actor,
-          this.db,
-          profile.collectionName,
-          input.filterByTk,
-          transaction,
-        );
-        doc = await loadDocument(this.db, profile, input.filterByTk, transaction, {
-          lock: false,
-        });
-      } else {
-        doc = documentFromValues(this.db, profile, input.values ?? {});
-      }
-      const { draft } = profile.config.statuses;
-      const open = doc.status === undefined || doc.status === null || doc.status === "";
-      if (!open && String(doc.status) !== draft) return { open: false, lines: [] };
-
-      const lines = doc.lines.map(({ factor, stock, input: line }, index) => ({
-        index,
-        lineId: line.lineId || null,
-        factor,
-        // A line the line condition leaves out moves no stock: nothing to check.
-        key: stock ? stockKeyOf(line) : null,
-        ...(stock ? flowOf(action, line) : { out: 0n, in: 0n, into: null }),
-      }));
-      // Every balance the lines touch: where they take from, and where transfers put.
-      const keys = lines.flatMap((l) => [l.key, l.into].filter((k): k is StockKey => !!k));
-      const running = new Map<string, bigint>();
-      if (keys.length) {
-        const rows = await this.db.getModel("mhdInvBalances").findAll({
-          attributes: ["item", "warehouse", "dimKey", "qty"],
-          where: {
-            item: [...new Set(keys.map((k) => k.item))],
-            warehouse: [...new Set(keys.map((k) => k.warehouse))],
-          },
-          transaction,
-        });
-        for (const row of rows) {
-          const b = plain(row);
-          running.set(
-            keyString({
-              item: String(b.item),
-              warehouse: String(b.warehouse),
-              dimKey: String(b.dimKey ?? ""),
-            }),
-            parseAmount(String(b.qty), QTY_SCALE),
-          );
-        }
-      }
-      const rules = await loadRules(this.db, transaction);
-      const add = (key: StockKey, qty: bigint) =>
-        running.set(keyString(key), (running.get(keyString(key)) ?? 0n) + qty);
-      // In order, as a Post applies them: a line can take what earlier lines left or
-      // brought (a transfer into the warehouse it takes from).
-      return {
-        open: true,
-        lines: lines.map((l) => {
-          if (!l.key) return { index: l.index, lineId: l.lineId, available: null, short: false };
-          const negative = rules.warehouse(l.key.warehouse).allowNegative;
-          const before = running.get(keyString(l.key)) ?? 0n;
-          if (l.counted !== undefined) {
-            // A count: the stock on the books, and how far what was found is from it.
-            running.set(keyString(l.key), l.counted);
-            return {
-              index: l.index,
-              lineId: l.lineId,
-              available: inLineUnit(before, l.factor),
-              difference: inLineUnit(l.counted - before, l.factor),
-              short: false,
-            };
-          }
-          // Without negative stock, below zero only follows a line that is short already.
-          const available = before < 0n && !negative ? 0n : before;
-          add(l.key, l.in - l.out);
-          if (l.into) add(l.into, l.out);
-          return {
-            index: l.index,
-            lineId: l.lineId,
-            /** In the line's unit, like its quantity. */
-            available: inLineUnit(available, l.factor),
-            needed: inLineUnit(l.out, l.factor),
-            short: l.out > available && !negative,
-          };
-        }),
-      };
-    } finally {
-      await transaction.rollback();
-    }
-  }
-
-  /** Stock balances with item and warehouse labels, newest change first. */
-  async balances(values: unknown) {
-    const input = parse(
-      z
-        .object({
-          item: z.union([z.string(), z.number()]).nullish(),
-          warehouse: z.union([z.string(), z.number()]).nullish(),
-          nonZero: z.boolean().default(true),
-          page: z.number().int().min(1).default(1),
-          pageSize: z.number().int().min(1).max(200).default(50),
-        })
-        .strict(),
-      values,
-    );
-    const filter: Row = {};
-    if (input.item !== null && input.item !== undefined) filter.item = String(input.item);
-    if (input.warehouse !== null && input.warehouse !== undefined) {
-      filter.warehouse = String(input.warehouse);
-    }
-    if (input.nonZero) filter.qty = { $ne: 0 };
-    const repo = this.db.getRepository("mhdInvBalances");
-    const [rows, count] = await repo.findAndCount({
-      filter: filter as Filter,
-      sort: ["item", "warehouse", "dimKey"],
-      offset: (input.page - 1) * input.pageSize,
-      limit: input.pageSize,
-    });
-    const list = rows.map(plain);
-    const labels = await this.labels(list);
-    return {
-      items: list.map((r) => ({
-        ...r,
-        itemLabel: labels.items.get(String(r.item)) ?? String(r.item),
-        warehouseLabel: labels.warehouses.get(String(r.warehouse)) ?? String(r.warehouse),
-      })),
-      total: count,
-    };
-  }
-
-  /**
-   * The stock ledger: moves, newest first. Those of one document (`sourceCollection` and
-   * `sourceId`), or of all documents narrowed by item, warehouse, transaction type,
-   * document collection and posting dates.
-   */
-  async moves(values: unknown) {
-    const id = z.union([z.string(), z.number()]).nullish();
-    const input = parse(
-      z
-        .object({
-          sourceCollection: z.string().nullish(),
-          sourceId: id,
-          item: id,
-          warehouse: id,
-          transactionType: z.string().nullish(),
-          fromDate: z.string().nullish(),
-          toDate: z.string().nullish(),
-          page: z.number().int().min(1).default(1),
-          pageSize: z.number().int().min(1).max(200).default(50),
-        })
-        .strict(),
-      values,
-    );
-    const given = (v: unknown): v is string | number => v !== null && v !== undefined && v !== "";
-    if (given(input.sourceId) && !input.sourceCollection) {
-      throw new InventoryError("INVALID_INPUT", "A document needs its collection.");
-    }
-    const where: Row = {};
-    if (input.sourceCollection) where.sourceCollection = input.sourceCollection;
-    if (given(input.sourceId)) where.sourceId = String(input.sourceId);
-    if (given(input.item)) where.item = String(input.item);
-    if (given(input.warehouse)) where.warehouse = String(input.warehouse);
-    if (input.transactionType) where.transactionType = input.transactionType;
-    if (input.fromDate || input.toDate) {
-      where.postingDate = {
-        ...(input.fromDate ? { [Op.gte]: checkDate(input.fromDate, "From") } : {}),
-        ...(input.toDate ? { [Op.lte]: checkDate(input.toDate, "To") } : {}),
-      };
-    }
-    const { rows, count } = await this.db.getModel("mhdInvMoves").findAndCountAll({
-      where,
-      order: [["id", "DESC"]],
-      offset: (input.page - 1) * input.pageSize,
-      limit: input.pageSize,
-    });
-    const list = rows.map(plain);
-    const labels = await this.labels(list);
-    const documents = await this.documentLabels(list);
-    return {
-      items: list.map((r) => ({
-        ...r,
-        itemLabel: labels.items.get(String(r.item)) ?? String(r.item),
-        warehouseLabel: labels.warehouses.get(String(r.warehouse)) ?? String(r.warehouse),
-        documentLabel:
-          documents.get(`${String(r.sourceCollection)}:${String(r.sourceId)}`) ??
-          String(r.sourceId),
-      })),
-      total: count,
-    };
-  }
-
-  /**
-   * What the stock ledger can be narrowed by: the items and warehouses that have stock
-   * (or had), and the transaction types, with their names.
-   */
-  async ledgerFilters() {
-    const model = this.db.getModel("mhdInvBalances");
-    const distinct = async (column: "item" | "warehouse") =>
-      (
-        (await model.findAll({
-          attributes: [column],
-          group: [column],
-          raw: true,
-        })) as unknown as Row[]
-      ).map((r) => String(r[column]));
-    const items = await distinct("item");
-    const warehouses = await distinct("warehouse");
-    const labels = await this.labels([
-      ...items.map((item) => ({ item, warehouse: "" })),
-      ...warehouses.map((warehouse) => ({ item: "", warehouse })),
-    ]);
-    const options = (keys: string[], names: Map<string, string>) =>
-      keys
-        .map((value) => ({ value, label: names.get(value) ?? value }))
-        .sort((a, b) => a.label.localeCompare(b.label));
-    const types = await this.db
-      .getRepository("mhdInvTransactionTypes")
-      .find({ fields: ["code", "title"], sort: ["code"] });
-    return {
-      items: options(items, labels.items),
-      warehouses: options(warehouses, labels.warehouses),
-      types: types.map((t: Model) => ({
-        value: String(t.get("code")),
-        label: `${String(t.get("code"))} · ${String(t.get("title"))}`,
-      })),
-    };
-  }
-
-  /** The title of each move's document (its collection's title field), by "collection:id". */
-  private async documentLabels(rows: Row[]) {
-    const map = new Map<string, string>();
-    const byCollection = new Map<string, Set<string>>();
-    for (const r of rows) {
-      const name = String(r.sourceCollection);
-      byCollection.set(name, (byCollection.get(name) ?? new Set()).add(String(r.sourceId)));
-    }
-    for (const [name, ids] of byCollection) {
-      if (!this.db.hasCollection(name)) continue;
-      const c = this.db.getCollection(name);
-      const pk = c.model.primaryKeyAttribute;
-      const titleField = c.options.titleField;
-      if (typeof titleField !== "string" || !c.model.rawAttributes[titleField]) continue;
-      const found = await c.model.findAll({
-        where: { [pk]: [...ids] },
-        attributes: [pk, titleField],
-      });
-      for (const f of found) {
-        const title = f.get(titleField);
-        if (title !== null && title !== undefined && title !== "") {
-          map.set(`${name}:${String(f.get(pk))}`, String(title));
-        }
-      }
-    }
-    return map;
-  }
-
-  /**
-   * Adds the names of the item and warehouse an error is about (`itemLabel`,
-   * `warehouseLabel`), so the message shows them rather than their keys.
-   */
-  async labelError(error: InventoryError) {
-    const d = error.details;
-    if (d.item === undefined && d.warehouse === undefined) return;
-    try {
-      const row = { item: String(d.item ?? ""), warehouse: String(d.warehouse ?? "") };
-      const labels = await this.labels([row]);
-      if (d.item !== undefined) d.itemLabel = labels.items.get(row.item) ?? row.item;
-      if (d.warehouse !== undefined) {
-        d.warehouseLabel = labels.warehouses.get(row.warehouse) ?? row.warehouse;
-      }
-    } catch {
-      // The keys are enough when the names cannot be read.
-    }
-  }
-
-  /** Titles of the items and warehouses in these rows, from the collections in the settings. */
-  async labels(rows: Row[]) {
-    const settings = (await this.getSettings()) as Row;
-    const lookup = async (collection: unknown, all: string[]) => {
-      const map = new Map<string, string>();
-      const keys = all.filter((k) => k !== "");
-      if (typeof collection !== "string" || !this.db.hasCollection(collection) || !keys.length) {
-        return map;
-      }
-      const c = this.db.getCollection(collection);
-      const pk = c.model.primaryKeyAttribute;
-      const titleField = [c.options.titleField, "name", "title", "code"].find(
-        (f): f is string => typeof f === "string" && !!c.model.rawAttributes[f],
-      );
-      if (!titleField) return map;
-      const found = await c.model.findAll({
-        where: { [pk]: [...new Set(keys)] },
-        attributes: [pk, titleField],
-      });
-      for (const r of found) map.set(String(r.get(pk)), String(r.get(titleField) ?? ""));
-      return map;
-    };
-    return {
-      items: await lookup(
-        settings.itemsCollection,
-        rows.map((r) => String(r.item)),
-      ),
-      warehouses: await lookup(
-        settings.warehousesCollection,
-        rows.map((r) => String(r.warehouse)),
-      ),
-    };
-  }
-
-  /** Collections and fields, for the profile editor. */
-  async metadata() {
-    const names: string[] = (
-      await this.db.getRepository("collections").find({ fields: ["name"] })
-    ).map((r: Model) => String(r.get("name")));
-    const titleOf = (options: Row) =>
-      String(
-        (options.uiSchema as { title?: string } | undefined)?.title ??
-          options.title ??
-          options.name,
-      );
-    const fieldTypes = await this.db
-      .getRepository("mhdInvTransactionTypes")
-      .find({ sort: ["code"] });
-    return {
-      collections: names
-        .filter((n) => this.db.hasCollection(n) && !n.startsWith("mhdInv"))
-        .sort()
-        .map((name) => {
-          const c = this.db.getCollection(name);
-          return {
-            name,
-            title: titleOf(c.options as Row),
-            fields: [...c.fields.values()].map((f) => {
-              const o = f.options as Row;
-              return {
-                name: String(o.name),
-                title: titleOf(o),
-                type: String(o.type),
-                interface: o.interface ? String(o.interface) : null,
-                target: o.target ? String(o.target) : null,
-              };
-            }),
-          };
-        }),
-      transactionTypes: fieldTypes.map(plain),
-    };
-  }
-
   // ---- Reconciliation --------------------------------------------------------
 
   /** The reconciliation report up to a date: stock against itself, and against cost. */
   async reconcile(actor: Actor, values: unknown) {
     const input = parse(reconcileInput, values);
-    const reconciler = new Reconciler(this.db, (rows) => this.labels(rows));
-    return reconciler.run(actor, input, await this.getReconciliation(), today());
+    const reconciler = new Reconciler(this.db, (rows) => this.queries.labels(rows));
+    return reconciler.run(actor, input, await this.settings.getReconciliation(), today());
   }
 
   /**
@@ -1433,7 +856,7 @@ export class InventoryService {
 
   /** Opening, In, Out and closing stock of a period (see movements.ts). */
   async movementSummary(values: unknown) {
-    return new MovementSummarizer(this.db, (rows) => this.labels(rows)).run(values);
+    return new MovementSummarizer(this.db, (rows) => this.queries.labels(rows)).run(values);
   }
 
   /** The same summary as an Excel workbook, named for its period. */
@@ -1453,10 +876,12 @@ export class InventoryService {
   async stockAgeing(values: unknown) {
     return new StockAgeingReport(
       this.db,
-      (rows) => this.labels(rows),
+      (rows) => this.queries.labels(rows),
       async () =>
         new Set(
-          (await this.allProfiles()).filter((p) => p.config.returnOf).map((p) => p.collectionName),
+          (await allProfiles(this.db))
+            .filter((p) => p.config.returnOf)
+            .map((p) => p.collectionName),
         ),
     ).run(values);
   }
@@ -1471,460 +896,4 @@ export class InventoryService {
       content: await ageingWorkbook(report, texts),
     };
   }
-
-  async getReconciliation(): Promise<ReconciliationSettings> {
-    const row = await this.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
-    const parsed = reconciliationSettings.safeParse(row?.get("reconciliation") ?? {});
-    return parsed.success ? parsed.data : { cost: null };
-  }
-
-  async saveReconciliation(values: unknown) {
-    const input = parse(reconciliationSettings, values);
-    if (input.cost) {
-      validateCostSource(this.db, input.cost);
-      const known = new Set((await this.listTypes()).map((t: Row) => String(t.code)));
-      for (const code of Object.keys(input.cost.types)) {
-        if (!known.has(code)) {
-          throw new InventoryError("UNKNOWN_TRANSACTION_TYPE", `Unknown transaction type: ${code}`);
-        }
-      }
-    }
-    const value = { cost: input.cost ?? null };
-    const repo = this.db.getRepository("mhdInvSettings");
-    if (await repo.findOne({ filterByTk: 1 })) {
-      await repo.update({ filterByTk: 1, values: { reconciliation: value } });
-    } else {
-      await repo.create({ values: { id: 1, reconciliation: value } });
-    }
-    return this.getReconciliation();
-  }
-
-  // ---- Configuration ---------------------------------------------------------
-
-  async listProfiles() {
-    const rows = await this.db.getRepository("mhdInvDocumentProfiles").find({ sort: ["id"] });
-    return rows.map(plain);
-  }
-
-  async saveProfile(values: unknown) {
-    const input = parse(profileInput, values);
-    const type = await this.db
-      .getRepository("mhdInvTransactionTypes")
-      .findOne({ filter: { code: input.transactionType } });
-    if (!type) {
-      throw new InventoryError(
-        "UNKNOWN_TRANSACTION_TYPE",
-        `Unknown transaction type: ${input.transactionType}`,
-      );
-    }
-    validateProfile(this.db, input, type.get("action") as Action);
-    await this.returns.validate(input, type.get("action") as Action);
-    const repo = this.db.getRepository("mhdInvDocumentProfiles");
-    const row = await this.db.sequelize.transaction(async (transaction) => {
-      // Waits for posts in progress on this collection, so their postings are counted.
-      const existing = await this.db.getModel("mhdInvDocumentProfiles").findOne({
-        where: { collectionName: input.collectionName },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      if (existing) await this.keepLockSemantics(existing, input.config, transaction);
-      return existing
-        ? (
-            await repo.update({
-              filterByTk: existing.get("id") as never,
-              values: input,
-              transaction,
-            })
-          )[0]
-        : await repo.create({ values: input, transaction });
-    });
-    this.onProfilesChanged();
-    return plain(row as never);
-  }
-
-  /**
-   * Once a collection has postings, the fields that mark its documents as posted stay
-   * as they are: the guards read them to keep those documents read-only.
-   */
-  private async keepLockSemantics(
-    existing: Model,
-    config: z.infer<typeof profileConfig>,
-    transaction: Transaction,
-  ) {
-    const before = profileConfig.parse(existing.get("config"));
-    const same =
-      before.statusField === config.statusField &&
-      before.linesField === config.linesField &&
-      before.statuses.posted === config.statuses.posted &&
-      before.statuses.cancelled === config.statuses.cancelled;
-    if (same) return;
-    const postings = await this.db
-      .getRepository("mhdInvPostings")
-      .count({ filter: { sourceCollection: String(existing.get("collectionName")) }, transaction });
-    if (postings > 0) {
-      throw new InventoryError(
-        "PROFILE_IN_USE",
-        "Documents of this collection are posted: the lines field, status field and posted and cancelled values cannot change.",
-        409,
-        { postings, change: true },
-      );
-    }
-  }
-
-  async deleteProfile(values: unknown) {
-    const { collectionName } = parse(
-      z.object({ collectionName: z.string().min(1) }).strict(),
-      values,
-    );
-    await this.db.sequelize.transaction(async (transaction) => {
-      // Waits for posts in progress on this collection, so their postings are counted.
-      const existing = await this.db.getModel("mhdInvDocumentProfiles").findOne({
-        where: { collectionName },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      if (!existing)
-        throw new InventoryError("NO_PROFILE", `${collectionName} has no profile.`, 404);
-      // Posted documents of the collection stay read-only only while its profile exists.
-      const postings = await this.db
-        .getRepository("mhdInvPostings")
-        .count({ filter: { sourceCollection: collectionName }, transaction });
-      if (postings > 0) {
-        throw new InventoryError(
-          "PROFILE_IN_USE",
-          `${collectionName} has postings; disable its profile instead of deleting it.`,
-          409,
-          { postings },
-        );
-      }
-      await existing.destroy({ transaction });
-    });
-    this.onProfilesChanged();
-    return { deleted: collectionName };
-  }
-
-  async listTypes() {
-    const rows = await this.db.getRepository("mhdInvTransactionTypes").find({ sort: ["code"] });
-    return rows.map(plain);
-  }
-
-  async saveType(values: unknown) {
-    const input = parse(typeInput, values);
-    const repo = this.db.getRepository("mhdInvTransactionTypes");
-    const existing = await repo.findOne({ filter: { code: input.code } });
-    if (!existing) return plain(await repo.create({ values: { ...input, builtIn: false } }));
-    if (existing.get("action") !== input.action) {
-      const used = await this.db
-        .getRepository("mhdInvPostings")
-        .count({ filter: { transactionType: input.code } });
-      if (existing.get("builtIn") || used > 0) {
-        throw new InventoryError(
-          "INVALID_INPUT",
-          "The action of a built-in or used transaction type cannot change.",
-        );
-      }
-    }
-    const [row] = await repo.update({ filterByTk: existing.get("id") as never, values: input });
-    return plain(row as never);
-  }
-
-  async getSettings() {
-    const row = await this.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
-    if (!row) return { lockedThrough: null, itemsCollection: null, warehousesCollection: null };
-    // The report's settings have their own actions.
-    const settings = plain(row);
-    delete settings.reconciliation;
-    delete settings.pages;
-    return settings;
-  }
-
-  /**
-   * The menu routes that "Create inventory pages" made and that still exist, by page:
-   * a page the administrator deleted reads as null, and is made again. `pending` holds
-   * the grid of each page that exists but whose block is not saved yet, so a run that
-   * stopped there adds the block to that page rather than making another one. `planned`
-   * holds the key a page is about to be made with: if it was made but not recorded, it
-   * is found by that key, so a run that stopped there does not make it twice.
-   */
-  async getPages(): Promise<
-    Partial<Record<PageKey, string | null>> & {
-      pending: Record<string, string>;
-      planned: Record<string, string>;
-    }
-  > {
-    const row = await this.db.getRepository("mhdInvSettings").findOne({ filterByTk: 1 });
-    const saved = ((row?.get("pages") as Row | null) ?? {}) as Row;
-    const waiting = ((saved.pending as Row | undefined) ?? {}) as Row;
-    const planned = ((saved.planned as Row | undefined) ?? {}) as Row;
-    const routes = this.db.hasCollection("desktopRoutes")
-      ? this.db.getRepository("desktopRoutes")
-      : null;
-    const pages = { pending: {}, planned: {} } as Partial<Record<PageKey, string | null>> & {
-      pending: Record<string, string>;
-      planned: Record<string, string>;
-    };
-    for (const key of pageKeys({ ...saved, ...planned })) {
-      const id = saved[key];
-      let route: string | null =
-        (typeof id === "string" || typeof id === "number") &&
-        (!routes || !!(await routes.findOne({ filterByTk: id as never })))
-          ? String(id)
-          : null;
-      const uid = planned[key];
-      if (typeof uid === "string") {
-        // A page made with the planned key but not recorded yet is that page.
-        const made = route ? null : await routes?.findOne({ filter: { schemaUid: uid } });
-        if (made) route = String(made.get("id"));
-        if (route) pages.planned[key] = uid;
-      }
-      pages[key] = route;
-      if (route && typeof waiting[key] === "string") pages.pending[key] = waiting[key];
-    }
-    return pages;
-  }
-
-  /**
-   * Records the routes of pages just made, the grids still waiting for their block
-   * (`pending`, null once the block is saved), and the key each page is about to be
-   * made with (`planned`, null once it is done). Only the pages given change.
-   *
-   * One run makes pages at a time: each call of a run carries its token (`run`), which
-   * holds the pages for that run for {@link PAGES_RUN_MS}, renewed on each call, until it
-   * ends (`done`). A call of another run in that time is refused with PAGES_BUSY, so two
-   * administrators pressing the button together cannot both make a missing page.
-   */
-  async savePages(values: unknown) {
-    const route = z.union([z.string().min(1), z.number()]).nullish();
-    const key = z.string().regex(PAGE_KEY, "Not a page this plugin makes");
-    const byPage = z.record(key, z.string().min(1).nullish());
-    const known = new Set(["pending", "planned", "run", "done"]);
-    const input = parse(
-      z
-        .object({
-          pending: byPage.optional(),
-          planned: byPage.optional(),
-          run: z.string().min(1).max(64).optional(),
-          done: z.boolean().optional(),
-        })
-        .catchall(route)
-        .superRefine((value, ctx) => {
-          for (const k of Object.keys(value)) {
-            if (!known.has(k) && !isPageKey(k)) {
-              ctx.addIssue({ code: "custom", path: [k], message: "Not a page this plugin makes" });
-            }
-          }
-        }),
-      values,
-    ) as Partial<Record<PageKey, string | number | null>> & {
-      pending?: Partial<Record<PageKey, string | null>>;
-      planned?: Partial<Record<PageKey, string | null>>;
-      run?: string;
-      done?: boolean;
-    };
-    const repo = this.db.getRepository("mhdInvSettings");
-    // The row to lock: made first if missing, by whichever call gets there first.
-    if (!(await repo.findOne({ filterByTk: 1 }))) {
-      await repo.create({ values: { id: 1 } }).catch(async (error: unknown) => {
-        if (!(await repo.findOne({ filterByTk: 1 }))) throw error;
-      });
-    }
-    await this.db.sequelize.transaction(async (transaction) => {
-      const row = await this.db.getModel("mhdInvSettings").findOne({
-        where: { id: 1 },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      const pages = { ...(((row?.get("pages") as Row | null) ?? {}) as Row) };
-      const now = Date.now();
-      const held = pages.run as { token?: string; until?: number } | undefined;
-      if (held?.token && held.token !== input.run && Number(held.until) > now) {
-        throw new InventoryError(
-          "PAGES_BUSY",
-          "Another administrator is making the inventory pages. Try again in a minute.",
-          409,
-        );
-      }
-      const keys = pageKeys({
-        ...pages,
-        ...(pages.pending as Row | undefined),
-        ...(pages.planned as Row | undefined),
-        ...input,
-        ...input.pending,
-        ...input.planned,
-      });
-      const merge = (before: unknown, change: Partial<Record<PageKey, string | null>> = {}) => {
-        const out: Row = {};
-        for (const key of keys) {
-          const value =
-            change[key] === undefined ? (before as Row | undefined)?.[key] : change[key];
-          if (typeof value === "string") out[key] = value;
-        }
-        return out;
-      };
-      for (const key of keys) {
-        const id = input[key];
-        if (id !== undefined) pages[key] = id === null ? null : String(id);
-      }
-      pages.pending = merge(pages.pending, input.pending);
-      pages.planned = merge(pages.planned, input.planned);
-      // The run's hold is renewed with each of its calls, and let go when it is done.
-      if (input.run)
-        pages.run = input.done ? null : { token: input.run, until: now + PAGES_RUN_MS };
-      await this.db
-        .getRepository("mhdInvSettings")
-        .update({ filterByTk: 1, values: { pages }, transaction });
-    });
-    return this.getPages();
-  }
-
-  /** The page of a document collection with a profile: see {@link documentPagePlan}. */
-  async documentPagePlan(values: unknown) {
-    const { collection, pageSchemaUid } = parse(
-      z
-        .object({ collection: z.string().min(1), pageSchemaUid: z.string().min(1).max(64) })
-        .strict(),
-      values,
-    );
-    const row = await this.db
-      .getRepository("mhdInvDocumentProfiles")
-      .findOne({ filter: { collectionName: collection } });
-    if (!row) throw new InventoryError("NO_PROFILE", `${collection} has no profile.`, 404);
-    return documentPagePlan(this.db, toProfile(plain(row)), pageSchemaUid);
-  }
-
-  /** Whether anything was ever posted: a balance or a stock move. */
-  private async hasStock() {
-    for (const name of ["mhdInvBalances", "mhdInvMoves"]) {
-      if ((await this.db.getModel(name).count()) > 0) return true;
-    }
-    return false;
-  }
-
-  async saveSettings(values: unknown) {
-    const input = parse(settingsInput, values);
-    if (input.lockedThrough) checkDate(input.lockedThrough, "Locked through");
-    for (const name of [input.itemsCollection, input.warehousesCollection]) {
-      if (name && !this.db.hasCollection(name)) {
-        throw new InventoryError("INVALID_INPUT", `Unknown collection: ${name}`);
-      }
-    }
-    const repo = this.db.getRepository("mhdInvSettings");
-    const { confirmClear, ...given } = input;
-    // A field left out keeps its saved value; only an explicit null clears it.
-    const saved = (await this.getSettings()) as Record<string, unknown>;
-    const values1 = {
-      lockedThrough: (saved.lockedThrough as string | null) ?? null,
-      itemsCollection: (saved.itemsCollection as string | null) ?? null,
-      warehousesCollection: (saved.warehousesCollection as string | null) ?? null,
-      ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)),
-    };
-    // Clearing them turns item and warehouse names back into keys on every stock
-    // page, so with stock on the books it needs a second, explicit request.
-    const cleared = (["itemsCollection", "warehousesCollection"] as const).filter(
-      (f) => saved[f] && !values1[f],
-    );
-    if (cleared.length && !confirmClear && (await this.hasStock())) {
-      throw new InventoryError(
-        "CONFIRM_CLEAR",
-        `Stock has moves: clearing ${cleared.join(" and ")} shows keys in place of names. Send confirmClear: true to clear.`,
-        409,
-        { fields: cleared },
-      );
-    }
-    await checkReorderTargets(this.db, values1);
-    if (await repo.findOne({ filterByTk: 1 }))
-      await repo.update({ filterByTk: 1, values: values1 });
-    else await repo.create({ values: { id: 1, ...values1 } });
-    // The stock collections link to the item and warehouse collections set here.
-    await syncCollections(this.db, values1);
-    return this.getSettings();
-  }
-
-  /**
-   * A page "Create inventory pages" makes from a blueprint: the Stock balances (see
-   * {@link stockBalancesBlueprint}), or the reorder levels and what is below them.
-   */
-  async stockPagePlan(values: unknown) {
-    const { pageSchemaUid, page } = parse(
-      z
-        .object({
-          pageSchemaUid: z.string().min(1),
-          page: z.enum(["balances", "reorderLevels", "reorderSuggestions"]).default("balances"),
-        })
-        .strict(),
-      values,
-    );
-    const settings = (await this.getSettings()) as {
-      itemsCollection?: string | null;
-      warehousesCollection?: string | null;
-    };
-    await syncCollections(this.db, settings);
-    if (page !== "balances") {
-      return { blueprint: await reorderBlueprint(this.db, settings, page, pageSchemaUid) };
-    }
-    return { blueprint: await stockBalancesBlueprint(this.db, settings, pageSchemaUid) };
-  }
-
-  /** Adds the stock fields to the item and warehouse collections of the settings. */
-  async addStockFields() {
-    const settings = (await this.getSettings()) as {
-      itemsCollection?: string | null;
-      warehousesCollection?: string | null;
-    };
-    if (!settings.itemsCollection && !settings.warehousesCollection) {
-      throw new InventoryError(
-        "INVALID_INPUT",
-        "Choose the item and warehouse collections in the stock settings first.",
-      );
-    }
-    await syncCollections(this.db, settings);
-    return addStockFields(this.db, settings);
-  }
-
-  async listWarehouseRules() {
-    const rows = await this.db.getRepository("mhdInvWarehouseRules").find({ sort: ["warehouse"] });
-    return rows.map(plain);
-  }
-
-  async saveWarehouseRule(values: unknown) {
-    const input = parse(ruleInput, values);
-    const warehouse = String(input.warehouse);
-    const repo = this.db.getRepository("mhdInvWarehouseRules");
-    const existing = await repo.findOne({ filter: { warehouse } });
-    if (existing) {
-      await repo.update({
-        filterByTk: existing.get("id") as never,
-        values: { allowNegative: input.allowNegative },
-      });
-    } else {
-      await repo.create({ values: { warehouse, allowNegative: input.allowNegative } });
-    }
-    return { warehouse, allowNegative: input.allowNegative };
-  }
-}
-
-function toProfile(row: Row): Profile {
-  return {
-    collectionName: String(row.collectionName),
-    title: String(row.title),
-    transactionType: String(row.transactionType),
-    config: profileConfig.parse(row.config),
-    enabled: Boolean(row.enabled),
-  };
-}
-
-/** The stock rules from the settings, read inside the posting transaction. */
-export async function loadRules(db: Database, transaction: Transaction) {
-  const settings = await db.getRepository("mhdInvSettings").findOne({ filterByTk: 1, transaction });
-  const rules = await db.getRepository("mhdInvWarehouseRules").find({ transaction });
-  const negative = new Set(
-    rules
-      .filter((r: Model) => r.get("allowNegative"))
-      .map((r: Model) => String(r.get("warehouse"))),
-  );
-  const locked = settings?.get("lockedThrough");
-  return {
-    lockedThrough: locked ? String(locked).slice(0, 10) : null,
-    warehouse: (warehouse: string) => ({ allowNegative: negative.has(warehouse) }),
-  };
 }

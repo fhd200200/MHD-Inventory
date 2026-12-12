@@ -11,6 +11,7 @@ import {
   type Action,
   type LineInput,
 } from "./engine";
+import { plain, type Row } from "./input";
 import { INTERNAL_PREFIX } from "./schema";
 
 /**
@@ -657,4 +658,56 @@ export function baseUnitCost(
   } catch {
     return NaN;
   }
+}
+
+/** A profile from its saved row. */
+export function toProfile(row: Row): Profile {
+  return {
+    collectionName: String(row.collectionName),
+    title: String(row.title),
+    transactionType: String(row.transactionType),
+    config: profileConfig.parse(row.config),
+    enabled: Boolean(row.enabled),
+  };
+}
+
+/**
+ * The enabled profile of a collection (any profile with `any`), and its transaction
+ * type's action.
+ */
+export async function profileOf(
+  db: Database,
+  collection: string,
+  transaction: Transaction,
+  options: { any?: boolean } = {},
+) {
+  // A shared lock: posts run side by side, while a profile edit (which takes the
+  // exclusive lock) waits for them and sees their postings.
+  const row = await db.getModel("mhdInvDocumentProfiles").findOne({
+    where: { collectionName: collection },
+    transaction,
+    lock: transaction.LOCK.SHARE,
+  });
+  if (!row || (!options.any && !row.get("enabled"))) {
+    throw new InventoryError("NO_PROFILE", `${collection} has no enabled inventory profile.`, 404);
+  }
+  const profile = toProfile(plain(row));
+  const type = await db
+    .getRepository("mhdInvTransactionTypes")
+    .findOne({ filter: { code: profile.transactionType }, transaction });
+  const action = (type?.get("action") ?? "issue") as Action;
+  return { profile, action };
+}
+
+/** Every profile, with its transaction type's action. */
+export async function allProfiles(db: Database, transaction?: Transaction) {
+  const [rows, types] = await Promise.all([
+    db.getModel("mhdInvDocumentProfiles").findAll({ transaction }),
+    db.getModel("mhdInvTransactionTypes").findAll({ transaction }),
+  ]);
+  const actions = new Map(types.map((t: Model) => [String(t.get("code")), t.get("action")]));
+  return rows.map((row: Model) => {
+    const profile = toProfile(plain(row));
+    return { ...profile, action: (actions.get(profile.transactionType) ?? "issue") as Action };
+  });
 }

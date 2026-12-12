@@ -5,7 +5,8 @@ import { InventoryError } from "./engine";
 import { DocumentGuards } from "./guards";
 import { Ledger } from "./ledger";
 import { BUILT_IN_TYPES, COLLECTIONS, INTERNAL_PREFIX, RESOURCE } from "./schema";
-import { InventoryService, loadRules } from "./service";
+import { InventoryService } from "./service";
+import { loadRules } from "./settings";
 import { ITEM_STOCK, mayViewStock, STOCK_BALANCES } from "./stockViews";
 import {
   guardReorderLevels,
@@ -107,7 +108,7 @@ export default class MhdInventoryServer extends Plugin {
     // The stock collections (database views): made, or brought up to date, at each start.
     this.app.on("afterStart", async () => {
       try {
-        await syncCollections(this.db, await this.service.getSettings());
+        await syncCollections(this.db, await this.service.settings.getSettings());
       } catch (error) {
         this.log.error("Could not make the stock collections", { error });
       }
@@ -171,7 +172,7 @@ export default class MhdInventoryServer extends Plugin {
         try {
           ctx.body = await fn(actorOf(ctx), ctx.action.params.values ?? {});
         } catch (error) {
-          if (error instanceof InventoryError) await this.service.labelError(error);
+          if (error instanceof InventoryError) await this.service.queries.labelError(error);
           if (error instanceof InventoryError && !rendered) {
             ctx.throw(error.status, error.message, { code: error.code, details: error.details });
           }
@@ -209,36 +210,36 @@ export default class MhdInventoryServer extends Plugin {
         preview: run((a, v) => s.preview(a, v)),
         profileInfo: run((a, v) => s.profileInfo(a, v)),
         allowedDocuments: run((a, v) => s.allowedDocuments(a, v)),
-        balances: run((_a, v) => s.balances(v)),
-        available: run((a, v) => s.available(a, v)),
+        balances: run((_a, v) => s.queries.balances(v)),
+        available: run((a, v) => s.availability.available(a, v)),
         getItems: run((a, v) => s.getItems(a, v)),
         sourceDocuments: run((a, v) => s.sourceDocuments(a, v)),
-        moves: run((_a, v) => s.moves(v)),
-        ledgerFilters: run(() => s.ledgerFilters()),
-        metadata: run(() => s.metadata()),
-        listProfiles: run(() => s.listProfiles()),
-        saveProfile: run((_a, v) => s.saveProfile(v)),
-        deleteProfile: run((_a, v) => s.deleteProfile(v)),
-        listTypes: run(() => s.listTypes()),
-        saveType: run((_a, v) => s.saveType(v)),
-        getSettings: run(() => s.getSettings()),
-        saveSettings: run((_a, v) => s.saveSettings(v)),
-        listWarehouseRules: run(() => s.listWarehouseRules()),
-        saveWarehouseRule: run((_a, v) => s.saveWarehouseRule(v)),
+        moves: run((_a, v) => s.queries.moves(v)),
+        ledgerFilters: run(() => s.queries.ledgerFilters()),
+        metadata: run(() => s.queries.metadata()),
+        listProfiles: run(() => s.profiles.listProfiles()),
+        saveProfile: run((_a, v) => s.profiles.saveProfile(v)),
+        deleteProfile: run((_a, v) => s.profiles.deleteProfile(v)),
+        listTypes: run(() => s.profiles.listTypes()),
+        saveType: run((_a, v) => s.profiles.saveType(v)),
+        getSettings: run(() => s.settings.getSettings()),
+        saveSettings: run((_a, v) => s.settings.saveSettings(v)),
+        listWarehouseRules: run(() => s.settings.listWarehouseRules()),
+        saveWarehouseRule: run((_a, v) => s.settings.saveWarehouseRule(v)),
         reconcile: run((a, v) => s.reconcile(a, v)),
         reconcileExport: file((a, v) => s.reconcileExport(a, v)),
         movementSummary: run((_a, v) => s.movementSummary(v)),
         movementSummaryExport: file((_a, v) => s.movementSummaryExport(v)),
         stockAgeing: run((_a, v) => s.stockAgeing(v)),
         stockAgeingExport: file((_a, v) => s.stockAgeingExport(v)),
-        getReconciliation: run(() => s.getReconciliation()),
-        saveReconciliation: run((_a, v) => s.saveReconciliation(v)),
-        getPages: run(() => s.getPages()),
-        savePages: run((_a, v) => s.savePages(v)),
-        documentPagePlan: run((_a, v) => s.documentPagePlan(v)),
+        getReconciliation: run(() => s.settings.getReconciliation()),
+        saveReconciliation: run((_a, v) => s.settings.saveReconciliation(v)),
+        getPages: run(() => s.pages.getPages()),
+        savePages: run((_a, v) => s.pages.savePages(v)),
+        documentPagePlan: run((_a, v) => s.pages.documentPagePlan(v)),
         rewriteValues: run((a, v) => s.rewriteValues(a, v)),
-        addStockFields: run(() => s.addStockFields()),
-        stockPagePlan: run((_a, v) => s.stockPagePlan(v)),
+        addStockFields: run(() => s.pages.addStockFields()),
+        stockPagePlan: run((_a, v) => s.pages.stockPagePlan(v)),
       },
     });
 
