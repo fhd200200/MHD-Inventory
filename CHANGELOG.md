@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.18] - 2026-12-12
+
 ### Fixed
 
 - Cost posting wrote a many-to-one field (such as the project) to its foreign key column, so a cost collection where that field is required refused every entry (`"cost_ledger.project" is required`). It now writes the field by its name with the linked record's key, as a form does.
