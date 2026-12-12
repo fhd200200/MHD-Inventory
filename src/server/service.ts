@@ -27,6 +27,7 @@ import {
 import { documentPagePlan } from "./documentPage";
 import { ItemsFetcher } from "./getItems";
 import { spreadCharges } from "./landedCost";
+import { Returns } from "./returns";
 import { RESOURCE } from "./schema";
 import { addStockFields, stockBalancesBlueprint } from "./stockViews";
 import {
@@ -322,10 +323,27 @@ export class InventoryService {
     raise: (events: ReorderEvent[], stack: Array<string | number>) => void;
   } | null = null;
 
+  private readonly returns: Returns;
+
   constructor(
     private readonly db: Database,
     private readonly ledger: Ledger,
-  ) {}
+  ) {
+    this.returns = new Returns(db, (transaction) => this.allProfiles(transaction));
+  }
+
+  /** Every profile, with its transaction type's action. */
+  private async allProfiles(transaction?: Transaction) {
+    const [rows, types] = await Promise.all([
+      this.db.getModel("mhdInvDocumentProfiles").findAll({ transaction }),
+      this.db.getModel("mhdInvTransactionTypes").findAll({ transaction }),
+    ]);
+    const actions = new Map(types.map((t: Model) => [String(t.get("code")), t.get("action")]));
+    return rows.map((row: Model) => {
+      const profile = toProfile(plain(row));
+      return { ...profile, action: (actions.get(profile.transactionType) ?? "issue") as Action };
+    });
+  }
 
   // ---- Documents -------------------------------------------------------------
 
@@ -360,6 +378,7 @@ export class InventoryService {
       }
       await this.checkCondition(profile, doc.key, transaction);
       const shares = spreadCharges(profile, action, doc);
+      await this.returns.prepare(profile, doc, transaction, true);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
       // Read once: the lock and the check of the levels go together.
       const reorder = !!this.reorder?.wanted();
@@ -435,6 +454,13 @@ export class InventoryService {
       }
       const postingDate = input.postingDate ?? today();
       const reason = input.reason ?? null;
+      // Its posting first, as a return of it locks it: then no return is posted meanwhile.
+      await this.db.getModel("mhdInvPostings").findOne({
+        where: { sourceCollection: profile.collectionName, sourceId: doc.key, kind: "post" },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      await this.returns.checkCancel(profile, doc, transaction);
       // The moves the cancel reverses, which the lines may no longer give (a line
       // condition changed since).
       const reorder = !!this.reorder?.wanted();
@@ -522,6 +548,7 @@ export class InventoryService {
       const doc = await loadDocument(this.db, profile, input.filterByTk, transaction);
       // The moves show each line's share of the charges, as the Post will spread them.
       spreadCharges(profile, action, doc);
+      await this.returns.prepare(profile, doc, transaction, false);
       const postingDate = input.postingDate ?? doc.postingDate ?? today();
       const result = await this.ledger.preview({
         sourceCollection: profile.collectionName,
@@ -1454,6 +1481,7 @@ export class InventoryService {
       );
     }
     validateProfile(this.db, input, type.get("action") as Action);
+    await this.returns.validate(input, type.get("action") as Action);
     const repo = this.db.getRepository("mhdInvDocumentProfiles");
     const row = await this.db.sequelize.transaction(async (transaction) => {
       // Waits for posts in progress on this collection, so their postings are counted.

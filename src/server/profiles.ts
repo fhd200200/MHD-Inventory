@@ -148,6 +148,13 @@ export const profileConfig = z
       })
       .strict()
       .nullish(),
+    /**
+     * A return (to the supplier, or from a site): each line links, through `lineLink`, to
+     * the line of the posted document it returns, and moves at that line's cost, up to
+     * what is left of its quantity (as ERPNext's Return Against and SAP's return with
+     * reference).
+     */
+    returnOf: z.object({ lineLink: fieldName }).strict().nullish(),
     /** The sources of the form's "Get items from" button. */
     getItemsFrom: z.array(getItemsSource).max(5).default([]),
   })

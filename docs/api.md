@@ -56,6 +56,7 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
     "amount": "amount"
   },
   "landedCost": { "total": "doc.charges_total", "allocation": "quantity", "allocationField": null },
+  "returnOf": null,
   "lineCondition": { "field": "stock_mode", "values": ["stocked"] },
   "dimensions": {},
   "attributes": { "project": "doc.project", "cost_code": "cost_code" },
@@ -84,6 +85,7 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 - `writeBack` (**After posting**): line fields that receive each line's unit cost (per the line's unit) and stock value, and `documentValue`, a decimal number field of the document that receives the total stock value of its moves (for a transfer, the outgoing ones): the sum of the lines' values, so an adjustment's ins and outs add up rather than cancel out. The document total is set in the same update as the posted status. Cancelling leaves these fields as they are: the reversal is in the stock ledger, as in SAP and ERPNext.
 - Receipts need `unitCost`; transfers need `toWarehouse`; every action but `revalue` needs `qty`.
 - `amount` and `landedCost`: landed costs and revaluations, see [Landed costs and revaluation](#landed-costs-and-revaluation).
+- `returnOf` (**Return against**): makes the profile a return, see [Returns](#returns).
 - `getItemsFrom` (**Get items from**): where the form's Get items from button fills the lines, at most five sources. See [Get items from](#get-items-from).
 
 ## Rewrite after-posting values
@@ -529,6 +531,35 @@ no stock is refused (`NO_STOCK`), and so is a value below zero.
 Both actions appear in the stock ledger and the movement summary (in In, or Out for value
 taken off); the Available column has nothing to check.
 
+## Returns
+
+A return is linked to the document it returns, as ERPNext's **Return Against**, Odoo's
+Return and SAP's movement types 122 and 651: it goes back at that document's cost, and no
+more than its quantity. There is no separate action: the profile of an issue or a receipt
+names, in `returnOf.lineLink`, the line's many-to-one field that points to the line it
+returns.
+
+- **Return to supplier**: an issue whose lines link to receipt lines (for example the
+  `RET-SUP` type of action `issue`, `"returnOf": { "lineLink": "grn_line" }`).
+- **Return from site**: a receipt whose lines link to issue lines (such as `RCV-SITE`).
+
+The linked lines must be the lines of one other profile, of the opposite action; saving
+the profile checks it. When posting (and in Preview), each stocked line:
+
+- must have the link (`RETURN_LINK_MISSING`), to a line whose document is posted and not
+  cancelled (`RETURN_NOT_POSTED`), of the same item (`RETURN_ITEM_MISMATCH`); the warehouse
+  may differ;
+- moves at the unit cost of that line's move in the stock ledger, whatever the line's unit
+  cost says. A return to supplier never takes the stock below zero value: what the stock
+  has not got is the move's `variance`. Costs added later, such as a landed cost, stay in
+  the stock;
+- may not take more than the line's quantity less what posted returns already took, in
+  base units (`RETURN_QTY_EXCEEDED`, with `left`). The lines of one return add up.
+
+A document with posted returns cannot be cancelled (`HAS_RETURNS`): cancel the returns
+first. **Get items from** with the original document as the source fills a return with
+what is left of it.
+
 ## Reorder levels
 
 A reorder level (ERPNext's Re-order Level, Odoo's minimum of a reordering rule, SAP's
@@ -658,4 +689,9 @@ Rules that keep the figures consistent:
 | `REORDER_LEVELS_IN_USE`                                  | 409       | Other items or warehouses collection chosen while reorder levels are set                      |
 | `NO_STOCK`                                               | 409       | A revaluation of an item with no stock in the warehouse                                       |
 | `CHARGES_MISMATCH`                                       | 400       | Landed cost amounts entered by hand that do not add up to the charges total                   |
+| `RETURN_LINK_MISSING`                                    | 400       | A return line without the line it returns                                                     |
+| `RETURN_NOT_POSTED`                                      | 409       | A return of a line whose document is not posted, or was cancelled                             |
+| `RETURN_ITEM_MISMATCH`                                   | 400       | A return line whose item is not the one of the line it returns                                |
+| `RETURN_QTY_EXCEEDED`                                    | 409       | A return of more than is left of the line                                                     |
+| `HAS_RETURNS`                                            | 409       | Cancelling a document whose lines have posted returns                                         |
 | `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing                                 |

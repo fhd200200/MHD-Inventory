@@ -75,6 +75,16 @@ export function errorText(t: TFunction, error: ApiError): string {
       return t("Line {{line}}: the item has no stock in this warehouse to revalue.", d);
     case "CHARGES_MISMATCH":
       return t("The lines' amounts add up to {{lines}}, not the charges total {{total}}.", d);
+    case "RETURN_LINK_MISSING":
+      return t("Line {{line}}: choose the line it returns.", d);
+    case "RETURN_NOT_POSTED":
+      return t("Line {{line}}: the line it returns is not posted, or was cancelled.", d);
+    case "RETURN_ITEM_MISMATCH":
+      return t("Line {{line}}: the item is not the one of the line it returns.", d);
+    case "RETURN_QTY_EXCEEDED":
+      return t("Line {{line}}: at most {{left}} is left to return of that line.", d);
+    case "HAS_RETURNS":
+      return t("Posted returns take from this document's lines: cancel them first.");
     case "PAGES_BUSY":
       return t("Another administrator is making the inventory pages. Try again in a minute.");
     default:

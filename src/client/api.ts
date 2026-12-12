@@ -199,6 +199,8 @@ export interface ProfileConfig {
     allocation?: "quantity" | "value" | "manual";
     allocationField?: string | null;
   } | null;
+  /** Returns: the line field that links each line to the line it returns. */
+  returnOf?: { lineLink: string } | null;
   dimensions: Record<string, string>;
   attributes: Record<string, string>;
   writeBack?: {

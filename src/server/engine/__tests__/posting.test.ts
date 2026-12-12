@@ -98,6 +98,57 @@ describe("moving average", () => {
   });
 });
 
+describe("returns", () => {
+  const giveBack = (qty: string, returnCost: string): PostingRequest => ({
+    action: "issue",
+    postingDate: "2026-12-03",
+    lines: [{ lineId: "1", item: "rebar", warehouse: "w1", qty, returnCost }],
+  });
+
+  it("send stock back at the returned line's cost, not the average", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    book.post(receive("10", "8"));
+    const plan = book.post(giveBack("4", "5"));
+    expect(format(plan.moves[0]!.value, 2)).toBe("-20.00");
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "16.0000",
+      value: "110.00",
+      unitCost: "6.875000",
+    });
+  });
+
+  it("bring stock back at the returned line's cost, whatever the line's unit cost", () => {
+    const book = new Book();
+    const plan = book.post({
+      action: "receive",
+      postingDate: "2026-12-01",
+      lines: [
+        { lineId: "1", item: "rebar", warehouse: "w1", qty: "2", unitCost: "9", returnCost: "6.5" },
+      ],
+    });
+    expect(format(plan.moves[0]!.value, 2)).toBe("13.00");
+  });
+
+  it("never leave a negative value: the rest is the move's variance", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    book.post(receive("10", "8"));
+    book.post(issue("10"));
+    // 10 left worth 65.00; returning them at 8 would take 80.00.
+    const plan = book.post(giveBack("10", "8"));
+    expect(book.show("rebar", "w1")).toMatchObject({ qty: "0.0000", value: "0.00" });
+    expect(format(plan.moves[0]!.value, 2)).toBe("-65.00");
+    expect(format(plan.moves[0]!.variance, 2)).toBe("-15.00");
+  });
+
+  it("refuse more than the stock", () => {
+    const book = new Book();
+    book.post(receive("2", "5"));
+    expect(codeOf(() => book.post(giveBack("3", "5")))).toBe("INSUFFICIENT_STOCK");
+  });
+});
+
 describe("checks", () => {
   it("refuses an issue above the stock", () => {
     const book = new Book();
