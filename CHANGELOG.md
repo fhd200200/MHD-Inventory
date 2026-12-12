@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.14] - 2026-12-12
+
 ### Added
 
 - **Stock ageing**: the stock on hand on a day in age ranges (by default 0–30, 31–60, 61–90, 91–120 and over 120 days), in quantity and value, as ERPNext's Stock Ageing and Dynamics 365's Inventory aging. The stock is taken from the latest receipts back, so each part is as old as the receipt it came with; the value stays at the moving average. Each row shows its last issue, and **Not issued for** lists only the slow-moving stock (never issued: held that long), as SAP's MC46. A block, an Excel export and a page in **Create inventory pages** ([docs/api.md](docs/api.md#stock-ageing)).
