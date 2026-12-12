@@ -2,6 +2,7 @@ import type { Model } from "@nocobase/database";
 import ExcelJS from "exceljs";
 import { createMockServer, type MockServer } from "@nocobase/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { StockAgeingReport } from "../ageing";
 import MhdInventoryServer from "../plugin";
 
 let app: MockServer;
@@ -297,6 +298,21 @@ describe("stock ageing", () => {
     expect((data as Ageing).items.map(line)).toEqual([
       ["Cement", "Main", "60/300", "0:50/250 2:10/50"],
     ]);
+  });
+
+  it("gives the same report when it reads the moves a few at a time", async () => {
+    const all = await call(root, "stockAgeing", DEC1);
+    const perItem = await call(root, "stockAgeing", { ...DEC1, groupBy: "item" });
+    const size = StockAgeingReport.pageSize;
+    StockAgeingReport.pageSize = 1;
+    try {
+      expect((await call(root, "stockAgeing", DEC1)).data).toEqual(all.data);
+      expect((await call(root, "stockAgeing", { ...DEC1, groupBy: "item" })).data).toEqual(
+        perItem.data,
+      );
+    } finally {
+      StockAgeingReport.pageSize = size;
+    }
   });
 
   it("checks its input and the permission", async () => {

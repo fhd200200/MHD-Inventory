@@ -199,6 +199,8 @@ export const AR: Record<string, string> = {
   "Stock dimensions": "أبعاد المخزون",
   "Stock moves of this document": "حركات المخزون لهذا المستند",
   "Stock period closed through": "فترة المخزون مقفلة حتى",
+  "Item {{item}} in warehouse {{warehouse}}: a quantity or amount is too large to store.":
+    "الصنف {{item}} في المخزن {{warehouse}}: إحدى الكميات أو المبالغ أكبر من الحد الذي يمكن حفظه.",
   "Line {{line}}: the item has no average cost in this warehouse; give the unit cost of what was found.":
     "السطر {{line}}: ليس للصنف متوسط تكلفة في هذا المخزن؛ أدخل تكلفة الوحدة للكمية الموجودة.",
   "On the books: {{book}}. Found: {{difference}} against it.":

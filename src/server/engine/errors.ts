@@ -46,4 +46,5 @@ export type InventoryErrorCode =
   | "RETURN_NOT_POSTED"
   | "RETURN_ITEM_MISMATCH"
   | "RETURN_QTY_EXCEEDED"
-  | "HAS_RETURNS";
+  | "HAS_RETURNS"
+  | "AMOUNT_TOO_LARGE";

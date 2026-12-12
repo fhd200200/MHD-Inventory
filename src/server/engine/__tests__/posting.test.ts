@@ -150,6 +150,19 @@ describe("returns", () => {
 });
 
 describe("checks", () => {
+  it("refuses a quantity or amount too large to store", () => {
+    const book = new Book();
+    // 16 digits before the point fit a quantity (4 decimals), 17 do not.
+    expect(() => book.post(receive("9999999999999999", "0.01"))).not.toThrow();
+    expect(codeOf(() => new Book().post(receive("10000000000000000", "1")))).toBe(
+      "AMOUNT_TOO_LARGE",
+    );
+    // The value, a quantity times a cost, is checked too.
+    expect(codeOf(() => new Book().post(receive("10000000", "100000000000")))).toBe(
+      "AMOUNT_TOO_LARGE",
+    );
+  });
+
   it("refuses an issue above the stock", () => {
     const book = new Book();
     book.post(receive("5", "10"));

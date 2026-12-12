@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- **Stock ageing** reads only the moves it needs: the stock on hand on the day comes from the balances less the moves after it, and the moves into stock are read newest first, a page at a time, until each row's stock is covered. On 200,000 moves it takes a quarter of the time on PostgreSQL and about 3 MB of memory instead of about 110 MB.
+- **Stock movement summary** counts the opening stock back from the balances (as SAP's MB5B), instead of adding up every move before the period: about three times faster on a long history.
+- Posting locks the balances of a document in one query, not one per line.
+- New indexes on the cancelled posting (`mhdInvPostings.cancelsId`) and the reversed move (`mhdInvMoves.reversalOfId`), used by returns, opening balances and stock ageing. They are added when the plugin is upgraded.
+
+### Fixed
+
+- A quantity, cost or value too large for the database (more than 20 digits in all) is refused with a clear message (`AMOUNT_TOO_LARGE`), not a database error.
+
 ## [0.1.0-alpha.14] - 2026-12-12
 
 ### Added

@@ -85,6 +85,11 @@ export function errorText(t: TFunction, error: ApiError): string {
       return t("Line {{line}}: at most {{left}} is left to return of that line.", d);
     case "HAS_RETURNS":
       return t("Posted returns take from this document's lines: cancel them first.");
+    case "AMOUNT_TOO_LARGE":
+      return t(
+        "Item {{item}} in warehouse {{warehouse}}: a quantity or amount is too large to store.",
+        d,
+      );
     case "PAGES_BUSY":
       return t("Another administrator is making the inventory pages. Try again in a minute.");
     default:
