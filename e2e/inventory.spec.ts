@@ -2058,7 +2058,7 @@ test("the storekeeper returns part of a receipt to the supplier", async ({ page,
 
   // Only 7 are left to return of that line.
   await row(page, "RET-2").getByRole("button", { name: "Post", exact: true }).click();
-  await expect(dialog).toContainText("Line 1: at most 7.0000 is left to return of that line.");
+  await expect(dialog).toContainText("Line 1: at most 7 is left to return of that line.");
   await docShot(page, "return-exceeded");
   await page.keyboard.press("Escape");
 
