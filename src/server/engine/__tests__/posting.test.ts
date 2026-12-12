@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  allocateCharge,
   documentTotal,
   format,
   InventoryError,
@@ -524,5 +525,167 @@ describe("documentTotal", () => {
     // An adjustment's in and out do not cancel out.
     expect(documentTotal(["500.00", "-300.00"])).toBe("800.00");
     expect(documentTotal([])).toBe("0.00");
+  });
+});
+
+describe("landed cost", () => {
+  const charge = (
+    lines: Array<{ qty: string; amount: string; item?: string }>,
+  ): PostingRequest => ({
+    action: "landedCost",
+    postingDate: "2026-12-05",
+    lines: lines.map((l, i) => ({
+      lineId: String(i + 1),
+      item: l.item ?? "rebar",
+      warehouse: "w1",
+      qty: l.qty,
+      amount: l.amount,
+    })),
+  });
+
+  it("adds the charge to stock still on hand, with no quantity", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    const plan = book.post(charge([{ qty: "10", amount: "20" }]));
+    expect(plan.moves[0]).toMatchObject({ qty: 0n, unitCost: 0n, value: 2000n, variance: 0n });
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "10.0000",
+      value: "70.00",
+      unitCost: "7.000000",
+    });
+  });
+
+  it("keeps the share of goods already issued off the stock, as variance", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    book.post(issue("6"));
+    const plan = book.post(charge([{ qty: "10", amount: "20" }]));
+    // 4 of 10 still here: 8 goes to the stock, 12 is the variance.
+    expect(plan.moves[0]).toMatchObject({ value: 800n, variance: 1200n });
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "4.0000",
+      value: "28.00",
+      unitCost: "7.000000",
+    });
+  });
+
+  it("takes the lines of one balance together", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    book.post(issue("4"));
+    const plan = book.post(
+      charge([
+        { qty: "4", amount: "10" },
+        { qty: "6", amount: "10" },
+      ]),
+    );
+    // 6 of 10 on hand: 12 of the 20, split 6 and 6; the variance is the rest.
+    expect(plan.moves.map((m) => [m.value, m.variance])).toEqual([
+      [600n, 400n],
+      [600n, 400n],
+    ]);
+    expect(book.show("rebar", "w1").value).toBe("42.00");
+  });
+
+  it("puts all of it in variance when nothing is left, and reverses it whole", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    book.post(issue("10"));
+    const plan = book.post(charge([{ qty: "10", amount: "20" }]));
+    expect(plan.moves[0]).toMatchObject({ value: 0n, variance: 2000n });
+    const reversal = book.reverse(plan, "2026-12-06");
+    expect(reversal.moves[0]).toMatchObject({ qty: 0n, value: 0n, variance: -2000n });
+  });
+
+  it("is cancelled at its value, the stock going back", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    const plan = book.post(charge([{ qty: "10", amount: "20" }]));
+    book.reverse(plan, "2026-12-06");
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "10.0000",
+      value: "50.00",
+      unitCost: "5.000000",
+    });
+  });
+
+  it("refuses a line without a quantity or an amount", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    expect(codeOf(() => book.post(charge([{ qty: "0", amount: "20" }])))).toBe("INVALID_INPUT");
+    expect(codeOf(() => book.post(charge([{ qty: "10", amount: "" }])))).toBe("INVALID_INPUT");
+  });
+});
+
+describe("allocateCharge", () => {
+  it("spreads by quantity, the last line taking the cents left", () => {
+    const lines = [
+      { qty: 10000n, unitCost: 0n },
+      { qty: 10000n, unitCost: 0n },
+      { qty: 10000n, unitCost: 0n },
+    ];
+    expect(allocateCharge(10000n, lines, "quantity")).toEqual([3333n, 3333n, 3334n]);
+  });
+
+  it("spreads by value (quantity × unit cost) and skips lines with none", () => {
+    const lines = [
+      { qty: 10000n, unitCost: 1000000n }, // 1 × 1
+      { qty: 10000n, unitCost: 3000000n }, // 1 × 3
+      { qty: 10000n, unitCost: 0n },
+    ];
+    expect(allocateCharge(40000n, lines, "value")).toEqual([10000n, 30000n, 0n]);
+  });
+
+  it("refuses lines with nothing to spread over", () => {
+    expect(() => allocateCharge(100n, [{ qty: 0n, unitCost: 0n }], "quantity")).toThrow(
+      InventoryError,
+    );
+  });
+
+  it("always adds up to the charge", () => {
+    fc.assert(
+      fc.property(
+        fc.bigInt({ min: -(10n ** 9n), max: 10n ** 9n }),
+        fc.array(
+          fc.record({
+            qty: fc.bigInt({ min: 1n, max: 10n ** 8n }),
+            unitCost: fc.bigInt({ min: 1n, max: 10n ** 9n }),
+          }),
+          { minLength: 1, maxLength: 8 },
+        ),
+        fc.constantFrom("quantity" as const, "value" as const),
+        (charge, lines, basis) => {
+          const sum = allocateCharge(charge, lines, basis).reduce((a, b) => a + b, 0n);
+          expect(sum).toBe(charge);
+        },
+      ),
+    );
+  });
+});
+
+describe("revalue", () => {
+  const revalue = (amount: string): PostingRequest => ({
+    action: "revalue",
+    postingDate: "2026-12-05",
+    lines: [{ lineId: "1", item: "rebar", warehouse: "w1", qty: "", amount }],
+  });
+
+  it("changes the value of the stock on hand, not its quantity", () => {
+    const book = new Book();
+    book.post(receive("10", "5"));
+    book.post(revalue("-10"));
+    expect(book.show("rebar", "w1")).toEqual({
+      qty: "10.0000",
+      value: "40.00",
+      unitCost: "4.000000",
+    });
+  });
+
+  it("refuses an item with no stock, or a value below zero", () => {
+    const book = new Book();
+    expect(codeOf(() => book.post(revalue("10")))).toBe("NO_STOCK");
+    book.post(receive("10", "5"));
+    expect(codeOf(() => book.post(revalue("-60")))).toBe("INVALID_INPUT");
+    expect(codeOf(() => book.post(revalue("0")))).toBe("INVALID_INPUT");
   });
 });

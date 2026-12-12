@@ -33,7 +33,7 @@ export const COLLECTIONS: CollectionOptions[] = [
       id,
       { name: "code", type: "string", allowNull: false, unique: true },
       { name: "title", type: "string", allowNull: false },
-      // receive | issue | transfer | adjust
+      // receive | issue | transfer | adjust | count | landedCost | revalue
       { name: "action", type: "string", allowNull: false },
       // Whether its moves feed cost control (the "Inventory event" carries this flag).
       { name: "affectsCost", type: "boolean", allowNull: false, defaultValue: true },
@@ -178,7 +178,10 @@ export const COLLECTIONS: CollectionOptions[] = [
   },
 ];
 
-/** Transaction types created when the plugin is installed. */
+/**
+ * Transaction types shipped with the plugin: created at install, and at each start the
+ * ones a newer version added (a type is never deleted, so a missing one is new).
+ */
 export const BUILT_IN_TYPES = [
   { code: "OPEN", title: "Opening balance", action: "receive", affectsCost: false, opening: true },
   { code: "RCV-PO", title: "Receipt from supplier", action: "receive", affectsCost: true },
@@ -187,4 +190,6 @@ export const BUILT_IN_TYPES = [
   { code: "TRF", title: "Transfer between warehouses", action: "transfer", affectsCost: false },
   { code: "ADJ", title: "Stock adjustment", action: "adjust", affectsCost: true },
   { code: "CNT", title: "Physical inventory", action: "count", affectsCost: true },
+  { code: "LC", title: "Landed cost", action: "landedCost", affectsCost: true },
+  { code: "REV", title: "Inventory revaluation", action: "revalue", affectsCost: true },
 ] as const;

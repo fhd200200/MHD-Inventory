@@ -1,5 +1,13 @@
 import type { Database } from "@nocobase/database";
-import { COST_SCALE, documentTotal, MAX_SCALE, parse, VALUE_SCALE, type Action } from "./engine";
+import {
+  COST_SCALE,
+  documentTotal,
+  MAX_SCALE,
+  parse,
+  VALUE_ACTIONS,
+  VALUE_SCALE,
+  type Action,
+} from "./engine";
 import { perLine, type ProfileConfig } from "./profiles";
 
 type Row = Record<string, unknown>;
@@ -39,7 +47,10 @@ export function writeBackValues(
       if (!move) continue;
       const values: Row = {};
       // The move's cost is per base unit; the line's is per its own unit.
-      if (target.unitCost) values[target.unitCost] = perLine(move.unitCost, line.factor);
+      // A value move (landed cost, revaluation) has no quantity, so no unit cost.
+      if (target.unitCost && !VALUE_ACTIONS.has(action as Action)) {
+        values[target.unitCost] = perLine(move.unitCost, line.factor);
+      }
       if (target.value) values[target.value] = move.value.replace(/^-/, "");
       out.lines.push({ lineId: line.lineId, values });
     }

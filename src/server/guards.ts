@@ -133,7 +133,11 @@ export class DocumentGuards {
     const doc = this.documents.get(name);
     if (doc) await this.checkDocument(name, doc, instance, options, kind);
     // A collection can be a document and also the lines of another profile.
-    for (const lines of this.lines.get(name) ?? []) {
+    const lineWatches = this.lines.get(name) ?? [];
+    // A save that changes nothing, as when a line of another document links to a posted
+    // line (a landed cost to its receipt line) and the association is saved with it.
+    if (kind === "save" && !instance.isNewRecord && instance.changed() === false) return;
+    for (const lines of lineWatches) {
       const parents = new Set<unknown>([instance.get(lines.foreignKey)]);
       if (!instance.isNewRecord) parents.add(instance.previous(lines.foreignKey));
       await this.checkParents(lines, [...parents], options.transaction);

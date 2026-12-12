@@ -1681,3 +1681,183 @@ test("the storekeeper fills a count with the warehouse's items", async ({ page, 
   await expect(linesTable.locator("tbody tr.ant-table-row").first()).toContainText("Cement");
   await docShot(page, "count-get-items");
 });
+
+test("an administrator spreads freight over two receipts as a landed cost", async ({
+  page,
+  request,
+}) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  const status = {
+    name: "status",
+    type: "string",
+    interface: "select",
+    defaultValue: "draft",
+    uiSchema: {
+      title: "Status",
+      type: "string",
+      "x-component": "Select",
+      enum: [
+        { value: "draft", label: "Draft" },
+        { value: "posted", label: "Posted" },
+        { value: "cancelled", label: "Cancelled" },
+      ],
+    },
+  };
+  await admin("collections:create", {
+    name: "e2e_charges",
+    title: "Landed costs",
+    titleField: "code",
+    fields: [
+      { name: "code", type: "string", interface: "input", uiSchema: ui("Code") },
+      status,
+      decimal("total", "Charges total", 2),
+    ],
+  });
+  await admin("collections:create", {
+    name: "e2e_charge_lines",
+    title: "Charge lines",
+    fields: [
+      m2o("item", "Item", "e2e_items"),
+      m2o("warehouse", "Warehouse", "e2e_warehouses"),
+      m2o("charge", "Landed cost", "e2e_charges"),
+      m2o("grn_line", "Receipt line", "e2e_grn_lines"),
+      decimal("quantity", "Quantity", 4),
+      decimal("unit_cost", "Unit cost", 6),
+      decimal("amount", "Amount", 2),
+    ],
+  });
+  await admin("collections/e2e_charges/fields:create", {
+    name: "lines",
+    type: "hasMany",
+    target: "e2e_charge_lines",
+    foreignKey: "charge_id",
+    interface: "o2m",
+    uiSchema: { title: "Lines", "x-component": "AssociationField" },
+  });
+
+  // Two posted receipts: GRN-7 (100 rebar, 30 cement) and GRN-8 (10 cement).
+  const grns =
+    await admin<Array<{ id: number; code: string; warehouse_id: number }>>("e2e_grns:list");
+  const grn7 = grns.find((g) => g.code === "GRN-7");
+  await admin("mhdInventory:post", { collection: "e2e_grns", filterByTk: grn7?.id });
+  const items = await admin<Array<{ id: number; name: string }>>("e2e_items:list");
+  const cement = items.find((i) => i.name === "Cement")?.id;
+  const grn8 = await admin<{ id: number }>("e2e_grns:create", {
+    code: "GRN-8",
+    warehouse: grn7?.warehouse_id,
+    lines: [{ item: cement, quantity: 10, unit_cost: 4 }],
+  });
+  await admin("mhdInventory:post", { collection: "e2e_grns", filterByTk: grn8.id });
+
+  // The profile, in the editor: a landed cost type shows the amount and the charges.
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Document profiles" }).click();
+  await page.getByTestId("mhd-inv-add-profile").click();
+  const modal = page.locator(".ant-modal-wrap:visible .ant-modal").last();
+  await choose(modal, page, "Document collection", "Landed costs (e2e_charges)");
+  await modal.getByLabel("Title", { exact: true }).fill("Landed costs");
+  await choose(modal, page, "Transaction type", "LC");
+  await choose(modal, page, "Lines field", "Lines (lines)");
+  await choose(modal, page, "Status field", "Status (status)");
+  await choose(modal, page, "Item", "Item (item)");
+  await choose(modal, page, "Warehouse", "Warehouse (warehouse)");
+  await choose(modal, page, "Quantity", "Quantity (quantity)");
+  await choose(modal, page, "Unit cost", "Unit cost (unit_cost)");
+  await choose(modal, page, "Amount", "Amount (amount)");
+  await choose(modal, page, "Charges total", "Charges total (total)");
+  await expect(modal.getByLabel("Distribute charges based on")).toBeVisible();
+  await docShot(page, "landed-cost-profile");
+  await page.getByTestId("mhd-inv-save-profile").click();
+  await expect(page.locator(".ant-modal-wrap:visible")).toHaveCount(0);
+  const profiles = await admin<
+    Array<{
+      collectionName: string;
+      title: string;
+      transactionType: string;
+      enabled: boolean;
+      config: Record<string, unknown>;
+    }>
+  >("mhdInventory:listProfiles");
+  const saved = profiles.find((p) => p.collectionName === "e2e_charges");
+  expect(saved?.config.landedCost).toEqual({
+    total: "doc.total",
+    allocation: "quantity",
+    allocationField: null,
+  });
+  // The receipts as the source, with the receipt's warehouse.
+  await admin("mhdInventory:saveProfile", {
+    collectionName: saved?.collectionName,
+    title: saved?.title,
+    transactionType: saved?.transactionType,
+    enabled: saved?.enabled,
+    config: {
+      ...saved?.config,
+      getItemsFrom: [
+        {
+          from: "document",
+          title: "Receipt",
+          collection: "e2e_grns",
+          linesField: "lines",
+          condition: { status: "posted" },
+          lineLink: "grn_line",
+          qty: "quantity",
+          fields: { item: "item", warehouse: "doc.warehouse", unit_cost: "unit_cost" },
+        },
+      ],
+    },
+  });
+
+  await page.getByRole("tab", { name: "Pages" }).click();
+  const charges = page.getByTestId("mhd-inv-document-page-e2e_charges");
+  await charges.getByRole("button", { name: "Make page" }).click();
+  await expect(charges).toContainText("Made");
+  const pages = await admin<Record<string, string>>("mhdInventory:getPages");
+  const route = await admin<{ schemaUid: string }>(
+    `desktopRoutes:get?filterByTk=${pages["doc:e2e_charges"]}`,
+  );
+  await page.goto(`/admin/${route.schemaUid}`);
+
+  // Lines from two receipts in one landed cost.
+  await page.getByRole("button", { name: "Add new" }).first().click();
+  const form = page.locator(".ant-drawer-open").last();
+  const linesTable = form.locator(".ant-form-item", { hasText: "Lines" }).first();
+  for (const [code, count] of [
+    ["GRN-7", 2],
+    ["GRN-8", 3],
+  ] as const) {
+    await form.getByRole("button", { name: "Get items from" }).click();
+    const dialog = page.getByTestId("mhd-inv-get-items-dialog");
+    await dialog.getByTestId("mhd-inv-get-items-document").click();
+    await page
+      .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: code })
+      .click();
+    await dialog.getByTestId("mhd-inv-get-items-confirm").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(linesTable.locator("tbody tr.ant-table-row")).toHaveCount(count);
+  }
+  await docShot(page, "landed-cost-lines");
+  await form.locator(".ant-form-item", { hasText: "Code" }).first().locator("input").fill("LC-1");
+  await form
+    .locator(".ant-form-item", { hasText: "Charges total" })
+    .first()
+    .locator("input")
+    .fill("28");
+  await form.getByRole("button", { name: "Submit" }).click();
+  await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
+
+  // 28 over 140 received: 20, 6 and 2, written to the lines.
+  const [doc] = await admin<Array<{ id: number }>>(
+    `e2e_charges:list?filter=${encodeURIComponent(JSON.stringify({ code: "LC-1" }))}`,
+  );
+  const posted = await admin<{ moves: Array<{ qty: string; value: string; variance: string }> }>(
+    "mhdInventory:post",
+    { collection: "e2e_charges", filterByTk: doc?.id },
+  );
+  expect(posted.moves.map((m) => Number(m.qty))).toEqual([0, 0, 0]);
+  expect(posted.moves.reduce((s, m) => s + Number(m.value) + Number(m.variance), 0)).toBe(28);
+  const lines = await admin<Array<{ amount: string }>>(
+    `e2e_charge_lines:list?sort=id&filter=${encodeURIComponent(JSON.stringify({ charge_id: doc?.id }))}`,
+  );
+  expect(lines.map((l) => Number(l.amount))).toEqual([20, 6, 2]);
+});

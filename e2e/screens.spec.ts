@@ -90,11 +90,13 @@ test("reading stock in a role's permissions", async ({ page }) => {
   await page.locator("tr", { hasText: "main" }).getByText("Configure").click();
   const drawer = page.locator(".ant-drawer").last();
   await drawer.getByText("Action permissions", { exact: true }).click();
-  await drawer
-    .locator("tr", { hasText: "Stock balances" })
-    .first()
-    .locator("a", { hasText: "Configure" })
-    .click();
+  // The collections are listed by name on pages: the stock ones may be on the next.
+  await expect(drawer.locator(".ant-table-row").first()).toBeVisible();
+  const stockRow = drawer.locator("tr", { hasText: "Stock balances" }).first();
+  if (!(await stockRow.isVisible())) {
+    await drawer.locator(".ant-pagination-next").first().click();
+  }
+  await stockRow.locator("a", { hasText: "Configure" }).click();
   const one = page.locator(".ant-drawer").last();
   await one.getByText("Individual", { exact: true }).click();
   await expect(one.locator("tr", { hasText: "View" }).first()).toBeVisible();

@@ -36,7 +36,18 @@ import { ReconciliationTab } from "./ReconciliationTab";
 import { RewriteValues, writesBack } from "./RewriteValues";
 import { Tip } from "../Tip";
 
-const ACTIONS = ["receive", "issue", "transfer", "adjust", "count"] as const;
+const ACTIONS = [
+  "receive",
+  "issue",
+  "transfer",
+  "adjust",
+  "count",
+  "landedCost",
+  "revalue",
+] as const;
+/** How an action reads (the stored names of the newer ones are not words). */
+const actionLabel = (action: string) =>
+  action === "landedCost" ? "landed cost" : action === "revalue" ? "revaluation" : action;
 
 /** Plugin settings: document profiles, transaction types, stock settings. */
 export function SettingsPage({ api }: { api: InventoryApi }) {
@@ -260,7 +271,11 @@ function TypesTab({ api }: { api: InventoryApi }) {
               </>
             ),
           },
-          { title: t("Action"), dataIndex: "action", render: (v: string) => <Tag>{t(v)}</Tag> },
+          {
+            title: t("Action"),
+            dataIndex: "action",
+            render: (v: string) => <Tag>{t(actionLabel(v))}</Tag>,
+          },
           {
             title: t("Feeds cost control"),
             dataIndex: "affectsCost",
@@ -334,7 +349,7 @@ function TypesTab({ api }: { api: InventoryApi }) {
           >
             <Select
               disabled={!!editing && editing !== "new" && editing.builtIn}
-              options={ACTIONS.map((a) => ({ value: a, label: t(a) }))}
+              options={ACTIONS.map((a) => ({ value: a, label: t(actionLabel(a)) }))}
             />
           </Form.Item>
           <Form.Item

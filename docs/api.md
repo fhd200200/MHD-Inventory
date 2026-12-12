@@ -20,18 +20,18 @@ The posting date is, in order: `postingDate`, the profile's posting date field, 
 
 Permission: `pm.mhd-inventory.configure`.
 
-| Action                                     | Input                                                                                                                                                                                                                                        |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listProfiles`                             | —                                                                                                                                                                                                                                            |
-| `saveProfile`                              | `collectionName`, `title`, `transactionType`, `config`, `enabled?` (creates or replaces the collection's profile)                                                                                                                            |
-| `deleteProfile`                            | `collectionName` (refused with `PROFILE_IN_USE` once the collection has postings: disable the profile instead)                                                                                                                               |
-| `listTypes`                                | —                                                                                                                                                                                                                                            |
-| `saveType`                                 | `code`, `title`, `action` (`receive`, `issue`, `transfer`, `adjust`, `count`: see [Physical inventory](#physical-inventory)), `affectsCost?`, `opening?` (receive only: see [Opening balances](#opening-balances)), `enabled?`               |
-| `getSettings` / `saveSettings`             | `lockedThrough?`, `itemsCollection?`, `warehousesCollection?`, `confirmClear?`: a field left out keeps its value, `null` clears it; clearing a collection while stock is on the books needs `confirmClear: true` (else `CONFIRM_CLEAR`, 409) |
-| `listWarehouseRules` / `saveWarehouseRule` | `warehouse`, `allowNegative`                                                                                                                                                                                                                 |
-| `getReconciliation` / `saveReconciliation` | `cost` (see [Reconciliation](#reconciliation)), or `cost: null` to turn the cost check off                                                                                                                                                   |
-| `addStockFields`                           | — (see [Stock collections](#stock-collections))                                                                                                                                                                                              |
-| `stockPagePlan`                            | `pageSchemaUid` (see [Stock collections](#stock-collections))                                                                                                                                                                                |
+| Action                                     | Input                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listProfiles`                             | —                                                                                                                                                                                                                                                                                                                          |
+| `saveProfile`                              | `collectionName`, `title`, `transactionType`, `config`, `enabled?` (creates or replaces the collection's profile)                                                                                                                                                                                                          |
+| `deleteProfile`                            | `collectionName` (refused with `PROFILE_IN_USE` once the collection has postings: disable the profile instead)                                                                                                                                                                                                             |
+| `listTypes`                                | —                                                                                                                                                                                                                                                                                                                          |
+| `saveType`                                 | `code`, `title`, `action` (`receive`, `issue`, `transfer`, `adjust`, `count`: see [Physical inventory](#physical-inventory); `landedCost`, `revalue`: see [Landed costs and revaluation](#landed-costs-and-revaluation)), `affectsCost?`, `opening?` (receive only: see [Opening balances](#opening-balances)), `enabled?` |
+| `getSettings` / `saveSettings`             | `lockedThrough?`, `itemsCollection?`, `warehousesCollection?`, `confirmClear?`: a field left out keeps its value, `null` clears it; clearing a collection while stock is on the books needs `confirmClear: true` (else `CONFIRM_CLEAR`, 409)                                                                               |
+| `listWarehouseRules` / `saveWarehouseRule` | `warehouse`, `allowNegative`                                                                                                                                                                                                                                                                                               |
+| `getReconciliation` / `saveReconciliation` | `cost` (see [Reconciliation](#reconciliation)), or `cost: null` to turn the cost check off                                                                                                                                                                                                                                 |
+| `addStockFields`                           | — (see [Stock collections](#stock-collections))                                                                                                                                                                                                                                                                            |
+| `stockPagePlan`                            | `pageSchemaUid` (see [Stock collections](#stock-collections))                                                                                                                                                                                                                                                              |
 
 ### Profile `config`
 
@@ -52,8 +52,10 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
     "qty": "quantity",
     "factor": "conversion",
     "unitCost": "unit_cost",
-    "exchangeRate": "doc.fx_rate"
+    "exchangeRate": "doc.fx_rate",
+    "amount": "amount"
   },
+  "landedCost": { "total": "doc.charges_total", "allocation": "quantity", "allocationField": null },
   "lineCondition": { "field": "stock_mode", "values": ["stocked"] },
   "dimensions": {},
   "attributes": { "project": "doc.project", "cost_code": "cost_code" },
@@ -80,7 +82,8 @@ A field reference is a field of the line (`"quantity"`) or of the document (`"do
 - `lineCondition` (**Line condition**): only lines whose field has one of the values move stock; the others are left out of the Post, the preview and the Available column (as ERPNext leaves out non-stock items). A document whose lines are all left out is posted with no moves; one with no lines at all is refused.
 - `dimensions` split the stock balance; `attributes` are stored on the moves only.
 - `writeBack` (**After posting**): line fields that receive each line's unit cost (per the line's unit) and stock value, and `documentValue`, a decimal number field of the document that receives the total stock value of its moves (for a transfer, the outgoing ones): the sum of the lines' values, so an adjustment's ins and outs add up rather than cancel out. The document total is set in the same update as the posted status. Cancelling leaves these fields as they are: the reversal is in the stock ledger, as in SAP and ERPNext.
-- Receipts need `unitCost`; transfers need `toWarehouse`.
+- Receipts need `unitCost`; transfers need `toWarehouse`; every action but `revalue` needs `qty`.
+- `amount` and `landedCost`: landed costs and revaluations, see [Landed costs and revaluation](#landed-costs-and-revaluation).
 - `getItemsFrom` (**Get items from**): where the form's Get items from button fills the lines, at most five sources. See [Get items from](#get-items-from).
 
 ## Rewrite after-posting values
@@ -432,7 +435,9 @@ quantity must be fields of the line):
 - `{ "from": "document", ... }`: the lines of a document of `collection` (its lines in
   `linesField`) that matches `condition`, with `fields` copied from each source line
   (line field: source line field; the item is needed) and the quantity set to what is
-  left of `qty`: less what the posted documents of this profile took from that line.
+  left of `qty`: less what the posted documents of this profile took from that line (a
+  landed cost gets the whole quantity: it takes nothing). A copied field may come from the
+  source document with `doc.` (`"warehouse": "doc.warehouse"`).
   `lineLink`, a many-to-one field of the line to the source's lines, keeps where each
   line came from; `link`, an optional many-to-one field of the document, is set to the
   source document. Drafts and cancelled documents take nothing; lines with nothing left
@@ -451,7 +456,8 @@ View permission of its collection, within its data scope. `profileInfo` lists a
 profile's sources (`getItemsFrom`: `index`, `from`, `title`, `collection`). In the
 dialog the user chooses whether the new lines replace the form's lines or are added to
 them (only those not there yet: the same item, or the same source line); lines kept from
-another source document are refused. Pages made by the plugin have the button in their
+another source document are refused, except in a landed cost, which may take the lines of
+several receipts (it sets no `link`). Pages made by the plugin have the button in their
 forms; it shows while the profile has sources. On another form, add it from the form's
 Actions.
 
@@ -462,8 +468,8 @@ shelf: each line gives the item, its warehouse and the quantity counted (zero or
 Posting compares each line with the stock on the books and posts only the difference,
 as ERPNext's Stock Reconciliation and Odoo's inventory adjustment do (SAP's physical
 inventory document posts its differences the same way). The built-in type is `CNT`,
-"Physical inventory"; an installation from before it adds it under Transaction types
-(action Count).
+"Physical inventory". Built-in types a newer version ships are added when the server
+starts.
 
 - A shortage leaves at the moving average, as an issue does.
 - Stock found comes in at the moving average, or at the line's unit cost when it has
@@ -483,6 +489,45 @@ stock ledger and the movement summary (a shortage in Out, stock found in In).
 To count from a sheet, export the warehouse's rows of `mhd_stock_balances` (the Stock
 balances page, filtered by warehouse), write the counted quantities, and bring the
 lines in with the Import button of the count's lines, as for opening balances.
+
+## Landed costs and revaluation
+
+Two actions change the stock value and not the quantity: their moves have a quantity of
+zero and a unit cost of zero, and the average cost follows the new value.
+
+**Landed cost** (`landedCost`, built-in type `LC`), as ERPNext's Landed Cost Voucher,
+Odoo's landed costs and SAP's subsequent delivery costs: freight, customs duty and other
+charges added to goods already received. Each line names the item, the warehouse, the
+quantity received (`qty`) and its share of the charges (`amount`), usually from the
+receipts' lines with **Get items from** (the whole quantity, from as many receipts as
+needed; copy the warehouse with `doc.warehouse` when it is on the receipt). The profile's
+`landedCost` spreads the document's charges (`total`, a field of the document) over the
+lines:
+
+- `allocation`: `quantity` (by each line's quantity), `value` (by quantity × unit cost,
+  from `unitCost`, which it then needs) or `manual` (the amounts as entered; with a
+  `total`, they must add up to it, else `CHARGES_MISMATCH`). The default is `quantity`;
+  without `landedCost`, the amounts are entered by hand.
+- `allocationField`: a document field whose value (`quantity`, `value` or `manual`)
+  chooses for each document instead.
+- Spread, the shares are rounded to the cent, the last line with a share taking what is
+  left, and written to the lines' `amount` when posted. Preview shows them.
+- With an exchange rate, the amounts are in the document's currency and are multiplied
+  by it.
+
+A line's charge goes to the stock as far as the goods are still on hand: with 10 received
+and 4 left, 4/10 of it. The lines of one item, warehouse and dimensions are taken
+together. The share of goods already issued is the move's `variance`, for the cost side
+to book (it is in the Inventory event). Cancel posting reverses the value, and the
+variance.
+
+**Revaluation** (`revalue`, built-in type `REV`, "Inventory revaluation"), as SAP's price
+change and Odoo's inventory revaluation: each line's `amount` is added to the value of the
+stock on hand (negative to take value off); the profile needs no quantity. An item with
+no stock is refused (`NO_STOCK`), and so is a value below zero.
+
+Both actions appear in the stock ledger and the movement summary (in In, or Out for value
+taken off); the Available column has nothing to check.
 
 ## Reorder levels
 
@@ -611,4 +656,6 @@ Rules that keep the figures consistent:
 | `COUNT_COST_MISSING`                                     | 400       | Stock found by a count, of an item with no average cost in the warehouse, without a unit cost |
 | `DUPLICATE_REORDER_LEVEL`                                | 409       | A second reorder level for the same item and warehouse                                        |
 | `REORDER_LEVELS_IN_USE`                                  | 409       | Other items or warehouses collection chosen while reorder levels are set                      |
+| `NO_STOCK`                                               | 409       | A revaluation of an item with no stock in the warehouse                                       |
+| `CHARGES_MISMATCH`                                       | 400       | Landed cost amounts entered by hand that do not add up to the charges total                   |
 | `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing                                 |

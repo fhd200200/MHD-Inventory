@@ -167,7 +167,7 @@ export class ItemsFetcher {
         const dimensions = (b.dimensions ?? {}) as Row;
         return {
           [config.line.item]: items.records.get(String(b.item)),
-          [config.line.qty]: null,
+          ...(config.line.qty ? { [config.line.qty]: null } : {}),
           ...Object.fromEntries(
             dimRecords.map((d) => {
               const value = dimensions[d.name];
@@ -191,7 +191,8 @@ export class ItemsFetcher {
   /**
    * The lines of a source document with what is left of each: its quantity less what
    * posted documents of this profile took from it (as ERPNext's received quantity of a
-   * purchase order line). Lines with nothing left are left out.
+   * purchase order line). Lines with nothing left are left out. With `whole`, each
+   * line's own quantity, as a landed cost spreads its charges over what was received.
    */
   async fromDocument(
     actor: Actor,
@@ -199,6 +200,8 @@ export class ItemsFetcher {
     source: Extract<GetItemsSource, { from: "document" }>,
     sourceKey: string | number,
     transaction: Transaction,
+    /** The whole quantity of each line, not what is left (a landed cost takes nothing). */
+    whole = false,
   ): Promise<{
     lines: Row[];
     match: MatchField[];
@@ -227,12 +230,14 @@ export class ItemsFetcher {
       order: [[linePk, "ASC"]],
       transaction,
     });
-    const taken = await this.taken(
-      profile,
-      source,
-      sourceLines.map((l: Model) => l.get(linePk) as string | number),
-      transaction,
-    );
+    const taken = whole
+      ? new Map<string, bigint>()
+      : await this.taken(
+          profile,
+          source,
+          sourceLines.map((l: Model) => l.get(linePk) as string | number),
+          transaction,
+        );
 
     // What was taken is in base units; what is left, in the source line's unit: the unit
     // the new line gets when the source gives its conversion factor too.
@@ -242,7 +247,12 @@ export class ItemsFetcher {
     const left = sourceLines
       .map((line: Model) => {
         const id = String(line.get(linePk));
-        const f = sourceFactor ? line.get(sourceFactor) : null;
+        // A factor copied from the source document (`doc.x`) is read from it.
+        const f = !sourceFactor
+          ? null
+          : sourceFactor.startsWith("doc.")
+            ? doc.get(sourceFactor.slice(4))
+            : line.get(sourceFactor);
         const qty = parse(String(line.get(source.qty) ?? 0), QTY_SCALE);
         const leftBase = toBase(qty, f) - (taken.get(id) ?? 0n);
         const left = leftBase === toBase(qty, f) ? qty : fromBase(leftBase, f);
@@ -255,11 +265,16 @@ export class ItemsFetcher {
     const copied = await Promise.all(
       Object.entries(source.fields).map(async ([to, from]) => {
         const field = fieldOf(this.db, lineCollection, to);
-        const fromField = fieldOf(this.db, linesField.target, from);
-        const raw = (line: Model) =>
-          fromField?.type === "belongsTo" && fromField.foreignKey
-            ? line.get(fromField.foreignKey)
-            : line.get(from);
+        // `doc.x`: a field of the source document, the same for each of its lines.
+        const onDoc = from.startsWith("doc.");
+        const name = onDoc ? from.slice(4) : from;
+        const fromField = fieldOf(this.db, onDoc ? source.collection : linesField.target, name);
+        const raw = (line: Model) => {
+          const record = onDoc ? doc : line;
+          return fromField?.type === "belongsTo" && fromField.foreignKey
+            ? record.get(fromField.foreignKey)
+            : record.get(name);
+        };
         const records =
           field?.type === "belongsTo"
             ? (
@@ -279,14 +294,15 @@ export class ItemsFetcher {
     );
     const lines = left.map(({ line, qty }) => ({
       ...Object.fromEntries(copied.map((c) => [c.to, c.value(line)])),
-      [profile.config.line.qty]: trim(qty),
+      [profile.config.line.qty as string]: trim(qty),
       [source.lineLink]: { [linePk]: line.get(linePk) },
     }));
     return {
       lines,
       // A line already in the form came from the same source line.
       match: [this.matchField(lineCollection, source.lineLink)],
-      document: source.link ? { field: source.link, key: pk, value: plain(doc) } : null,
+      // A landed cost may take lines from several receipts: it links to none of them.
+      document: source.link && !whole ? { field: source.link, key: pk, value: plain(doc) } : null,
     };
   }
 
@@ -305,7 +321,7 @@ export class ItemsFetcher {
       sourceKey?: string;
     };
     const link = fieldOf(this.db, lines.target, source.lineLink) as { foreignKey: string };
-    const qtyField = profile.config.line.qty;
+    const qtyField = profile.config.line.qty as string;
     const factor = profile.config.line.factor;
     const factorField = factor && !factor.startsWith("doc.") ? factor : null;
     const rows = await this.db.getModel(lines.target).findAll({

@@ -25,10 +25,14 @@ interface Values {
   item: string;
   warehouse: string;
   toWarehouse?: string;
-  qty: string;
+  qty?: string;
   factor?: string;
   unitCost?: string;
   exchangeRate?: string;
+  amount?: string;
+  chargesTotal?: string;
+  allocation?: "quantity" | "value" | "manual";
+  allocationField?: string;
   lineConditionField?: string;
   lineConditionValues?: string[];
   attributes: Pair[];
@@ -90,6 +94,7 @@ function initial(profile: ProfileRow | null): Partial<Values> {
       attributes: [],
       dimensions: [],
       sources: [],
+      allocation: "quantity",
     };
   }
   const c = profile.config;
@@ -108,10 +113,14 @@ function initial(profile: ProfileRow | null): Partial<Values> {
     item: c.line.item,
     warehouse: c.line.warehouse,
     toWarehouse: c.line.toWarehouse ?? undefined,
-    qty: c.line.qty,
+    qty: c.line.qty ?? undefined,
     factor: c.line.factor ?? undefined,
     unitCost: c.line.unitCost ?? undefined,
     exchangeRate: c.line.exchangeRate ?? undefined,
+    amount: c.line.amount ?? undefined,
+    chargesTotal: c.landedCost?.total ?? undefined,
+    allocation: c.landedCost?.allocation ?? "quantity",
+    allocationField: c.landedCost?.allocationField ?? undefined,
     lineConditionField: c.lineCondition?.field ?? undefined,
     lineConditionValues: c.lineCondition?.values ?? undefined,
     attributes: toPairs(c.attributes),
@@ -141,11 +150,15 @@ export function ProfileEditor(props: {
   const linesField = Form.useWatch("linesField", form) ?? profile?.config.linesField;
   const typeCode = Form.useWatch("transactionType", form) ?? profile?.transactionType;
   const lineConditionField = Form.useWatch("lineConditionField", form);
+  const allocation = Form.useWatch("allocation", form);
+  const allocationField = Form.useWatch("allocationField", form);
 
   const doc = metadata.collections.find((c) => c.name === collectionName);
   const linesTarget = doc?.fields.find((f) => f.name === linesField)?.target;
   const lines = metadata.collections.find((c) => c.name === linesTarget);
   const action = metadata.transactionTypes.find((x) => x.code === typeCode)?.action;
+  /** Landed costs and revaluations change the stock value, not the quantity. */
+  const valueAction = action === "landedCost" || action === "revalue";
 
   const option = (f: { name: string; title: string }, prefix = "") => ({
     value: `${prefix}${f.name}`,
@@ -231,11 +244,20 @@ export function ProfileEditor(props: {
             item: v.item,
             warehouse: v.warehouse,
             toWarehouse: orNull(v.toWarehouse),
-            qty: v.qty,
+            qty: action === "revalue" ? null : orNull(v.qty),
             factor: orNull(v.factor),
             unitCost: orNull(v.unitCost),
             exchangeRate: orNull(v.exchangeRate),
+            amount: valueAction ? orNull(v.amount) : null,
           },
+          landedCost:
+            action === "landedCost"
+              ? {
+                  total: orNull(v.chargesTotal),
+                  allocation: v.allocation ?? "quantity",
+                  allocationField: orNull(v.allocationField),
+                }
+              : null,
           lineCondition:
             v.lineConditionField && v.lineConditionValues?.length
               ? { field: v.lineConditionField, values: v.lineConditionValues }
@@ -311,7 +333,14 @@ export function ProfileEditor(props: {
               (f) => f.name === value.linesField,
             )?.target;
             const sourceLines = metadata.collections.find((c) => c.name === sourceLinesTarget);
-            const sourceLineFields = valueFields(sourceLines).map((f) => option(f));
+            // The source line's fields, then its document's (such as a receipt's warehouse).
+            const sourceLineFields = [
+              { label: t("Source line"), options: valueFields(sourceLines).map((f) => option(f)) },
+              {
+                label: t("Source document"),
+                options: valueFields(source).map((f) => option(f, "doc.")),
+              },
+            ];
             return (
               <div
                 key={item.key}
@@ -434,7 +463,7 @@ export function ProfileEditor(props: {
                     <Form.Item
                       label={t("Copied fields")}
                       tooltip={t(
-                        "Line fields filled from the source line, such as the item and the unit cost from the price. The item is needed.",
+                        "Line fields filled from the source line, such as the item and the unit cost from the price, or from the source document (doc.), such as its warehouse. The item is needed.",
                       )}
                     >
                       <Form.List name={[item.name, "fields"]}>
@@ -529,7 +558,7 @@ export function ProfileEditor(props: {
           name="transactionType"
           label={t("Transaction type")}
           tooltip={t(
-            "What posting does to the stock (receive, issue, transfer, adjust or count) and the code on each stock move.",
+            "What posting does to the stock (receive, issue, transfer, adjust, count, landed cost or revaluation) and the code on each stock move.",
           )}
           rules={required}
         >
@@ -649,14 +678,38 @@ export function ProfileEditor(props: {
               <Select options={refs} showSearch style={{ width: 260 }} />
             </Form.Item>
           )}
-          <Form.Item
-            name="qty"
-            label={t("Quantity")}
-            tooltip={t("The line field with the quantity, in the line's unit.")}
-            rules={required}
-          >
-            <Select options={refs} showSearch style={{ width: 260 }} />
-          </Form.Item>
+          {action !== "revalue" && (
+            <Form.Item
+              name="qty"
+              label={t("Quantity")}
+              tooltip={
+                action === "landedCost"
+                  ? t("The quantity received: the line's charge is spread over it.")
+                  : t("The line field with the quantity, in the line's unit.")
+              }
+              rules={required}
+            >
+              <Select options={refs} showSearch style={{ width: 260 }} />
+            </Form.Item>
+          )}
+          {valueAction && (
+            <Form.Item
+              name="amount"
+              label={t("Amount")}
+              tooltip={
+                action === "landedCost"
+                  ? t(
+                      "The line field with the line's share of the charges. Spread by quantity or value, posting writes the share here; by hand, enter it.",
+                    )
+                  : t(
+                      "The line field with the value added to the stock; a negative amount takes value off.",
+                    )
+              }
+              rules={required}
+            >
+              <Select options={lineFields} showSearch style={{ width: 260 }} />
+            </Form.Item>
+          )}
           <Form.Item
             name="factor"
             label={t("Conversion factor")}
@@ -668,7 +721,9 @@ export function ProfileEditor(props: {
             name="unitCost"
             label={t("Unit cost")}
             rules={action === "receive" ? required : []}
-            tooltip={t("Receipts need it; adjustments and counts use it when given.")}
+            tooltip={t(
+              "Receipts need it; adjustments and counts use it when given. A landed cost spread by value uses it.",
+            )}
           >
             <Select options={refs} showSearch allowClear style={{ width: 260 }} />
           </Form.Item>
@@ -710,6 +765,60 @@ export function ProfileEditor(props: {
           "dimensions",
           t("Stock dimensions"),
           t("They split the stock balance, such as project stock."),
+        )}
+
+        {action === "landedCost" && (
+          <>
+            <Divider>{t("Landed cost")}</Divider>
+            <Space wrap>
+              <Form.Item
+                name="chargesTotal"
+                label={t("Charges total")}
+                tooltip={t(
+                  "The document field with the total of the charges (freight, customs duty, insurance). Needed to spread them; by hand, the lines' amounts must add up to it.",
+                )}
+                rules={allocation !== "manual" || allocationField ? required : []}
+              >
+                <Select
+                  options={numberFields.map((o) => ({ ...o, value: `doc.${o.value}` }))}
+                  allowClear
+                  style={{ width: 260 }}
+                />
+              </Form.Item>
+              <Form.Item
+                name="allocation"
+                label={t("Distribute charges based on")}
+                tooltip={t(
+                  "Quantity: by each line's quantity. Value: by quantity times unit cost. Manually: each line's amount as entered.",
+                )}
+              >
+                <Select
+                  style={{ width: 200 }}
+                  options={[
+                    { value: "quantity", label: t("Quantity") },
+                    { value: "value", label: t("Value") },
+                    { value: "manual", label: t("Distribute manually") },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item
+                name="allocationField"
+                label={t("Chosen on the document (optional)")}
+                tooltip={t(
+                  "A document field whose value (quantity, value or manual) chooses for each document instead.",
+                )}
+              >
+                <Select options={docFields} allowClear showSearch style={{ width: 260 }} />
+              </Form.Item>
+            </Space>
+            <Alert
+              type="info"
+              style={{ marginBottom: 12 }}
+              message={t(
+                "The charges go to the stock received, as far as it is still on hand. The share of goods already issued is kept as the move's variance.",
+              )}
+            />
+          </>
         )}
 
         <Divider>{t("After posting")}</Divider>

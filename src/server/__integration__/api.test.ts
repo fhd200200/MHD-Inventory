@@ -614,7 +614,7 @@ describe("settings", () => {
     expect(change.error?.code).toBe("INVALID_INPUT");
     const bad = await call(root, "saveType", { code: "bad code", title: "x", action: "issue" });
     expect(bad.status).toBe(400);
-    expect((await call(root, "listTypes")).data).toHaveLength(8);
+    expect((await call(root, "listTypes")).data).toHaveLength(10);
   });
 });
 

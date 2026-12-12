@@ -12,8 +12,23 @@ import {
 } from "./valuation";
 
 /** The fixed actions; transaction types are defined on top of them. */
-export const ACTIONS = ["receive", "issue", "transfer", "adjust", "count"] as const;
+export const ACTIONS = [
+  "receive",
+  "issue",
+  "transfer",
+  "adjust",
+  "count",
+  "landedCost",
+  "revalue",
+] as const;
 export type Action = (typeof ACTIONS)[number];
+
+/**
+ * Actions that change the stock value and not the quantity: a landed cost (freight,
+ * duty and other charges added to received goods) and a revaluation. Their moves have
+ * a quantity of zero.
+ */
+export const VALUE_ACTIONS: ReadonlySet<Action> = new Set(["landedCost", "revalue"]);
 
 /** A document line, as read from the document through its profile. */
 export interface LineInput {
@@ -39,6 +54,12 @@ export interface LineInput {
    * default).
    */
   unitCost?: string | number | null;
+  /**
+   * Landed costs and revaluations: the value the line adds to the stock, in base
+   * currency (a revaluation may take value off with a negative amount). A landed cost
+   * line's quantity is the quantity received, which its charge is spread over.
+   */
+  amount?: string | number | null;
 }
 
 export interface PostingRequest {
@@ -175,16 +196,38 @@ export function planPosting(
   }
 
   const state = new State(current, rules, postingDate);
+  if (request.action === "landedCost") {
+    planLandedCost(request.lines, state);
+    return state.result();
+  }
   // A count: the line that counted each balance, so a balance is counted once.
   const counted = new Map<string, number>();
   request.lines.forEach((line, index) => {
-    const label = `Line ${index + 1}`;
-    const lineId = checkId(line.lineId, `${label}: line id`);
-    const item = checkId(line.item, `${label}: item`);
-    const warehouse = checkId(line.warehouse, `${label}: warehouse`);
-    const dimensions = normalizeDimensions(line.dimensions);
-    const attributes = normalizeDimensions(line.attributes);
-    const at = { item, warehouse, dimKey: dimKeyOf(dimensions) };
+    const { label, at, base, warehouse } = readLine(line, index);
+    if (request.action === "revalue") {
+      const value = amount(line.amount, VALUE_SCALE, `${label}: amount`);
+      if (value === 0n) throw new InventoryError("INVALID_INPUT", `${label}: amount is zero.`);
+      const before = state.balance(at);
+      // As SAP's MR22 and Odoo's revaluation: only stock on hand carries the value.
+      if (before.qty <= 0n) {
+        throw new InventoryError(
+          "NO_STOCK",
+          `${label}: item ${at.item} has no stock in warehouse ${at.warehouse} to revalue.`,
+          409,
+          { line: index + 1, ...at },
+        );
+      }
+      if (before.value + value < 0n) {
+        throw new InventoryError(
+          "INVALID_INPUT",
+          `${label}: the stock value of item ${at.item} would go below zero.`,
+          400,
+          { line: index + 1, ...at, value: format(before.value, VALUE_SCALE) },
+        );
+      }
+      state.value(at, base, value, 0n);
+      return;
+    }
     // A count line left empty (as "Get items from" fills them) was not counted yet.
     if (request.action === "count" && isEmpty(line.qty)) {
       throw new InventoryError(
@@ -195,7 +238,6 @@ export function planPosting(
       );
     }
     const q = amount(line.qty, QTY_SCALE, `${label}: quantity`);
-    const base = { lineId, dimensions, attributes };
 
     switch (request.action) {
       case "receive": {
@@ -284,6 +326,101 @@ export function planPosting(
   return state.result();
 }
 
+/** A line's id, key and what its moves carry; refuses a line without them. */
+function readLine(line: LineInput, index: number) {
+  const label = `Line ${index + 1}`;
+  const lineId = checkId(line.lineId, `${label}: line id`);
+  const item = checkId(line.item, `${label}: item`);
+  const warehouse = checkId(line.warehouse, `${label}: warehouse`);
+  const dimensions = normalizeDimensions(line.dimensions);
+  const attributes = normalizeDimensions(line.attributes);
+  const at = { item, warehouse, dimKey: dimKeyOf(dimensions) };
+  return { label, warehouse, at, base: { lineId, dimensions, attributes } };
+}
+
+/**
+ * A landed cost: each line's charge goes to the stock it was received into, as far as
+ * that stock is still on hand. The share of goods already issued cannot be added to
+ * them any more: it is the move's variance, for the cost side to book (as ERPNext's
+ * Landed Cost Voucher and Odoo's landed costs on goods already out).
+ *
+ * The lines of one balance are taken together: with 10 received over two lines and
+ * 4 left, 4/10 of their charges go to the stock.
+ */
+function planLandedCost(lines: LineInput[], state: State): void {
+  const read = lines.map((line, index) => {
+    const { label, at, base } = readLine(line, index);
+    const q = amount(line.qty, QTY_SCALE, `${label}: quantity`);
+    positive(q, label);
+    return { at, base, q, charge: amount(line.amount, VALUE_SCALE, `${label}: amount`) };
+  });
+  const groups = new Map<string, { at: StockKey; lines: typeof read }>();
+  for (const line of read) {
+    const group = groups.get(keyString(line.at)) ?? { at: line.at, lines: [] };
+    group.lines.push(line);
+    groups.set(keyString(line.at), group);
+  }
+  for (const { at, lines: group } of groups.values()) {
+    const received = group.reduce((sum, l) => sum + l.q, 0n);
+    const total = group.reduce((sum, l) => sum + l.charge, 0n);
+    const onHand = state.balance(at).qty;
+    const kept = onHand <= 0n ? 0n : onHand < received ? onHand : received;
+    const share = (v: bigint) => mulDiv(money(v), qty(kept), qty(received), VALUE_SCALE);
+    // The last line takes what is left, so the shares add up to the group's.
+    let left = share(total);
+    group.forEach((line, i) => {
+      const applied = i === group.length - 1 ? left : share(line.charge);
+      left -= applied;
+      if (line.charge === 0n && applied === 0n) return;
+      state.value(line.at, line.base, applied, line.charge - applied);
+    });
+  }
+}
+
+const qty = (v: bigint) => ({ value: v, scale: QTY_SCALE });
+const money = (v: bigint) => ({ value: v, scale: VALUE_SCALE });
+
+/**
+ * Spreads a charge over lines by their quantity or their value (quantity × unit cost),
+ * as ERPNext's "Distribute Charges Based On": rounded to the cent, the last line with a
+ * share taking what is left, so the amounts add up to the charge.
+ */
+export function allocateCharge(
+  charge: bigint,
+  lines: Array<{ qty: bigint; unitCost: bigint }>,
+  basis: "quantity" | "value",
+): bigint[] {
+  const weights = lines.map((l) =>
+    basis === "quantity"
+      ? l.qty > 0n
+        ? l.qty
+        : 0n
+      : l.qty > 0n && l.unitCost > 0n
+        ? l.qty * l.unitCost // exact: not rounded to the cent
+        : 0n,
+  );
+  const sum = weights.reduce((a, b) => a + b, 0n);
+  if (sum === 0n) {
+    throw new InventoryError(
+      "INVALID_INPUT",
+      basis === "quantity"
+        ? "The lines have no quantity to spread the charges over."
+        : "The lines have no value to spread the charges over.",
+    );
+  }
+  const last = weights.map((w) => w > 0n).lastIndexOf(true);
+  let left = charge;
+  return weights.map((w, i) => {
+    if (w === 0n) return 0n;
+    const share =
+      i === last
+        ? left
+        : mulDiv(money(charge), { value: w, scale: 0 }, { value: sum, scale: 0 }, VALUE_SCALE);
+    left -= share;
+    return share;
+  });
+}
+
 /** A move of an earlier posting, to be reversed. Amounts are scaled integers. */
 export interface PostedMove extends StockKey {
   id: string;
@@ -292,6 +429,8 @@ export interface PostedMove extends StockKey {
   attributes: Dimensions;
   qty: bigint;
   value: bigint;
+  /** What the move could not put on the stock (a landed cost's share of issued goods). */
+  variance?: bigint;
 }
 
 /**
@@ -315,21 +454,26 @@ export function planReversal(
       attributes: move.attributes,
       reversalOf: move.id,
     };
-    state.apply(key, base, -move.qty, -move.value);
+    const reversal = state.apply(key, base, -move.qty, -move.value);
+    // A value move's variance was part of its amount (a landed cost's share of goods
+    // already issued): the reversal takes it back too, so the amounts net to zero.
+    if (move.qty === 0n && move.variance) reversal.variance -= move.variance;
   }
   return state.result();
 }
 
 const abs = (v: bigint): bigint => (v < 0n ? -v : v);
 
-/** Value per unit of one move, at cost scale. */
+/** Value per unit of one move, at cost scale; zero for a value move (no quantity). */
 const unitCostOf = (value: bigint, q: bigint): bigint =>
-  mulDiv(
-    { value: abs(value), scale: VALUE_SCALE },
-    { value: 1n, scale: 0 },
-    { value: abs(q), scale: QTY_SCALE },
-    COST_SCALE,
-  );
+  q === 0n
+    ? 0n
+    : mulDiv(
+        { value: abs(value), scale: VALUE_SCALE },
+        { value: 1n, scale: 0 },
+        { value: abs(q), scale: QTY_SCALE },
+        COST_SCALE,
+      );
 
 function positive(q: bigint, label: string): void {
   if (q <= 0n) throw new InventoryError("INVALID_INPUT", `${label}: quantity must be positive.`);
@@ -381,6 +525,13 @@ class State {
 
   inflow(key: StockKey, base: MoveBase, q: bigint, value: bigint) {
     return this.apply(key, base, q, value);
+  }
+
+  /** A value move: no quantity; `extraVariance` is the part of the amount kept off the stock. */
+  value(key: StockKey, base: MoveBase, value: bigint, extraVariance: bigint) {
+    const move = this.apply(key, base, 0n, value);
+    move.variance += extraVariance;
+    return move;
   }
 
   apply(key: StockKey, base: MoveBase, deltaQty: bigint, intendedValue: bigint): PlannedMove {

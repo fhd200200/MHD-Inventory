@@ -198,6 +198,7 @@ export class Ledger {
         attributes: (m.attributes ?? {}) as Dimensions,
         qty: parse(String(m.qty), QTY_SCALE),
         value: parse(String(m.value), VALUE_SCALE),
+        variance: parse(String(m.variance ?? 0), VALUE_SCALE),
       };
     });
     const balances = await this.lock(moves, transaction);
