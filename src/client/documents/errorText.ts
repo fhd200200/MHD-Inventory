@@ -1,14 +1,22 @@
 import type { TFunction } from "i18next";
 import type { ApiError } from "../api";
 
+import { amount, money } from "./MovesTable";
+
 /** A translated message for the server's error codes; the server's text otherwise. */
-export function errorText(t: TFunction, error: ApiError): string {
+export function errorText(translate: TFunction, error: ApiError): string {
+  // The message is shown as text, never as HTML: names such as "A & B" stay as they are.
+  const t = (key: string, values: Record<string, string> = {}) =>
+    translate(key, { ...values, interpolation: { escapeValue: false } }) as string;
   const raw = (error.details ?? {}) as Record<string, string>;
-  // Names of the item and warehouse when the server found them, else their keys.
+  // Names of the item and warehouse when the server found them, else their keys; quantities
+  // and amounts as the tables show them ("75", not "75.0000").
   const d = {
     ...raw,
     item: raw.itemLabel ?? raw.item,
     warehouse: raw.warehouseLabel ?? raw.warehouse,
+    ...numbers(raw, ["available", "needed", "left"], amount),
+    ...numbers(raw, ["lines", "total"], money),
   } as Record<string, string>;
   switch (error.code) {
     case "INSUFFICIENT_STOCK":
@@ -95,4 +103,19 @@ export function errorText(t: TFunction, error: ApiError): string {
     default:
       return error.status === 403 ? t("You do not have permission to do this.") : error.message;
   }
+}
+
+/** The given details formatted, when they are numbers; others are left out. */
+function numbers(
+  raw: Record<string, unknown>,
+  keys: string[],
+  format: (value: string) => string,
+): Record<string, string> {
+  return Object.fromEntries(
+    keys.flatMap((k) => {
+      const v = raw[k];
+      const s = typeof v === "number" ? String(v) : v;
+      return typeof s === "string" && /^-?\d+(\.\d+)?$/.test(s) ? [[k, format(s)]] : [];
+    }),
+  );
 }

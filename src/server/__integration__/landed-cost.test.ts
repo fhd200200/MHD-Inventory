@@ -342,6 +342,36 @@ describe("landed cost", () => {
     expect(await stock(CEMENT)).toEqual([30, 390]);
   });
 
+  it("refuses a post whose charges changed after the preview, even off the stock", async () => {
+    // No cement left in Site: the whole charge is variance, and the stock value stays 0.
+    const id = await makeDoc("charges", { total: "100", allocation: "quantity" }, [
+      { item_id: CEMENT, warehouse_id: SITE, quantity: "30", unit_cost: "10" },
+    ]);
+    const preview = async () => {
+      const res = await call(root, "preview", { collection: "charges", filterByTk: id });
+      expect(res.status, JSON.stringify(res.error)).toBe(200);
+      return res.data as { planKey: string; moves: Array<{ value: string; variance: string }> };
+    };
+    const seen = await preview();
+    expect(seen.moves.map((m) => [Number(m.value), Number(m.variance)])).toEqual([[0, 100]]);
+    await app.db.getRepository("charges").update({ filterByTk: id, values: { total: "200" } });
+    const stale = await call(root, "post", {
+      collection: "charges",
+      filterByTk: id,
+      planKey: seen.planKey,
+    });
+    expect([stale.status, stale.error?.code]).toEqual([409, "PLAN_CHANGED"]);
+    const fresh = await preview();
+    expect(fresh.moves.map((m) => [Number(m.value), Number(m.variance)])).toEqual([[0, 200]]);
+    const ok = await call(root, "post", {
+      collection: "charges",
+      filterByTk: id,
+      planKey: fresh.planKey,
+    });
+    expect(ok.status, JSON.stringify(ok.error)).toBe(200);
+    expect(await stock(CEMENT, SITE)).toEqual([0, 0]);
+  });
+
   it("takes amounts entered by hand, which must add up to the total", async () => {
     const id = await makeDoc("charges", { total: "10", allocation: "manual" }, [
       { item_id: CEMENT, warehouse_id: MAIN, quantity: "30", unit_cost: "10", amount: "4" },

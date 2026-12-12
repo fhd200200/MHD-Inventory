@@ -33,12 +33,16 @@ export function sumMoney(values: string[]): string {
   return `${cents < 0n ? "-" : ""}${abs / 100n}.${String(abs % 100n).padStart(2, "0")}`;
 }
 
-/** The moves of a posting (or a preview): item, warehouse, quantity, cost and value. */
+/**
+ * The moves of a posting (or a preview): item, warehouse, quantity, cost and value, and the
+ * variance when a move has one (such as a landed cost's share of goods already issued).
+ */
 export function MovesTable({ moves, after = false }: { moves: Move[]; after?: boolean }) {
   const { t } = useTranslation(NS);
   const signed = (v: string) => (
     <Typography.Text type={v.startsWith("-") ? "danger" : "success"}>{amount(v)}</Typography.Text>
   );
+  const variance = moves.some((m) => m.variance && !/^-?0*(\.0*)?$/.test(m.variance));
   return (
     <Table<Move>
       size="small"
@@ -65,6 +69,16 @@ export function MovesTable({ moves, after = false }: { moves: Move[]; after?: bo
           align: "end",
           render: (v: string) => money(v),
         },
+        ...(variance
+          ? [
+              {
+                title: t("Variance"),
+                dataIndex: "variance",
+                align: "end" as const,
+                render: (v: string) => money(v),
+              },
+            ]
+          : []),
         ...(after
           ? [
               {

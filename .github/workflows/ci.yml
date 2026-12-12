@@ -27,8 +27,12 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run coverage
-      # Only runtime dependencies ship with the plugin; NocoBase itself is a dev/peer dependency.
+      # Runtime dependencies; NocoBase itself is a dev/peer dependency.
       - run: npm audit --omit=dev --audit-level=high
+      # The packages the build copies into the plugin (exceljs, zod…) are devDependencies,
+      # so the audit above misses them: check those against dist/bundled.json.
+      - run: npm run build
+      - run: npm run audit:bundled
 
   integration:
     name: Integration (${{ matrix.db }})

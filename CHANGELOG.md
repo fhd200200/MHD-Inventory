@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- The preview shows a **Variance** column when a move has one, such as a landed cost's share of goods already issued.
+- CI also audits the npm packages the build copies into the plugin (exceljs, zod and their dependencies), which `npm audit --omit=dev` does not see, as they are devDependencies. The build lists them in `dist/bundled.json`; `npm run audit:bundled` fails on a high or critical advisory. One is allowed, with its reason: unzipper's Zip Slip (GHSA-2756-j7rr-9464), which exceljs 4.4.0, its latest release, uses only to read workbooks, and the plugin only writes them.
+
+### Fixed
+
+- A post with a preview's `planKey` is refused (`PLAN_CHANGED`) when the move's attributes (such as the project) or its variance changed since the preview, not only its quantity, cost or value. Before, a landed cost on goods already issued could post a different total than the one previewed.
+- Error messages show names as they are ("A & B", not "A &amp; B") and quantities as the tables do ("75 available", not "75.0000"); amounts with two decimals.
+
 ## [0.1.0-alpha.15] - 2026-12-12
 
 ### Changed
