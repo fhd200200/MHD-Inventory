@@ -11,6 +11,7 @@ import {
 } from "./access";
 import { StockAgeingReport } from "./ageing";
 import { Availability } from "./availability";
+import { postCost } from "./costPosting";
 import { checkDate, InventoryError, type Action, type LineInput } from "./engine";
 import { eventOf, type EventSink } from "./events";
 import { ItemsFetcher } from "./getItems";
@@ -235,6 +236,13 @@ export class InventoryService {
       }
       const total = await this.writeBack(profile, action, doc, result, transaction, shares);
       await this.setStatus(profile, doc.key, config.statuses.posted, actor, transaction, total);
+      await postCost(
+        this.db,
+        (await this.settings.getReconciliation()).cost,
+        result,
+        { sourceCollection: profile.collectionName, sourceId: doc.key, postingDate },
+        transaction,
+      );
       const event = eventOf(result, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,
@@ -313,6 +321,13 @@ export class InventoryService {
         userId: actor.userId,
       });
       await this.setStatus(profile, doc.key, config.statuses.cancelled, actor, transaction);
+      await postCost(
+        this.db,
+        (await this.settings.getReconciliation()).cost,
+        result,
+        { sourceCollection: profile.collectionName, sourceId: doc.key, postingDate },
+        transaction,
+      );
       const event = eventOf(result, {
         sourceCollection: profile.collectionName,
         sourceId: doc.key,

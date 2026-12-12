@@ -278,6 +278,21 @@ export interface CostSource {
   dateField?: string | null;
   filter?: Record<string, unknown> | null;
   types: Record<string, CostSign>;
+  /** Cost posting: when set, posting a document of a type in `types` writes its cost entries. */
+  posting?: CostPosting | null;
+}
+
+/** A field of each cost entry and where its value comes from. */
+export interface CostValue {
+  field: string;
+  from: "attribute" | "document" | "fixed";
+  value: string;
+}
+
+export interface CostPosting {
+  moveField: string;
+  reversalField?: string | null;
+  values: CostValue[];
 }
 
 export interface ReconciliationSettings {

@@ -61,7 +61,7 @@ export function SettingsPage({ api }: { api: InventoryApi }) {
           { key: "settings", label: t("Stock settings"), children: <StockSettingsTab api={api} /> },
           {
             key: "reconciliation",
-            label: t("Consistency check"),
+            label: t("Cost entries"),
             children: <ReconciliationTab api={api} />,
           },
           { key: "pages", label: t("Pages"), children: <PagesTab api={api} /> },

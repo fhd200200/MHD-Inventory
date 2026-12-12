@@ -641,7 +641,7 @@ test("an administrator reconciles stock with cost", async ({ page, request }) =>
 
   await login(page, ADMIN.account, ADMIN.password);
   await page.goto("/admin/settings/mhd-inventory");
-  await page.getByRole("tab", { name: "Consistency check" }).click();
+  await page.getByRole("tab", { name: "Cost entries" }).click();
   const panel = page.locator(".ant-tabs-tabpane-active");
   await choose(panel, page, "Cost collection", "Costs (e2e_costs)");
   await choose(
@@ -710,6 +710,57 @@ test("an administrator reconciles stock with cost", async ({ page, request }) =>
     -120,
     "Differs",
   ]);
+});
+
+test("an administrator turns on cost posting", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Cost entries" }).click();
+  const panel = page.locator(".ant-tabs-tabpane-active");
+  await panel.getByLabel("Post cost automatically").click();
+  await choose(panel, page, "Stock move field", "Move (move_id)");
+  await panel.getByRole("button", { name: "Add field" }).click();
+  const row = panel.locator(".ant-space", { has: page.getByRole("button", { name: "Remove" }) });
+  await row.locator(".ant-select").first().click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Kind (kind)" })
+    .click();
+  await row.locator(".ant-select").nth(1).click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Fixed value" })
+    .click();
+  await row.locator(".ant-select-auto-complete input").fill("posted by inventory");
+  await docShot(page, "cost-posting-settings");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved.").first()).toBeVisible();
+  const saved = await admin<{ cost: Record<string, unknown> }>("mhdInventory:getReconciliation");
+  expect(saved.cost.posting).toEqual({
+    moveField: "move_id",
+    reversalField: null,
+    values: [{ field: "kind", from: "fixed", value: "posted by inventory" }],
+  });
+
+  // The cost workflow is off: the posting itself writes the entry, and the cancel its reversal.
+  const rcv5 = await newReceipt(request, "RCV-5");
+  const posted = await admin<{ moves: Array<{ id: string }> }>("mhdInventory:post", {
+    collection: "e2e_receipts",
+    filterByTk: rcv5.id,
+  });
+  await admin("mhdInventory:cancel", { collection: "e2e_receipts", filterByTk: rcv5.id });
+  const entries = (
+    await admin<Array<{ move_id: string; kind: string; amount: string; doc_id: string }>>(
+      "e2e_costs:list",
+    )
+  ).filter((e) => e.doc_id === String(rcv5.id));
+  expect(entries.map((e) => [e.kind, Number(e.amount)])).toEqual([
+    ["posted by inventory", 120],
+    ["posted by inventory", -120],
+  ]);
+  expect(entries[0]?.move_id).toBe(posted.moves[0]?.id);
+
+  // Back to the cost check alone, for the tests after this one.
+  await admin("mhdInventory:saveReconciliation", { cost: { ...saved.cost, posting: null } });
 });
 
 test("an administrator brings in opening stock from Excel", async ({ page, request }) => {
@@ -2007,7 +2058,7 @@ test("the storekeeper returns part of a receipt to the supplier", async ({ page,
 
   // Only 7 are left to return of that line.
   await row(page, "RET-2").getByRole("button", { name: "Post", exact: true }).click();
-  await expect(dialog).toContainText("Line 1: at most 7.0000 is left to return of that line.");
+  await expect(dialog).toContainText("Line 1: at most 7 is left to return of that line.");
   await docShot(page, "return-exceeded");
   await page.keyboard.press("Escape");
 

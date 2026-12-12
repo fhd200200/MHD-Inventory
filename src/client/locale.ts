@@ -303,8 +303,8 @@ export const AR: Record<string, string> = {
   balances: "رصيد",
   documents: "مستند",
   "Only the first 2,000 rows are listed.": "تُعرض أول 2,000 سطر فقط.",
-  "The cost check is not set up. An administrator sets where the cost entries are in Inventory settings, Consistency check.":
-    "مقارنة التكاليف غير مُعدّة. يحدد المسؤول مكان قيود التكاليف من إعدادات المخازن، مراجعة التطابق.",
+  "The cost check is not set up. An administrator sets where the cost entries are in Inventory settings, Cost entries.":
+    "مقارنة التكاليف غير مُعدّة. يحدد المسؤول مكان قيود التكاليف من إعدادات المخازن، قيود التكاليف.",
   "You cannot read the cost entries, so the cost check is not shown.":
     "ليس لديك صلاحية عرض قيود التكاليف، لذلك لا تظهر مقارنة التكاليف.",
   "Only the cost entries you can see are counted, so a difference may be an entry outside your access.":
@@ -328,8 +328,6 @@ export const AR: Record<string, string> = {
   "Stock value": "قيمة المخزون",
   "Cost value": "قيمة التكاليف",
   "Cost entries": "قيود التكاليف",
-  "The consistency check compares each stock document with its entries in your cost collection (written by a cost workflow). Choose where those entries are.":
-    "تقارن مراجعة التطابق كل مستند مخزون بقيوده في جدول التكاليف (التي يكتبها workflow التكاليف). حدد مكان هذه القيود.",
   "Cost collection": "جدول التكاليف",
   "Field with the document's collection": "الحقل الذي يحتوي جدول المستند",
   "Holds the name of the stock document's collection, such as issues.":
@@ -344,14 +342,36 @@ export const AR: Record<string, string> = {
   'A JSON filter, e.g. {"entry_type": "actual"}.': 'فلتر JSON، مثلًا {"entry_type": "actual"}.',
   'The filter must be a JSON filter, e.g. {"entry_type": "actual"}.':
     'يجب أن يكون الفلتر بصيغة JSON، مثلًا {"entry_type": "actual"}.',
-  "Transaction types to compare": "أنواع الحركات المراد مقارنتها",
-  "An issue lowers the stock value and is a positive cost: choose Opposite sign. Types without cost entries are not compared.":
-    'الصرف يُنقص قيمة المخزون ويُسجَّل تكلفةً موجبة: اختر "إشارة عكسية". الأنواع التي ليس لها قيود تكاليف لا تُقارن.',
+  "Choose where the cost entries of stock documents are. The consistency check compares each document with its entries; with Post cost automatically on, posting a document writes them too.":
+    "حدد مكان قيود التكاليف لمستندات المخزون. تقارن مراجعة التطابق كل مستند بقيوده، وعند تفعيل ترحيل التكاليف تلقائيًا يكتبها الترحيل أيضًا.",
+  "Post cost automatically": "ترحيل التكاليف تلقائيًا",
+  "Posting a document writes one cost entry per stock move, in the same transaction: if an entry cannot be written, nothing is posted. Cancelling writes the reversing entries. Turn off the cost workflows that wrote these entries before.":
+    "يكتب ترحيل المستند قيد تكاليف لكل حركة مخزون في العملية نفسها: إذا تعذرت كتابة قيد لا يُرحَّل شيء. ويكتب الإلغاء القيود العكسية. أوقف workflows التكاليف التي كانت تكتب هذه القيود من قبل.",
+  "Stock move field": "حقل حركة المخزون",
+  "Holds the stock move each entry is for, so a move never gets a second entry. Make it unique in the collection.":
+    "يحتوي حركة المخزون التي يخصها كل قيد، حتى لا تُسجَّل للحركة قيدان. اجعله فريدًا في الجدول.",
+  "Reversal field": "حقل القيد العكسي",
+  "A yes/no field set to yes on the entries a cancel writes.":
+    "حقل نعم/لا يُضبط على نعم في القيود التي يكتبها الإلغاء.",
+  "Other fields of each entry": "حقول القيد الأخرى",
+  "The document, amount, date and stock move are filled in already. A line attribute is set in the document profile (such as project or cost code); a fixed value of a link field is the linked record's ID.":
+    "المستند والمبلغ والتاريخ وحركة المخزون تُملأ تلقائيًا. خصائص البند تُحدد في ملف إعداد المستند (مثل المشروع أو بند التكلفة)، والقيمة الثابتة لحقل الربط هي رقم السجل المرتبط.",
+  "Add field": "إضافة حقل",
+  "Line attribute": "خاصية البند",
+  "Document field": "حقل في المستند",
+  "Fixed value": "قيمة ثابتة",
+  "Transaction types with cost entries": "أنواع الحركات التي لها قيود تكاليف",
+  "An issue lowers the stock value and is a positive cost: choose Opposite sign. Types without cost entries are not compared or posted.":
+    'الصرف يُنقص قيمة المخزون ويُسجَّل تكلفةً موجبة: اختر "إشارة عكسية". الأنواع التي ليس لها قيود تكاليف لا تُقارن ولا تُرحَّل.',
   "In cost": "في التكاليف",
-  "Not compared": "لا يُقارن",
+  "No cost entries": "بلا قيود تكاليف",
+  "Turn off the cost check and cost posting?": "إيقاف مقارنة التكاليف وترحيلها؟",
+  "Cost entries were already written for these stock moves, so nothing was posted.":
+    "قيود التكاليف لهذه الحركات مكتوبة من قبل، لذلك لم يُرحَّل شيء.",
+  "The cost entry could not be written, so nothing was posted: {{reason}}":
+    "تعذرت كتابة قيد التكاليف، لذلك لم يُرحَّل شيء: {{reason}}",
   "Opposite sign": "إشارة عكسية",
   "Same sign": "نفس الإشارة",
-  "Turn off the cost check?": "إيقاف مقارنة التكاليف؟",
   "Turn off": "إيقاف",
   "Opening balance": "رصيد افتتاحي",
   "Stock from before the system: only as the first move of an item in a warehouse, with a unit cost above zero.":
