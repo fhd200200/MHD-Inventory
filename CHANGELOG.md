@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.16] - 2026-12-12
+
 ### Changed
 
 - The preview shows a **Variance** column when a move has one, such as a landed cost's share of goods already issued.
