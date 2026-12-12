@@ -26,6 +26,7 @@ import { NS } from "./locale";
 import { BalancesTable } from "./stock/BalancesTable";
 import { LedgerTable } from "./stock/LedgerTable";
 import { MovementSummaryReport } from "./stock/MovementSummary";
+import { StockAgeingReport } from "./stock/StockAgeing";
 import { ReconciliationReport } from "./stock/ReconciliationReport";
 import { StockLedger } from "./stock/StockLedger";
 
@@ -382,6 +383,24 @@ export class StockMovementSummaryBlockModel extends BlockModel {
   }
 }
 StockMovementSummaryBlockModel.define({ label: tExpr("Stock movement summary", { ns: NS }) });
+
+function Ageing({ api }: { api: InventoryApi }) {
+  const n = useChanged();
+  return <StockAgeingReport key={n} api={api} />;
+}
+
+/** Block: the age of the stock on hand, and the slow-moving stock. */
+export class StockAgeingBlockModel extends BlockModel {
+  override renderComponent() {
+    const api = new InventoryApi(this.context.api as unknown as RequestClient);
+    return (
+      <Direction>
+        <Ageing api={api} />
+      </Direction>
+    );
+  }
+}
+StockAgeingBlockModel.define({ label: tExpr("Stock ageing", { ns: NS }) });
 
 // ---- "Available" columns -------------------------------------------------------
 

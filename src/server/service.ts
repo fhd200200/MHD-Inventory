@@ -28,6 +28,7 @@ import { documentPagePlan } from "./documentPage";
 import { ItemsFetcher } from "./getItems";
 import { spreadCharges } from "./landedCost";
 import { Returns } from "./returns";
+import { StockAgeingReport } from "./ageing";
 import { RESOURCE } from "./schema";
 import { addStockFields, stockBalancesBlueprint } from "./stockViews";
 import {
@@ -39,7 +40,7 @@ import {
   syncCollections,
 } from "./reorder";
 import { fallbackScale, sameValue, scaleOf, writeBackValues } from "./rewrite";
-import { consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
+import { ageingWorkbook, consistencyWorkbook, movementWorkbook, workbookTexts } from "./reportXlsx";
 import { MovementSummarizer } from "./movements";
 import { eventOf, type EventSink } from "./events";
 import type { Ledger, MoveResult, PostingResult } from "./ledger";
@@ -67,6 +68,7 @@ export const PAGE_KEYS = [
   "ledger",
   "reconciliation",
   "summary",
+  "ageing",
   "reorderLevels",
   "reorderSuggestions",
 ] as const;
@@ -1432,6 +1434,31 @@ export class InventoryService {
     return {
       fileName: `stock-movement-summary-${summary.fromDate}-${summary.toDate}.xlsx`,
       content: await movementWorkbook(summary, texts),
+    };
+  }
+
+  // ---- Stock ageing ----------------------------------------------------------
+
+  /** The age of the stock on hand, and the slow-moving stock (see ageing.ts). */
+  async stockAgeing(values: unknown) {
+    return new StockAgeingReport(
+      this.db,
+      (rows) => this.labels(rows),
+      async () =>
+        new Set(
+          (await this.allProfiles()).filter((p) => p.config.returnOf).map((p) => p.collectionName),
+        ),
+    ).run(values);
+  }
+
+  /** The same report as an Excel workbook, named for its day. */
+  async stockAgeingExport(values: unknown) {
+    const { labels, rtl, ...query } = (values ?? {}) as Record<string, unknown>;
+    const texts = parse(workbookTexts, { labels, rtl });
+    const report = await this.stockAgeing(query);
+    return {
+      fileName: `stock-ageing-${report.asOf}.xlsx`,
+      content: await ageingWorkbook(report, texts),
     };
   }
 

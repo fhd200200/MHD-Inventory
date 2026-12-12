@@ -1165,19 +1165,25 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   await page.getByRole("tab", { name: "Pages" }).click();
   const tab = page.getByTestId("mhd-inv-stock-pages");
   const create = page.getByRole("button", { name: "Create inventory pages" });
-  await expect(tab.getByText("Not made")).toHaveCount(7);
+  await expect(tab.getByText("Not made")).toHaveCount(8);
   await create.click();
-  await expect(page.getByText("Pages made: 6.", { exact: false })).toBeVisible({
+  await expect(page.getByText("Pages made: 7.", { exact: false })).toBeVisible({
     timeout: 60_000,
   });
-  await expect(tab.getByText("Made", { exact: true })).toHaveCount(7);
+  await expect(tab.getByText("Made", { exact: true })).toHaveCount(8);
   await expect(create).toBeDisabled();
 
   // Ordinary pages in an "Inventory" menu, each with its block.
   await page.reload();
   await expect(page.getByRole("menuitem", { name: "Inventory" }).first()).toBeVisible();
   type Key =
-    "balances" | "ledger" | "reconciliation" | "summary" | "reorderLevels" | "reorderSuggestions";
+    | "balances"
+    | "ledger"
+    | "reconciliation"
+    | "summary"
+    | "ageing"
+    | "reorderLevels"
+    | "reorderSuggestions";
   const made = await call<Record<Key, string>>(request, adminToken, "mhdInventory:getPages");
   const open = async (key: keyof typeof made, title: string) => {
     const route = await call<{ schemaUid: string; title: string; parentId: string }>(
@@ -1228,6 +1234,31 @@ test("an administrator creates the inventory pages", async ({ page, request }) =
   expect(summaryFile.suggestedFilename()).toMatch(
     /^stock-movement-summary-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.xlsx$/,
   );
+  await open("ageing", "Stock ageing");
+  // The stock on hand in age ranges, with its last issue, and a total row.
+  const ageing = page.getByTestId("mhd-inv-stock-ageing");
+  await expect(ageing.locator(".ant-table-tbody")).toContainText("Rebar 16");
+  await expect(ageing.locator(".ant-table-thead")).toContainText("0–30");
+  await expect(ageing.locator(".ant-table-thead")).toContainText("Over 120");
+  await expect(ageing.locator(".ant-table-summary")).toContainText("Total");
+  await expect(ageing.getByTestId("mhd-inv-ageing-range").first()).toBeVisible();
+  await docShot(page, "stock-ageing");
+  // Slow-moving: stock issued today is left out when not issued for a day is asked.
+  const before = await ageing.locator(".ant-table-tbody tr.ant-table-row").count();
+  await ageing.getByRole("spinbutton").fill("1");
+  await expect(async () => {
+    const after = await ageing.locator(".ant-table-tbody tr.ant-table-row").count();
+    expect(after).toBeLessThanOrEqual(before);
+  }).toPass();
+  // Wrong ranges are refused before asking.
+  await ageing.getByTestId("mhd-inv-ageing-ranges").fill("60, 30");
+  await expect(ageing).toContainText("Enter up to six rising whole numbers of days");
+  await ageing.getByTestId("mhd-inv-ageing-ranges").fill("30, 60, 90, 120");
+  const [ageingFile] = await Promise.all([
+    page.waitForEvent("download"),
+    ageing.getByRole("button", { name: "Export to Excel" }).click(),
+  ]);
+  expect(ageingFile.suggestedFilename()).toMatch(/^stock-ageing-\d{4}-\d{2}-\d{2}\.xlsx$/);
   await open("ledger", "Stock ledger");
   const ledger = page.getByTestId("mhd-inv-stock-ledger");
   const rows = ledger.locator(".ant-table-tbody tr.ant-table-row");

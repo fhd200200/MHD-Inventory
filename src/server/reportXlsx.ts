@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { z } from "zod";
+import type { StockAgeing } from "./ageing";
 import type { MovementSummary } from "./movements";
 import type { Reconciliation } from "./reconcile";
 
@@ -235,6 +236,86 @@ export async function movementWorkbook(summary: MovementSummary, texts: Texts): 
   sheet.autoFilter = {
     from: { row: 3, column: 1 },
     to: { row: 2 + rows.length, column: keyColumns + 9 },
+  };
+  return Buffer.from(await book.xlsx.writeBuffer());
+}
+
+/** The ranges' names: "0–30", "31–60", …, "Over 120". */
+export function rangeNames(ranges: number[], over: string): string[] {
+  return [
+    ...ranges.map((d, i) => `${i === 0 ? 0 : (ranges[i - 1] ?? 0) + 1}–${d}`),
+    over.replace("{{days}}", String(ranges[ranges.length - 1] ?? 0)),
+  ];
+}
+
+/**
+ * The stock ageing report as an Excel workbook: a row per item and warehouse (or per
+ * item), the quantity and value in each age range, and a total row.
+ */
+export async function ageingWorkbook(report: StockAgeing, texts: Texts): Promise<Buffer> {
+  const t = (key: string) => texts.labels[key] ?? key;
+  const book = new ExcelJS.Workbook();
+  book.created = new Date();
+  const withWarehouse = report.groupBy === "itemWarehouse";
+  const names = rangeNames(report.ranges, t("Over {{days}}"));
+  const buckets = (b: StockAgeing["totals"]["buckets"]) =>
+    b.flatMap((x) => [num(x.qty), num(x.value)]);
+  const rows: unknown[][] = report.items.map((r) => [
+    r.itemLabel,
+    ...(withWarehouse ? [r.warehouseLabel] : []),
+    num(r.qty),
+    num(r.value),
+    Number(r.averageAge),
+    r.oldestAge,
+    r.lastIssue,
+    r.daysSinceIssue,
+    ...buckets(r.buckets),
+  ]);
+  const keyColumns = withWarehouse ? 2 : 1;
+  rows.push([
+    t("Total"),
+    ...Array(keyColumns - 1).fill(null),
+    num(report.totals.qty),
+    num(report.totals.value),
+    null,
+    null,
+    null,
+    null,
+    ...buckets(report.totals.buckets),
+  ]);
+  const columns = [
+    { header: "Item", width: 28 },
+    ...(withWarehouse ? [{ header: "Warehouse", width: 22 }] : []),
+    { header: "Quantity", width: 14, format: QTY },
+    { header: "Value", width: 16, format: MONEY },
+    { header: "Average age (days)", width: 12, format: "0.0" },
+    { header: "Oldest (days)", width: 12 },
+    { header: "Last issue", width: 12 },
+    { header: "Days since last issue", width: 12 },
+    ...names.flatMap((n) => [
+      { header: `${n} ${t("Quantity")}`, width: 14, format: QTY },
+      { header: `${n} ${t("Value")}`, width: 16, format: MONEY },
+    ]),
+  ];
+  const sheet = addSheet(book, texts, "Stock ageing", ["As of", report.asOf], columns, rows, [
+    ...(report.truncated ? ["Only the first 2,000 rows are listed; the total covers all."] : []),
+    ...(report.notIssuedFor !== null
+      ? [
+          t(
+            "Only stock not issued for {{days}} days or more, or never issued and held that long.",
+          ).replace("{{days}}", String(report.notIssuedFor)),
+        ]
+      : []),
+    ...(report.transfersLeftOut
+      ? ["Transfers between warehouses are left out: stock keeps the age it came in with."]
+      : []),
+  ]);
+  const totalRow = sheet.getRow(3 + rows.length);
+  totalRow.font = { bold: true };
+  totalRow.eachCell((cell) => (cell.border = { top: { style: "thin" } }));
+  sheet.autoFilter = {
+    from: { row: 3, column: 1 },
+    to: { row: 2 + rows.length, column: columns.length },
   };
   return Buffer.from(await book.xlsx.writeBuffer());
 }

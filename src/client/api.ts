@@ -137,6 +137,7 @@ export interface Option {
 export type PageName =
   | "balances"
   | "summary"
+  | "ageing"
   | "ledger"
   | "reconciliation"
   | "reorderLevels"
@@ -361,6 +362,45 @@ export interface SummaryRow extends SummaryFigures {
   warehouse: string;
   itemLabel: string;
   warehouseLabel: string;
+}
+
+export type AgeingGrouping = "itemWarehouse" | "item";
+
+export interface AgeingQuery {
+  asOf: string;
+  ranges?: number[];
+  groupBy?: AgeingGrouping;
+  item?: string;
+  warehouse?: string;
+  notIssuedFor?: number;
+}
+
+export interface AgeingRow {
+  /** Empty when the grouping leaves it out. */
+  item: string;
+  warehouse: string;
+  itemLabel: string;
+  warehouseLabel: string;
+  qty: string;
+  value: string;
+  /** One per range, and one for what is older than the last. */
+  buckets: Amounts[];
+  averageAge: string;
+  oldestAge: number;
+  lastIssue: string | null;
+  daysSinceIssue: number | null;
+}
+
+export interface StockAgeing {
+  asOf: string;
+  ranges: number[];
+  groupBy: AgeingGrouping;
+  notIssuedFor: number | null;
+  transfersLeftOut: boolean;
+  items: AgeingRow[];
+  totals: { qty: string; value: string; buckets: Amounts[] };
+  total: number;
+  truncated: boolean;
 }
 
 export interface MovementSummary {
@@ -592,6 +632,12 @@ export class InventoryApi {
     query: SummaryQuery,
     texts: { labels: Record<string, string>; rtl: boolean },
   ) => this.file("movementSummaryExport", { ...query, ...texts });
+  stockAgeing = (query: AgeingQuery) => this.call<StockAgeing>("stockAgeing", query);
+  /** The report as an Excel file, its texts in the reader's language. */
+  stockAgeingExport = (
+    query: AgeingQuery,
+    texts: { labels: Record<string, string>; rtl: boolean },
+  ) => this.file("stockAgeingExport", { ...query, ...texts });
   private file = async (action: string, data: Record<string, unknown>): Promise<Blob> => {
     try {
       const res = await this.client.request({
