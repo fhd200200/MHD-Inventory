@@ -65,7 +65,11 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "cancelsId", type: "bigInt" },
     ],
     // A document is posted once and cancelled once, whatever runs at the same time.
-    indexes: [{ fields: ["sourceCollection", "sourceId", "kind"], unique: true }],
+    indexes: [
+      { fields: ["sourceCollection", "sourceId", "kind"], unique: true },
+      // Whether a posting was cancelled (returns, opening balances).
+      { fields: ["cancelsId"] },
+    ],
   },
   {
     ...base,
@@ -116,6 +120,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { fields: ["postingId"] },
       { fields: ["sourceCollection", "sourceId"] },
       { fields: ["postingDate"] },
+      // Whether a move was cancelled, and by when (stock ageing).
+      { fields: ["reversalOfId"] },
     ],
   },
   {

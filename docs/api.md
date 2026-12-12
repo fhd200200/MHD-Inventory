@@ -736,4 +736,5 @@ Rules that keep the figures consistent:
 | `RETURN_ITEM_MISMATCH`                                   | 400       | A return line whose item is not the one of the line it returns                                |
 | `RETURN_QTY_EXCEEDED`                                    | 409       | A return of more than is left of the line                                                     |
 | `HAS_RETURNS`                                            | 409       | Cancelling a document whose lines have posted returns                                         |
+| `AMOUNT_TOO_LARGE`                                       | 400       | A quantity, cost or value with more than 20 digits in all (decimals included)                 |
 | `NO_WRITE_BACK`                                          | 400       | Rewrite after-posting values of a profile that writes nothing                                 |

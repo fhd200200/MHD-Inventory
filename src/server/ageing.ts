@@ -1,5 +1,5 @@
 import type { Database } from "@nocobase/database";
-import { Op, Transaction, type WhereOptions } from "sequelize";
+import { Op, Transaction, col, fn, literal, type WhereOptions } from "sequelize";
 import { z } from "zod";
 import { checkDate, format, InventoryError, parse, QTY_SCALE, VALUE_SCALE } from "./engine";
 import { SUMMARY_ROW_LIMIT, type Amounts } from "./movements";
@@ -80,6 +80,21 @@ export function ageStock(moves: AgeMove[], asOf: string, ranges: number[]): Aged
     qty += m.qty;
     value += m.value;
   }
+  const into = moves.filter((m) => m.qty > 0n).reverse();
+  return ageOnHand({ qty, value }, into, asOf, ranges);
+}
+
+/**
+ * The age of the stock on hand (`onHand`, on the day), from the moves into stock,
+ * newest first: only as many as cover the quantity on hand are needed.
+ */
+export function ageOnHand(
+  onHand: { qty: bigint; value: bigint },
+  into: Array<{ date: string; qty: bigint }>,
+  asOf: string,
+  ranges: number[],
+): Aged | null {
+  const { qty, value } = onHand;
   if (qty <= 0n) return null;
   const buckets = Array.from({ length: ranges.length + 1 }, () => ({ qty: 0n, value: 0n }));
   const rangeOf = (age: number) => {
@@ -89,9 +104,9 @@ export function ageStock(moves: AgeMove[], asOf: string, ranges: number[]): Aged
   let left = qty;
   let weighted = 0n;
   let oldestAge = 0;
-  for (let i = moves.length - 1; i >= 0 && left > 0n; i--) {
-    const m = moves[i];
-    if (!m || m.qty <= 0n) continue;
+  for (const m of into) {
+    if (left <= 0n) break;
+    if (m.qty <= 0n) continue;
     const take = m.qty < left ? m.qty : left;
     const age = Math.max(0, daysBetween(m.date, asOf));
     const bucket = buckets[rangeOf(age)];
@@ -167,6 +182,9 @@ const dateOf = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10)
  * issue of each row and, with `notIssuedFor`, only the stock not issued for that long.
  */
 export class StockAgeingReport {
+  /** Moves into stock read at a time, newest first. */
+  static pageSize = 5000;
+
   constructor(
     private readonly db: Database,
     private readonly labels: (rows: Row[]) => Promise<{
@@ -191,63 +209,20 @@ export class StockAgeingReport {
     const transfersLeftOut = input.groupBy === "item" && warehouse === null;
     const returns = await this.returnCollections();
 
-    const moves = await this.db.sequelize.transaction(
+    // One snapshot: a posting that commits meanwhile is in every part or in none.
+    const entries = await this.db.sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
-      (transaction) => {
-        const where: Row = { postingDate: { [Op.lte]: asOf } };
-        if (item !== null) where.item = item;
-        if (warehouse !== null) where.warehouse = warehouse;
-        return this.db.getModel("mhdInvMoves").findAll({
-          attributes: [
-            "id",
-            "item",
-            "warehouse",
-            "qty",
-            "value",
-            "postingDate",
-            "action",
-            "sourceCollection",
-            "reversalOfId",
-          ],
-          where: where as WhereOptions,
-          order: [
-            ["postingDate", "ASC"],
-            ["id", "ASC"],
-          ],
-          raw: true,
+      (transaction) =>
+        this.read(
+          { asOf, item, warehouse, groupBy: input.groupBy, transfersLeftOut },
+          returns,
           transaction,
-        }) as unknown as Promise<Row[]>;
-      },
+        ),
     );
-    // A move cancelled by the day is left out with its reversal.
-    const reversed = new Set(
-      moves.filter((m) => isSet(m.reversalOfId)).map((m) => String(m.reversalOfId)),
-    );
-
-    const byKey = new Map<
-      string,
-      { item: string; warehouse: string; moves: AgeMove[]; lastIssue: string | null }
-    >();
-    for (const m of moves) {
-      if (isSet(m.reversalOfId) || reversed.has(String(m.id))) continue;
-      if (transfersLeftOut && m.action === "transfer") continue;
-      const i = String(m.item);
-      const w = input.groupBy === "item" ? "" : String(m.warehouse);
-      const key = JSON.stringify([i, w]);
-      let entry = byKey.get(key);
-      if (!entry) byKey.set(key, (entry = { item: i, warehouse: w, moves: [], lastIssue: null }));
-      const date = dateOf(m.postingDate);
-      const qty = num(m.qty, QTY_SCALE);
-      entry.moves.push({ date, qty, value: num(m.value, VALUE_SCALE) });
-      if (m.action === "issue" && qty < 0n && !returns.has(String(m.sourceCollection))) {
-        // In posting order: the last one seen is the latest.
-        entry.lastIssue = date;
-      }
-    }
 
     const rows = [];
-    for (const e of byKey.values()) {
-      const aged = ageStock(e.moves, asOf, input.ranges);
+    for (const e of entries.values()) {
+      const aged = ageOnHand(e.onHand, e.into, asOf, input.ranges);
       if (!aged) continue;
       const daysSinceIssue = e.lastIssue === null ? null : daysBetween(e.lastIssue, asOf);
       // Slow-moving: not issued for that long; never issued, held at least that long.
@@ -312,4 +287,187 @@ export class StockAgeingReport {
       truncated: labelled.length > SUMMARY_ROW_LIMIT,
     };
   }
+
+  /**
+   * Per row, the stock on hand on the day, the moves into stock that make it up (newest
+   * first) and the last issue. Only the moves needed are read: the stock on hand comes
+   * from the balances less the moves after the day (as SAP's MB5B counts back from the
+   * current stock), and the moves into stock are read newest first, a page at a time,
+   * until each row's stock is covered.
+   */
+  private async read(
+    o: {
+      asOf: string;
+      item: string | null;
+      warehouse: string | null;
+      groupBy: (typeof AGEING_GROUPINGS)[number];
+      transfersLeftOut: boolean;
+    },
+    returns: Set<string>,
+    transaction: Transaction,
+  ) {
+    const moves = this.db.getCollection("mhdInvMoves");
+    const model = moves.model;
+    const f = (name: string) => model.rawAttributes[name]?.field ?? name;
+    const q = (name: string) => this.db.sequelize.getQueryInterface().quoteIdentifier(f(name));
+    const filter: Row = {};
+    if (o.item !== null) filter.item = o.item;
+    if (o.warehouse !== null) filter.warehouse = o.warehouse;
+    const keyOf = (r: Row) =>
+      JSON.stringify([String(r.item), o.groupBy === "item" ? "" : String(r.warehouse)]);
+    const sums = [
+      [fn("SUM", col(f("qty"))), "qty"],
+      [fn("SUM", col(f("value"))), "value"],
+    ] as const;
+    const keys = [
+      [col(f("item")), "item"],
+      [col(f("warehouse")), "warehouse"],
+    ] as const;
+    const balanceModel = this.db.getModel("mhdInvBalances");
+    const bf = (name: string) => balanceModel.rawAttributes[name]?.field ?? name;
+
+    const entries = new Map<
+      string,
+      {
+        item: string;
+        warehouse: string;
+        onHand: { qty: bigint; value: bigint };
+        into: AgeMove[];
+        lastIssue: string | null;
+      }
+    >();
+    const entryOf = (r: Row) => {
+      const key = keyOf(r);
+      let entry = entries.get(key);
+      if (!entry) {
+        entry = {
+          item: String(r.item),
+          warehouse: o.groupBy === "item" ? "" : String(r.warehouse),
+          onHand: { qty: 0n, value: 0n },
+          into: [],
+          lastIssue: null,
+        };
+        entries.set(key, entry);
+      }
+      return entry;
+    };
+
+    // The stock on hand on the day: the balances less the moves after it.
+    const balances = (await balanceModel.findAll({
+      attributes: [
+        [col(bf("item")), "item"],
+        [col(bf("warehouse")), "warehouse"],
+        [fn("SUM", col(bf("qty"))), "qty"],
+        [fn("SUM", col(bf("value"))), "value"],
+      ],
+      where: filter as WhereOptions,
+      group: [bf("item"), bf("warehouse")],
+      raw: true,
+      transaction,
+    })) as unknown as Row[];
+    for (const r of balances) {
+      const e = entryOf(r);
+      e.onHand.qty += num(r.qty, QTY_SCALE);
+      e.onHand.value += num(r.value, VALUE_SCALE);
+    }
+    const later = (await model.findAll({
+      attributes: [...keys, ...sums],
+      where: { ...filter, postingDate: { [Op.gt]: o.asOf } } as WhereOptions,
+      group: [f("item"), f("warehouse")],
+      raw: true,
+      transaction,
+    })) as unknown as Row[];
+    for (const r of later) {
+      const e = entryOf(r);
+      e.onHand.qty -= num(r.qty, QTY_SCALE);
+      e.onHand.value -= num(r.value, VALUE_SCALE);
+    }
+
+    // A move cancelled by the day is left out with its reversal.
+    const standing = literal(
+      `${q("id")} NOT IN (SELECT ${q("reversalOfId")} FROM ${moves.quotedTableName()} ` +
+        `WHERE ${q("reversalOfId")} IS NOT NULL AND ${q("postingDate")} <= ${this.db.sequelize.escape(o.asOf)})`,
+    );
+    const stood = {
+      ...filter,
+      postingDate: { [Op.lte]: o.asOf },
+      reversalOfId: null,
+    };
+
+    // The last issue on or before the day; an issue of a return profile goes back to the
+    // supplier, so it does not count as use.
+    const issues = (await model.findAll({
+      attributes: [...keys, [fn("MAX", col(f("postingDate"))), "lastIssue"]],
+      where: {
+        ...stood,
+        action: "issue",
+        qty: { [Op.lt]: 0 },
+        ...(returns.size ? { sourceCollection: { [Op.notIn]: [...returns] } } : {}),
+        [Op.and]: [standing],
+      } as WhereOptions,
+      group: [f("item"), f("warehouse")],
+      raw: true,
+      transaction,
+    })) as unknown as Row[];
+    for (const r of issues) {
+      const e = entries.get(keyOf(r));
+      if (!e || !isSet(r.lastIssue)) continue;
+      const date = dateOf(r.lastIssue);
+      if (e.lastIssue === null || date > e.lastIssue) e.lastIssue = date;
+    }
+
+    // The moves into stock, newest first, until each row's stock on hand is covered.
+    const needed = new Map<string, bigint>();
+    for (const [key, e] of entries) if (e.onHand.qty > 0n) needed.set(key, e.onHand.qty);
+    let after: { date: string; id: string } | null = null;
+    while (needed.size) {
+      const items = [...new Set([...needed.keys()].map((k) => (JSON.parse(k) as string[])[0]))];
+      const page = (await model.findAll({
+        attributes: ["id", "item", "warehouse", "qty", "postingDate"],
+        where: {
+          ...stood,
+          qty: { [Op.gt]: 0 },
+          ...(o.transfersLeftOut ? { action: { [Op.ne]: "transfer" } } : {}),
+          // Fewer rows left to cover: only their items.
+          ...(o.item === null && items.length <= IN_CHUNK ? { item: items } : {}),
+          [Op.and]: [
+            standing,
+            ...(after
+              ? [
+                  {
+                    [Op.or]: [
+                      { postingDate: { [Op.lt]: after.date } },
+                      { postingDate: after.date, id: { [Op.lt]: after.id } },
+                    ],
+                  },
+                ]
+              : []),
+          ],
+        } as WhereOptions,
+        order: [
+          ["postingDate", "DESC"],
+          ["id", "DESC"],
+        ],
+        limit: StockAgeingReport.pageSize,
+        raw: true,
+        transaction,
+      })) as unknown as Row[];
+      for (const r of page) {
+        const key = keyOf(r);
+        const left = needed.get(key);
+        if (left === undefined) continue;
+        const qty = num(r.qty, QTY_SCALE);
+        entries.get(key)?.into.push({ date: dateOf(r.postingDate), qty, value: 0n });
+        if (left > qty) needed.set(key, left - qty);
+        else needed.delete(key);
+      }
+      const last = page[page.length - 1];
+      if (!last || page.length < StockAgeingReport.pageSize) break;
+      after = { date: dateOf(last.postingDate), id: String(last.id) };
+    }
+    return entries;
+  }
 }
+
+/** Items listed in one filter at most. */
+const IN_CHUNK = 500;

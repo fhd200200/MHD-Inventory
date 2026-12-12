@@ -1,5 +1,5 @@
 import { UniqueConstraintError, type Database } from "@nocobase/database";
-import type { Transaction } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import {
   ACTIONS,
   checkDate,
@@ -83,6 +83,8 @@ export const STRICT_RULES: Rules = {
 
 const EMPTY: Balance = { qty: 0n, value: 0n, unitCost: 0n, lastPostingDate: null };
 const ATTEMPTS = 5;
+/** Balances locked by one query. */
+const LOCK_PAGE = 200;
 
 type Row = Record<string, unknown>;
 const get = (row: unknown): Row => (row as { get: (o: object) => Row }).get({ plain: true });
@@ -375,21 +377,33 @@ export class Ledger {
   /** Current balances, without creating or locking them. */
   private async read(keys: StockKey[], transaction: Transaction): Promise<Map<string, Balance>> {
     const balances = new Map<string, Balance>();
-    for (const key of keys) {
-      const row = await this.db.getModel("mhdInvBalances").findOne({
-        where: { item: key.item, warehouse: key.warehouse, dimKey: key.dimKey },
+    for (let i = 0; i < keys.length; i += LOCK_PAGE) {
+      const page = keys.slice(i, i + LOCK_PAGE);
+      const rows = await this.db.getModel("mhdInvBalances").findAll({
+        where: {
+          [Op.or]: page.map((k) => ({ item: k.item, warehouse: k.warehouse, dimKey: k.dimKey })),
+        },
         transaction,
       });
-      if (row) balances.set(keyString(key), balanceOf(get(row)));
+      for (const row of rows) {
+        const b = get(row);
+        const key = {
+          item: String(b.item),
+          warehouse: String(b.warehouse),
+          dimKey: String(b.dimKey ?? ""),
+        };
+        balances.set(keyString(key), balanceOf(b));
+      }
     }
     return balances;
   }
 
   /**
-   * Locks every balance, in key order, creating the ones that do not exist yet.
+   * Locks every balance, creating the ones that do not exist yet: one query for a
+   * document's balances (a page of keys at a time, in key order), not one per line.
    *
-   * An existing balance is locked with `SELECT ... FOR UPDATE` straight away. Inserting
-   * first (`INSERT IGNORE`) would take a shared lock on it in MySQL, and two posts that
+   * Existing balances are locked with `SELECT ... FOR UPDATE` straight away. Inserting
+   * first (`INSERT IGNORE`) would take a shared lock on them in MySQL, and two posts that
    * both hold the shared lock deadlock when each asks for the exclusive one. Only the
    * first post to a new key inserts; a race there is rare and the transaction retries.
    */
@@ -397,16 +411,38 @@ export class Ledger {
     const model = this.db.getModel("mhdInvBalances");
     const sorted = [...new Map(keys.map((k) => [keyString(k), k])).values()].sort(compareKeys);
     const balances = new Map<string, Balance>();
-    for (const key of sorted) {
-      const where = { item: key.item, warehouse: key.warehouse, dimKey: key.dimKey };
-      const find = () => model.findOne({ where, transaction, lock: transaction.LOCK.UPDATE });
-      let row = await find();
-      if (!row) {
-        await model.bulkCreate([where], { ignoreDuplicates: true, transaction });
-        row = await find();
+    const whereOf = (k: StockKey) => ({ item: k.item, warehouse: k.warehouse, dimKey: k.dimKey });
+    const find = async (page: StockKey[]) => {
+      const rows = await model.findAll({
+        where: { [Op.or]: page.map(whereOf) },
+        // The same order in every transaction, so two posts do not wait on each other.
+        order: [
+          ["item", "ASC"],
+          ["warehouse", "ASC"],
+          ["dimKey", "ASC"],
+        ],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      for (const row of rows) {
+        const b = get(row);
+        const key = {
+          item: String(b.item),
+          warehouse: String(b.warehouse),
+          dimKey: String(b.dimKey ?? ""),
+        };
+        balances.set(keyString(key), balanceOf(b));
       }
-      if (!row) throw new Error(`Balance row missing after insert: ${keyString(key)}`);
-      balances.set(keyString(key), balanceOf(get(row)));
+    };
+    for (let i = 0; i < sorted.length; i += LOCK_PAGE) {
+      const page = sorted.slice(i, i + LOCK_PAGE);
+      await find(page);
+      const missing = page.filter((k) => !balances.has(keyString(k)));
+      if (!missing.length) continue;
+      await model.bulkCreate(missing.map(whereOf), { ignoreDuplicates: true, transaction });
+      await find(missing);
+      const lost = missing.find((k) => !balances.has(keyString(k)));
+      if (lost) throw new Error(`Balance row missing after insert: ${keyString(lost)}`);
     }
     return balances;
   }

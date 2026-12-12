@@ -505,6 +505,23 @@ function checkPeriod(postingDate: string, rules: Rules): void {
   }
 }
 
+/**
+ * Quantities, costs and values are stored with 20 digits in all (decimals included):
+ * a larger number is refused here, with a clear error, rather than by the database.
+ */
+const LIMIT = 10n ** 20n;
+
+function checkSize(move: PlannedMove): void {
+  const { qty, unitCost, value, variance, qtyAfter, valueAfter } = move;
+  if ([qty, unitCost, value, variance, qtyAfter, valueAfter].every((v) => abs(v) < LIMIT)) return;
+  throw new InventoryError(
+    "AMOUNT_TOO_LARGE",
+    `Item ${move.item} in warehouse ${move.warehouse}: a quantity or amount is too large to store.`,
+    400,
+    { item: move.item, warehouse: move.warehouse },
+  );
+}
+
 type MoveBase = Pick<PlannedMove, "lineId" | "dimensions" | "attributes" | "reversalOf">;
 
 /** Running balances while a plan is built. */
@@ -580,6 +597,7 @@ class State {
       qtyAfter: applied.after.qty,
       valueAfter: applied.after.value,
     };
+    checkSize(move);
     this.moves.push(move);
     this.balances.set(keyString(key), {
       key,
