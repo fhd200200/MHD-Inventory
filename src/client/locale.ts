@@ -38,6 +38,19 @@ export const AR: Record<string, string> = {
   "The lines' amounts add up to {{lines}}, not the charges total {{total}}.":
     "مجموع مبالغ البنود {{lines}}، وليس إجمالي الرسوم {{total}}.",
   "Source document": "مستند المصدر",
+  Return: "المرتجع",
+  "Return against": "مرتجع مقابل",
+  "For a return: the line field that links each line to the line it returns, such as a return to supplier's link to the receipt line. It comes back at that line's cost, and no more than its quantity.":
+    "للمرتجع: حقل البند الذي يربط كل بند بالبند الذي يرجعه، مثل ربط مرتجع المورد ببند الاستلام. يرجع بتكلفة ذلك البند، وبما لا يزيد على كميته.",
+  "Line {{line}}: choose the line it returns.": "البند {{line}}: اختر البند الذي يرجعه.",
+  "Line {{line}}: the line it returns is not posted, or was cancelled.":
+    "البند {{line}}: البند الذي يرجعه غير مرحَّل أو أُلغي.",
+  "Line {{line}}: the item is not the one of the line it returns.":
+    "البند {{line}}: الصنف ليس صنف البند الذي يرجعه.",
+  "Line {{line}}: at most {{left}} is left to return of that line.":
+    "البند {{line}}: المتبقي للإرجاع من ذلك البند {{left}} على الأكثر.",
+  "Posted returns take from this document's lines: cancel them first.":
+    "توجد مرتجعات مرحَّلة على بنود هذا المستند: ألغها أولًا.",
   "Line {{line}}: no counted quantity; write 0 if none was found.":
     "البند {{line}}: لم تُكتب الكمية المعدودة؛ اكتب 0 إذا لم يوجد شيء.",
   "Get items from": "جلب البنود من",

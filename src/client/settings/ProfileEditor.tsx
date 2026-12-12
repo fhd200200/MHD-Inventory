@@ -33,6 +33,7 @@ interface Values {
   chargesTotal?: string;
   allocation?: "quantity" | "value" | "manual";
   allocationField?: string;
+  returnLink?: string;
   lineConditionField?: string;
   lineConditionValues?: string[];
   attributes: Pair[];
@@ -121,6 +122,7 @@ function initial(profile: ProfileRow | null): Partial<Values> {
     chargesTotal: c.landedCost?.total ?? undefined,
     allocation: c.landedCost?.allocation ?? "quantity",
     allocationField: c.landedCost?.allocationField ?? undefined,
+    returnLink: c.returnOf?.lineLink ?? undefined,
     lineConditionField: c.lineCondition?.field ?? undefined,
     lineConditionValues: c.lineCondition?.values ?? undefined,
     attributes: toPairs(c.attributes),
@@ -159,6 +161,8 @@ export function ProfileEditor(props: {
   const action = metadata.transactionTypes.find((x) => x.code === typeCode)?.action;
   /** Landed costs and revaluations change the stock value, not the quantity. */
   const valueAction = action === "landedCost" || action === "revalue";
+  /** A receipt can return an issue, and an issue a receipt. */
+  const canReturn = action === "receive" || action === "issue";
 
   const option = (f: { name: string; title: string }, prefix = "") => ({
     value: `${prefix}${f.name}`,
@@ -258,6 +262,7 @@ export function ProfileEditor(props: {
                   allocationField: orNull(v.allocationField),
                 }
               : null,
+          returnOf: canReturn && v.returnLink ? { lineLink: v.returnLink } : null,
           lineCondition:
             v.lineConditionField && v.lineConditionValues?.length
               ? { field: v.lineConditionField, values: v.lineConditionValues }
@@ -314,6 +319,11 @@ export function ProfileEditor(props: {
       </Form.List>
     </Form.Item>
   );
+
+  /** The line's many-to-one fields: a return links to the line it returns. */
+  const returnLinks = (lines?.fields ?? [])
+    .filter((f) => f.type === "belongsTo")
+    .map((f) => option(f));
 
   const sourceValues = (Form.useWatch("sources", form) ?? []) as SourceValues[];
   /** The many-to-one fields of a collection that point to `target`. */
@@ -818,6 +828,21 @@ export function ProfileEditor(props: {
                 "The charges go to the stock received, as far as it is still on hand. The share of goods already issued is kept as the move's variance.",
               )}
             />
+          </>
+        )}
+
+        {canReturn && (
+          <>
+            <Divider>{t("Return")}</Divider>
+            <Form.Item
+              name="returnLink"
+              label={t("Return against")}
+              tooltip={t(
+                "For a return: the line field that links each line to the line it returns, such as a return to supplier's link to the receipt line. It comes back at that line's cost, and no more than its quantity.",
+              )}
+            >
+              <Select options={returnLinks} allowClear showSearch style={{ width: 260 }} />
+            </Form.Item>
           </>
         )}
 

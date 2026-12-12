@@ -60,6 +60,12 @@ export interface LineInput {
    * line's quantity is the quantity received, which its charge is spread over.
    */
   amount?: string | number | null;
+  /**
+   * A return (to the supplier, or from a site): the unit cost per base unit of the line
+   * it returns, from the ledger. The line moves at it, not at the average, as SAP's
+   * return with reference and ERPNext's return against a document do.
+   */
+  returnCost?: string | null;
 }
 
 export interface PostingRequest {
@@ -242,7 +248,9 @@ export function planPosting(
     switch (request.action) {
       case "receive": {
         positive(q, label);
-        const cost = amount(line.unitCost, COST_SCALE, `${label}: unit cost`);
+        const cost = present(line.returnCost)
+          ? amount(line.returnCost, COST_SCALE, `${label}: return cost`)
+          : amount(line.unitCost, COST_SCALE, `${label}: unit cost`);
         if (cost < 0n)
           throw new InventoryError("INVALID_INPUT", `${label}: unit cost is negative.`);
         state.inflow(at, base, q, valueAt(q, cost));
@@ -250,7 +258,14 @@ export function planPosting(
       }
       case "issue":
         positive(q, label);
-        state.outflow(at, base, q);
+        if (present(line.returnCost)) {
+          // Back to the supplier at what it came in at; the value left never goes below
+          // zero (the difference is the move's variance).
+          const cost = amount(line.returnCost, COST_SCALE, `${label}: return cost`);
+          state.apply(at, base, -q, -valueAt(q, cost));
+        } else {
+          state.outflow(at, base, q);
+        }
         break;
       case "transfer": {
         positive(q, label);

@@ -69,7 +69,12 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
     or by hand. The share of goods already issued is kept off the stock as variance. To
     change the value of stock on hand, use the **REV** type (Inventory revaluation). See
     [docs/api.md](docs/api.md#landed-costs-and-revaluation).
-11. To check the numbers, set where the cost entries are in **Consistency check** settings,
+11. For returns, link the return to what it returns: in the profile of a return to
+    supplier (an issue type) or a return from site (a receipt type), set **Return
+    against** to the line's link to the receipt or issue line. The return goes back at
+    that line's cost and no more than what is left of it, and the original cannot be
+    cancelled while its returns are posted. See [docs/api.md](docs/api.md#returns).
+12. To check the numbers, set where the cost entries are in **Consistency check** settings,
     and add the block **Stock consistency check** to a page. It shows, up to a date, any
     balance that does not match its moves and any document whose stock value does not
     match its cost entries, with an export for Excel. See

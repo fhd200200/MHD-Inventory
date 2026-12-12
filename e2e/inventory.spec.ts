@@ -1861,3 +1861,130 @@ test("an administrator spreads freight over two receipts as a landed cost", asyn
   );
   expect(lines.map((l) => Number(l.amount))).toEqual([20, 6, 2]);
 });
+
+test("the storekeeper returns part of a receipt to the supplier", async ({ page, request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  await admin("collections:create", {
+    name: "e2e_sup_returns",
+    title: "Returns to supplier",
+    titleField: "code",
+    fields: [
+      { name: "code", type: "string", interface: "input", uiSchema: ui("Code") },
+      {
+        name: "status",
+        type: "string",
+        interface: "select",
+        defaultValue: "draft",
+        uiSchema: {
+          title: "Status",
+          type: "string",
+          "x-component": "Select",
+          enum: [
+            { value: "draft", label: "Draft" },
+            { value: "posted", label: "Posted" },
+            { value: "cancelled", label: "Cancelled" },
+          ],
+        },
+      },
+      m2o("warehouse", "Warehouse", "e2e_warehouses"),
+    ],
+  });
+  await admin("collections:create", {
+    name: "e2e_sup_return_lines",
+    title: "Return lines",
+    fields: [
+      m2o("item", "Item", "e2e_items"),
+      m2o("sup_return", "Return", "e2e_sup_returns"),
+      m2o("grn_line", "Receipt line", "e2e_grn_lines"),
+      decimal("quantity", "Quantity", 4),
+    ],
+  });
+  await admin("collections/e2e_sup_returns/fields:create", {
+    name: "lines",
+    type: "hasMany",
+    target: "e2e_sup_return_lines",
+    foreignKey: "sup_return_id",
+    interface: "o2m",
+    uiSchema: { title: "Lines", "x-component": "AssociationField" },
+  });
+  await admin("mhdInventory:saveType", {
+    code: "RET-SUP",
+    title: "Return to supplier",
+    action: "issue",
+  });
+
+  // The profile, in the editor: an issue type can be a return against a receipt line.
+  await login(page, ADMIN.account, ADMIN.password);
+  await page.goto("/admin/settings/mhd-inventory");
+  await page.getByRole("tab", { name: "Document profiles" }).click();
+  await page.getByTestId("mhd-inv-add-profile").click();
+  const modal = page.locator(".ant-modal-wrap:visible .ant-modal").last();
+  await choose(modal, page, "Document collection", "Returns to supplier (e2e_sup_returns)");
+  await modal.getByLabel("Title", { exact: true }).fill("Returns to supplier");
+  await choose(modal, page, "Transaction type", "RET-SUP");
+  await choose(modal, page, "Lines field", "Lines (lines)");
+  await choose(modal, page, "Status field", "Status (status)");
+  await choose(modal, page, "Item", "Item (item)");
+  await choose(modal, page, "Warehouse", "Warehouse (warehouse)");
+  await choose(modal, page, "Quantity", "Quantity (quantity)");
+  await choose(modal, page, "Return against", "Receipt line (grn_line)");
+  await docShot(page, "return-profile");
+  await page.getByTestId("mhd-inv-save-profile").click();
+  await expect(page.locator(".ant-modal-wrap:visible")).toHaveCount(0);
+  const profiles = await admin<Array<{ collectionName: string; config: Record<string, unknown> }>>(
+    "mhdInventory:listProfiles",
+  );
+  const saved = profiles.find((p) => p.collectionName === "e2e_sup_returns");
+  expect(saved?.config.returnOf).toEqual({ lineLink: "grn_line" });
+
+  // GRN-8 received 10 cement at 4.
+  const grns = await admin<Array<{ id: number; code: string; warehouse_id: number }>>(
+    `e2e_grns:list?filter=${encodeURIComponent(JSON.stringify({ code: "GRN-8" }))}`,
+  );
+  const grn8 = grns[0];
+  const [grnLine] = await admin<Array<{ id: number; item_id: number }>>(
+    `e2e_grn_lines:list?filter=${encodeURIComponent(JSON.stringify({ grn_id: grn8?.id }))}`,
+  );
+  for (const [code, quantity] of [
+    ["RET-1", 3],
+    ["RET-2", 8],
+  ] as const) {
+    await admin("e2e_sup_returns:create", {
+      code,
+      warehouse: grn8?.warehouse_id,
+      lines: [{ item: grnLine?.item_id, grn_line: grnLine?.id, quantity }],
+    });
+  }
+
+  await page.getByRole("tab", { name: "Pages" }).click();
+  const returns = page.getByTestId("mhd-inv-document-page-e2e_sup_returns");
+  await returns.getByRole("button", { name: "Make page" }).click();
+  await expect(returns).toContainText("Made");
+  const pages = await admin<Record<string, string>>("mhdInventory:getPages");
+  const route = await admin<{ schemaUid: string }>(
+    `desktopRoutes:get?filterByTk=${pages["doc:e2e_sup_returns"]}`,
+  );
+  await page.goto(`/admin/${route.schemaUid}`);
+
+  // 3 go back at the receipt's cost, 4, not at the average.
+  await row(page, "RET-1").getByRole("button", { name: "Post", exact: true }).click();
+  const dialog = page.getByTestId("mhd-inv-post-dialog");
+  await expect(dialog).toContainText("12.00");
+  await page.getByTestId("mhd-inv-confirm-post").click();
+  await expect(page.getByText("Posted.")).toBeVisible();
+  await expect(row(page, "RET-1")).toContainText("Posted");
+
+  // Only 7 are left to return of that line.
+  await row(page, "RET-2").getByRole("button", { name: "Post", exact: true }).click();
+  await expect(dialog).toContainText("Line 1: at most 7.0000 is left to return of that line.");
+  await docShot(page, "return-exceeded");
+  await page.keyboard.press("Escape");
+
+  // The receipt cannot be cancelled while the return is posted.
+  expect(
+    await callError(request, adminToken, "mhdInventory:cancel", {
+      collection: "e2e_grns",
+      filterByTk: grn8?.id,
+    }),
+  ).toBe("HAS_RETURNS");
+});
