@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0-alpha.15] - 2026-12-12
+
 ### Changed
 
 - **Stock ageing** reads only the moves it needs: the stock on hand on the day comes from the balances less the moves after it, and the moves into stock are read newest first, a page at a time, until each row's stock is covered. On 200,000 moves it takes a quarter of the time on PostgreSQL and about 3 MB of memory instead of about 110 MB.
