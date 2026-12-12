@@ -287,12 +287,11 @@ export function ReconciliationTab({ api }: { api: InventoryApi }) {
                       documentFields={documentOptions}
                     />
                   ))}
-                  <Button
-                    onClick={() => add({ from: "attribute", value: "" })}
-                    style={{ marginBottom: 16 }}
-                  >
-                    {t("Add field")}
-                  </Button>
+                  <div style={{ marginBottom: 24 }}>
+                    <Button onClick={() => add({ from: "attribute", value: "" })}>
+                      {t("Add field")}
+                    </Button>
+                  </div>
                 </>
               )}
             </Form.List>
