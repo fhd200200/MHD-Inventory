@@ -4,7 +4,7 @@ Inventory plugin for NocoBase 2.x: an immutable stock ledger, balances with
 moving-average cost, and Post/Cancel for any document collection, configured
 from the UI.
 
-Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
+Status: alpha, current release 0.1.0-alpha.18 (see [CHANGELOG.md](CHANGELOG.md)). See [docs/plan.md](docs/plan.md) for the design and
 [docs/api.md](docs/api.md) for the API. A user guide in Arabic, with screenshots, is in
 [docs/guide-ar](docs/guide-ar/README.md).
 
@@ -15,7 +15,10 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    status field and values, posting date field, and which line or document fields hold
    the item, warehouse, quantity and unit cost.
 2. In **Stock settings**, choose the items and warehouses collections (for names in the
-   stock lists), and optionally a closed period.
+   stock lists), and optionally **Stock period closed through**: a day, and no posting
+   or cancel is dated on or before it. A posting is also refused when it is dated before
+   the item's last move in the warehouse (`BACKDATED`). See
+   [docs/api.md](docs/api.md#period-lock-and-backdating).
 3. On a page with a table of those documents, add the record actions **Post to stock**
    and **Cancel posting**. In the record popup, add the block **Stock moves of this
    document**. For stock on any page, add a table of the **Stock balances** collection
@@ -43,11 +46,16 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
    value field and no data scope (or `pm.mhd-inventory.view`); the settings are
    `pm.mhd-inventory.configure`.
 
-5. For cost control, add a workflow on the **Inventory event** trigger in synchronous
-   mode: it writes the cost entries inside the posting, and if it fails nothing is
-   posted. Key each entry by the move's `id` with a unique index, so it is never
-   written twice. The **Inventory: Post document** node posts from other workflows
-   (for example on approval). See [docs/api.md](docs/api.md#workflows).
+5. For cost control, let the posting write the cost entries: in **Cost entries** settings,
+   turn on **Post cost automatically** and choose the field for the stock move (a move
+   never gets a second entry), an optional reversal field and the other fields of each
+   entry. Stock and cost are written in one transaction, and a cancel writes the
+   reversing entries. See [docs/api.md](docs/api.md#cost-posting). Or add a workflow on
+   the **Inventory event** trigger in synchronous mode: it writes the entries inside the
+   posting, and if it fails nothing is posted. Key each entry by the move's `id` with a
+   unique index, so it is never written twice. The **Inventory: Post document** node
+   posts from other workflows (for example on approval). See
+   [docs/api.md](docs/api.md#workflows).
 6. For stock from before the system, make an opening balance document (transaction type
    **OPEN**), fill its lines from Excel with the **Import** action on its lines, and post
    it. It must be the first move of each item in the warehouse, with a unit cost. See
@@ -76,7 +84,7 @@ Status: alpha. See [docs/plan.md](docs/plan.md) for the design and
     against** to the line's link to the receipt or issue line. The return goes back at
     that line's cost and no more than what is left of it, and the original cannot be
     cancelled while its returns are posted. See [docs/api.md](docs/api.md#returns).
-12. To check the numbers, set where the cost entries are in **Consistency check** settings,
+12. To check the numbers, set where the cost entries are in **Cost entries** settings,
     and add the block **Stock consistency check** to a page. It shows, up to a date, any
     balance that does not match its moves and any document whose stock value does not
     match its cost entries, with an export for Excel. See
