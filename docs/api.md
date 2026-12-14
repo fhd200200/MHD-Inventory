@@ -261,6 +261,11 @@ a balance, and the transaction types, each as `{ value, label }`.
 In the UI, the **Stock ledger** block shows it, with those filters (as ERPNext's Stock
 Ledger and SAP's material documents list).
 
+`balances` (permission `pm.mhd-inventory.view`): the balances, paged (`page`, `pageSize` up
+to 200). Optional `item` and `warehouse` narrow it, and `nonZero` (default `true`) leaves
+out balances with no quantity. `metadata` (permission `pm.mhd-inventory.configure`) lists
+the collections with their fields, and the transaction types, for the settings screens.
+
 ## Stock movement summary
 
 `movementSummary` (permission `pm.mhd-inventory.view`, like the stock ledger): the stock
@@ -702,6 +707,21 @@ hook that refuses it); nothing is posted in either case. Turn off the cost workf
 wrote the same entries before turning cost posting on. A move's variance (a landed
 cost's share of goods already issued) is not posted yet.
 
+## Period lock and backdating
+
+Two rules keep a date from changing figures already reported:
+
+- **Period lock.** `lockedThrough` in the settings (**Stock period closed through** in the
+  UI, `saveSettings`) is a day. A post, or a cancel whose reversing moves are dated on or
+  before it, is refused with `PERIOD_CLOSED` (409, `details.lockedThrough`). Clear it with
+  `null`. After an opening balance is posted, close the period through its date.
+- **Backdating.** A posting dated before the last move of an item in a warehouse (and
+  dimensions) is refused with `BACKDATED` (409, with `item`, `warehouse` and
+  `lastPostingDate`), since it would change averages computed after it. It is the date of
+  the posting that counts, not the date of the document. So no repost is ever needed.
+
+Both are checked as part of the posting, so a refused post writes nothing.
+
 ## Valuation (moving average)
 
 Stock is valued at the moving average, as SAP's price control V and ERPNext's Moving
@@ -751,6 +771,12 @@ Rules that keep the figures consistent:
 | `BACKDATED`                                              | 409       | Dated before the item's last move in the warehouse                                            |
 | `PERIOD_CLOSED`                                          | 409       | Dated in a closed period                                                                      |
 | `ALREADY_POSTED` / `ALREADY_CANCELLED` / `NOT_POSTED`    | 409       | Ledger-level duplicates                                                                       |
+| `PLAN_CHANGED`                                           | 409       | A post with a preview's `planKey` whose moves would now differ                                |
+| `DOCUMENT_POSTED`                                        | 409       | A change to a posted or cancelled document or its lines                                       |
+| `STATUS_PROTECTED`                                       | 409       | A posted or cancelled status set by hand, not by Post or Cancel                               |
+| `PROFILE_IN_USE`                                         | 409       | A profile of a collection with postings deleted, or its lines or status settings changed      |
+| `CONFIRM_CLEAR`                                          | 409       | Items or warehouses collection cleared while stock is on the books, without `confirmClear`    |
+| `PAGES_BUSY`                                             | 409       | Another run of Create inventory pages holds the pages                                         |
 | `UNKNOWN_TRANSACTION_TYPE` / `TRANSACTION_TYPE_DISABLED` | 400 / 409 | Transaction type problems                                                                     |
 | `COST_ALREADY_POSTED`                                    | 409       | Cost posting found an entry for one of the moves                                              |
 | `COST_POSTING_FAILED`                                    | 400       | Cost posting could not write an entry                                                         |
